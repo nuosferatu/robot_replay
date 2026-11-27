@@ -1,0 +1,177 @@
+import QtQuick
+
+// 紧凑工业风纯下拉选择控件：原生支持单选（multiSelect: false）和复选（multiSelect: true）。
+// - 单选：点击选项后立即收起列表并触发 optionSelected(value)；
+// - 复选：点击选项切换勾选标记并触发 optionToggled(value)，保持展开便于连续多选。
+Item {
+    id: root
+
+    property var options: []
+    property string currentValue: ""
+    property var selectedValues: []
+    property bool multiSelect: false
+    property string emptyPlaceholder: "None"
+    property bool expanded: false
+    // 若置于窄高度顶栏中，设为 true 并由顶层覆盖层托管弹出面板，避免越界被拦截
+    property bool externalPopup: false
+
+    signal optionSelected(string value)
+    signal optionToggled(string value)
+    signal toggleRequested()
+
+    implicitWidth: 100
+    implicitHeight: Theme.controlHeight
+    z: expanded ? 100 : 1
+
+    function isOptionChecked(value) {
+        if (multiSelect) {
+            return selectedValues.indexOf(value) >= 0
+        }
+        return value === currentValue
+    }
+
+    function displayText() {
+        if (!multiSelect) {
+            return currentValue
+        }
+        if (selectedValues.length === 0) {
+            return emptyPlaceholder
+        }
+        if (selectedValues.length === 1) {
+            return selectedValues[0]
+        }
+        return selectedValues.length + " selected"
+    }
+
+    Rectangle {
+        id: triggerBox
+        anchors.fill: parent
+        radius: Theme.radiusSm
+        color: triggerMouse.containsMouse || root.expanded ? Theme.bgHover : Theme.bgElevated
+        border.width: 1
+        border.color: root.expanded ? Theme.borderAccent : Theme.borderSubtle
+
+        Text {
+            anchors.left: parent.left
+            anchors.leftMargin: Theme.spacingSm
+            anchors.right: arrowText.left
+            anchors.rightMargin: Theme.spacingXs
+            anchors.verticalCenter: parent.verticalCenter
+            elide: Text.ElideRight
+            text: root.displayText()
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSizeSm
+            color: Theme.textPrimary
+        }
+
+        Text {
+            id: arrowText
+            anchors.right: parent.right
+            anchors.rightMargin: Theme.spacingSm
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.expanded ? "▲" : "▼"
+            font.pixelSize: 7
+            color: Theme.textSecondary
+        }
+
+        MouseArea {
+            id: triggerMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+
+            onClicked: {
+                if (root.externalPopup) {
+                    root.toggleRequested()
+                } else {
+                    root.expanded = !root.expanded
+                }
+            }
+        }
+    }
+
+    // 非托管模式下直接在触发框正下方左对齐渲染弹出列表
+    Rectangle {
+        id: popupMenu
+        visible: !root.externalPopup && root.expanded
+        anchors.top: triggerBox.bottom
+        anchors.topMargin: 1
+        anchors.left: triggerBox.left
+        width: triggerBox.width
+        height: optionColumn.implicitHeight + 4
+        radius: Theme.radiusSm
+        color: Theme.bgElevated
+        border.width: 1
+        border.color: Theme.borderStrong
+
+        Column {
+            id: optionColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 2
+            spacing: 1
+
+            Repeater {
+                model: root.options
+
+                Rectangle {
+                    required property string modelData
+                    readonly property bool isChecked: root.isOptionChecked(modelData)
+
+                    width: optionColumn.width
+                    height: 24
+                    color: itemMouse.containsMouse ? Theme.bgHover : "transparent"
+
+                    Row {
+                        anchors.fill: parent
+                        anchors.leftMargin: Theme.spacingSm
+                        anchors.rightMargin: Theme.spacingSm
+                        spacing: Theme.spacingXs
+
+                        // 左侧固定宽度选中标记槽位（选中条目显示实心蓝色小方块）
+                        Item {
+                            width: 12
+                            height: parent.height
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                visible: isChecked
+                                width: 6
+                                height: 6
+                                radius: 1
+                                color: Theme.accent
+                            }
+                        }
+
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: modelData
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontSizeSm
+                            font.weight: isChecked ? Font.DemiBold : Font.Normal
+                            color: Theme.textPrimary
+                        }
+                    }
+
+                    MouseArea {
+                        id: itemMouse
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+
+                        onClicked: {
+                            const value = modelData
+                            if (root.multiSelect) {
+                                root.optionToggled(value)
+                            } else {
+                                root.expanded = false
+                                root.optionSelected(value)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,71 @@
+#ifndef ROBOT_REPLAY_CORE_STORAGE_CONFIG_STORE_H_
+#define ROBOT_REPLAY_CORE_STORAGE_CONFIG_STORE_H_
+
+#include <filesystem>
+#include <string>
+#include <vector>
+
+#include "core/state/app_state.h"
+
+namespace robot_replay {
+
+// 软件全局记忆数据结构（独立于具体 Workspace，保存至 preferences.json）
+struct AppPreferences {
+    ThemeMode theme = ThemeMode::Dark;
+    IconStyle icon_style = IconStyle::Rounded;
+    std::string last_speed = "1x";
+    std::string last_normal_speed = "1x";
+    std::string last_log_directory;
+    std::vector<std::string> recent_log_directories;
+    std::string last_workspace = "default";
+};
+
+// 单个 Workspace 可视化状态文件结构（类似 .rviz，保存至 workspaces/<name>.json）
+struct WorkspaceConfig {
+    std::string name = "default";
+    CoordFrame coord_frame = CoordFrame::Map;
+    CameraState default_camera;
+    bool camera_expanded = false;
+    bool left_panel_visible = true;
+    int left_panel_width = DEFAULT_LEFT_PANEL_WIDTH;
+    int right_panel_width = DEFAULT_RIGHT_PANEL_WIDTH;
+    bool status_bar_visible = true;
+    bool debug_panel_visible = false;
+    std::vector<RendererConfig> renderers;
+};
+
+// 配置文件持久化读写器：
+// - <root_dir>/preferences.json 保存全局偏好与历史记忆；
+// - <root_dir>/workspaces/<name>.json 保存对应工作区的完整可视化与面板状态。
+class ConfigStore {
+public:
+    explicit ConfigStore(std::filesystem::path root_dir = {});
+
+    bool IsEnabled() const { return !root_dir_.empty(); }
+    const std::filesystem::path& RootDir() const { return root_dir_; }
+
+    // 读取与保存全局记忆文件 preferences.json
+    bool LoadPreferences(AppPreferences& out_prefs) const;
+    bool SavePreferences(const AppPreferences& prefs) const;
+
+    // 扫描 workspaces/ 目录下所有可用工作区名称
+    std::vector<std::string> ListWorkspaces() const;
+
+    // 读取与保存指定名称的 Workspace 配置文件
+    bool LoadWorkspace(const std::string& name, WorkspaceConfig& out_ws) const;
+    bool SaveWorkspace(const WorkspaceConfig& ws) const;
+
+    // 生成首次启动时的默认初始 Workspace 配置
+    static WorkspaceConfig CreateDefaultWorkspaceConfig();
+
+private:
+    std::filesystem::path PreferencesPath() const;
+    std::filesystem::path WorkspacesDir() const;
+    std::filesystem::path WorkspacePath(const std::string& name) const;
+
+    std::filesystem::path root_dir_;
+};
+
+}  // namespace robot_replay
+
+#endif  // ROBOT_REPLAY_CORE_STORAGE_CONFIG_STORE_H_

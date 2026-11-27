@@ -1,0 +1,234 @@
+#include <cmath>
+#include <iostream>
+#include <string>
+
+#include "core/api/json_value.h"
+#include "core/state/app_controller.h"
+
+namespace {
+
+int g_failed_checks = 0;
+
+void ExpectTrue(bool condition, const std::string& message) {
+    if (!condition) {
+        std::cerr << "[FAIL] " << message << "\n";
+        ++g_failed_checks;
+    }
+}
+
+void ExpectNear(double actual, double expected, double eps, const std::string& message) {
+    if (std::abs(actual - expected) > eps) {
+        std::cerr << "[FAIL] " << message
+                  << " (actual=" << actual << ", expected=" << expected << ")\n";
+        ++g_failed_checks;
+    }
+}
+
+void TestCommandAndProbeDiscovery() {
+    robot_replay::AppController controller;
+
+    const auto cmd_probe = controller.QueryProbe("system.list_commands");
+    ExpectTrue(cmd_probe.ok, "system.list_commands probe should succeed");
+    const auto* commands = cmd_probe.data.FindField("commands");
+    ExpectTrue(commands != nullptr && commands->IsArray(), "commands field should be array");
+    ExpectTrue(commands->AsArray()->size() >= 7, "at least 7 built-in commands should be registered");
+
+    const auto probe_list = controller.QueryProbe("system.list_probes");
+    ExpectTrue(probe_list.ok, "system.list_probes probe should succeed");
+    const auto* probes = probe_list.data.FindField("probes");
+    ExpectTrue(probes != nullptr && probes->IsArray(), "probes field should be array");
+    ExpectTrue(probes->AsArray()->size() >= 4, "at least 4 built-in probes should be registered");
+}
+
+void TestViewportCommandsAndStateClamping() {
+    robot_replay::AppController controller;
+
+    int notify_count = 0;
+    const uint64_t listener_id = controller.AddStateListener(
+        [&notify_count](const robot_replay::AppState& /*state*/) {
+            ++notify_count;
+        }
+    );
+
+    // 通过统一命令接口关闭参考网格
+    robot_replay::JsonValue grid_args = robot_replay::JsonValue::MakeObject();
+    grid_args.SetField("visible", false);
+    const auto grid_res = controller.ExecuteCommand("viewport.set_grid_visible", grid_args);
+    ExpectTrue(grid_res.ok, "viewport.set_grid_visible should succeed");
+    ExpectTrue(!controller.GetState().viewport.show_grid, "show_grid should now be false");
+
+    // 切换显示坐标系为 base_link
+    robot_replay::JsonValue frame_args = robot_replay::JsonValue::MakeObject();
+    frame_args.SetField("frame", "base_link");
+    const auto frame_res = controller.ExecuteCommand("viewport.set_coord_frame", frame_args);
+    ExpectTrue(frame_res.ok, "viewport.set_coord_frame(base_link) should succeed");
+    ExpectTrue(
+        controller.GetState().viewport.coord_frame == robot_replay::CoordFrame::BaseLink,
+        "coord_frame should be BaseLink"
+    );
+
+    // 非法坐标系名称应安全失败，且不污染现有状态
+    robot_replay::JsonValue bad_frame = robot_replay::JsonValue::MakeObject();
+    bad_frame.SetField("frame", "odom_invalid");
+    const auto bad_res = controller.ExecuteCommand("viewport.set_coord_frame", bad_frame);
+    ExpectTrue(!bad_res.ok, "invalid coordinate frame should fail");
+
+    // 验证相机俯仰角与距离的上下界钳位保护
+    robot_replay::JsonValue cam_args = robot_replay::JsonValue::MakeObject();
+    cam_args.SetField("yaw_deg", 120.5);
+    cam_args.SetField("pitch_deg", 150.0);
+    cam_args.SetField("distance", 0.01);
+    const auto cam_res = controller.ExecuteCommand("viewport.set_camera", cam_args);
+    ExpectTrue(cam_res.ok, "viewport.set_camera should succeed");
+    ExpectNear(controller.GetState().camera.yaw_deg, 120.5, 1e-6, "yaw_deg updated");
+    ExpectNear(
+        controller.GetState().camera.pitch_deg,
+        robot_replay::MAX_CAMERA_PITCH_DEG,
+        1e-6,
+        "pitch_deg clamped to max"
+    );
+    ExpectNear(
+        controller.GetState().camera.distance,
+        robot_replay::MIN_CAMERA_DISTANCE,
+        1e-6,
+        "distance clamped to min"
+    );
+
+    // 验证重置相机命令
+    const auto reset_res = controller.ExecuteCommand("viewport.reset_camera");
+    ExpectTrue(reset_res.ok, "viewport.reset_camera should succeed");
+    ExpectNear(
+        controller.GetState().camera.distance,
+        robot_replay::DEFAULT_CAMERA_DISTANCE,
+        1e-6,
+        "distance reset to default"
+    );
+
+    ExpectTrue(notify_count == 5,
+               "listener should be notified once per command execution (including failed trace)");
+    controller.RemoveStateListener(listener_id);
+}
+
+void TestStateProbeJsonSerialization() {
+    robot_replay::AppController controller;
+
+    const auto probe = controller.QueryProbe("app.state");
+    ExpectTrue(probe.ok, "app.state probe should succeed");
+
+    const std::string json_text = probe.ToJson().ToJsonString(true, 2);
+    ExpectTrue(json_text.find("\"ok\": true") != std::string::npos, "JSON contains ok: true");
+    ExpectTrue(json_text.find("\"coord_frame\": \"map\"") != std::string::npos,
+               "JSON contains coord_frame: map");
+    ExpectTrue(json_text.find("\"show_grid\": true") != std::string::npos,
+               "JSON contains show_grid: true");
+}
+
+void TestTraceObservability() {
+    robot_replay::TraceBuffer ring(3);
+    ring.Record("storage", "push", "batch 1");
+    ring.Record("storage", "push", "batch 2");
+    ring.Record("playback", "step", "step 1");
+    ring.Record("storage", "watermark", "advanced");
+
+    ExpectTrue(ring.Size() == 3, "TraceBuffer should enforce ring capacity");
+
+    const auto storage_only = ring.GetRecent(10, "storage");
+    ExpectTrue(storage_only.size() == 2, "Category filter should return only matching events");
+    ExpectTrue(storage_only.back().event == "watermark", "Newest matching event should be last");
+
+    robot_replay::AppController controller;
+    controller.ExecuteCommand("viewport.reset_camera");
+
+    const auto trace_probe = controller.QueryProbe("system.trace_events");
+    ExpectTrue(trace_probe.ok, "system.trace_events probe should succeed");
+
+    const auto* events = trace_probe.data.FindField("events");
+    ExpectTrue(events != nullptr && events->IsArray() && events->AsArray()->size() >= 2,
+               "Trace probe should record startup and executed commands");
+
+    controller.ExecuteCommand("system.clear_trace");
+    ExpectTrue(controller.Trace().Size() == 0, "system.clear_trace should clear trace ring");
+}
+
+void TestThemeAndUiLayoutCommands() {
+    robot_replay::AppController controller;
+
+    // 默认应为暗色主题，边栏与状态栏默认显示，Debug 栏与设置窗默认关闭
+    ExpectTrue(controller.GetState().theme == robot_replay::ThemeMode::Dark,
+               "default theme should be Dark");
+    ExpectTrue(controller.GetState().status_bar_visible,
+               "status bar should be visible by default");
+    ExpectTrue(!controller.GetState().debug_panel_visible,
+               "debug panel should be hidden by default");
+    ExpectTrue(!controller.GetState().settings_window_open,
+               "settings window should be closed by default");
+
+    // 切换到亮色主题，检查全局与视口主题同步更新
+    robot_replay::JsonValue theme_args = robot_replay::JsonValue::MakeObject();
+    theme_args.SetField("theme", "light");
+    const auto light_res = controller.ExecuteCommand("ui.set_theme", theme_args);
+    ExpectTrue(light_res.ok, "ui.set_theme(light) should succeed");
+    ExpectTrue(controller.GetState().theme == robot_replay::ThemeMode::Light,
+               "app theme should switch to Light");
+    ExpectTrue(controller.GetState().viewport.theme == robot_replay::ThemeMode::Light,
+               "viewport theme should stay in sync with Light");
+
+    // 非法主题名称应安全拦截
+    robot_replay::JsonValue bad_theme = robot_replay::JsonValue::MakeObject();
+    bad_theme.SetField("theme", "solarized");
+    const auto bad_res = controller.ExecuteCommand("ui.set_theme", bad_theme);
+    ExpectTrue(!bad_res.ok, "invalid theme name should fail");
+
+    // 验证应用图标风格切换命令与非法参数拦截
+    ExpectTrue(controller.GetState().icon_style == robot_replay::IconStyle::Rounded,
+               "default icon style should be Rounded");
+
+    robot_replay::JsonValue icon_args = robot_replay::JsonValue::MakeObject();
+    icon_args.SetField("style", "borderless");
+    ExpectTrue(controller.ExecuteCommand("ui.set_icon_style", icon_args).ok,
+               "ui.set_icon_style(borderless) should succeed");
+    ExpectTrue(controller.GetState().icon_style == robot_replay::IconStyle::Borderless,
+               "icon style should switch to Borderless");
+
+    robot_replay::JsonValue bad_icon = robot_replay::JsonValue::MakeObject();
+    bad_icon.SetField("style", "circle");
+    ExpectTrue(!controller.ExecuteCommand("ui.set_icon_style", bad_icon).ok,
+               "invalid icon style should fail");
+
+    // 验证状态栏、Debug 栏与设置窗口的开关命令
+    robot_replay::JsonValue hide_args = robot_replay::JsonValue::MakeObject();
+    hide_args.SetField("visible", false);
+    ExpectTrue(controller.ExecuteCommand("ui.set_status_bar_visible", hide_args).ok,
+               "ui.set_status_bar_visible(false) should succeed");
+    ExpectTrue(!controller.GetState().status_bar_visible, "status bar should now be hidden");
+
+    robot_replay::JsonValue show_args = robot_replay::JsonValue::MakeObject();
+    show_args.SetField("visible", true);
+    ExpectTrue(controller.ExecuteCommand("ui.set_debug_panel_visible", show_args).ok,
+               "ui.set_debug_panel_visible(true) should succeed");
+    ExpectTrue(controller.GetState().debug_panel_visible, "debug panel should now be visible");
+
+    robot_replay::JsonValue open_args = robot_replay::JsonValue::MakeObject();
+    open_args.SetField("open", true);
+    ExpectTrue(controller.ExecuteCommand("ui.set_settings_window_open", open_args).ok,
+               "ui.set_settings_window_open(true) should succeed");
+    ExpectTrue(controller.GetState().settings_window_open, "settings window should now be open");
+}
+
+}  // namespace
+
+int main() {
+    TestCommandAndProbeDiscovery();
+    TestViewportCommandsAndStateClamping();
+    TestStateProbeJsonSerialization();
+    TestTraceObservability();
+    TestThemeAndUiLayoutCommands();
+
+    if (g_failed_checks > 0) {
+        std::cerr << "Tests failed with " << g_failed_checks << " error(s).\n";
+        return 1;
+    }
+
+    std::cout << "All core_api_test checks passed.\n";
+    return 0;
+}

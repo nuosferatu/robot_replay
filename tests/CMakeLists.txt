@@ -1,0 +1,60 @@
+add_executable(core_api_test
+    core_api_test.cc
+)
+
+target_link_libraries(core_api_test
+    PRIVATE
+        robot_replay_core
+)
+
+target_compile_features(core_api_test PRIVATE cxx_std_20)
+
+if(MSVC)
+    target_compile_options(core_api_test PRIVATE /W4)
+else()
+    target_compile_options(core_api_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_test(NAME core_api_test COMMAND core_api_test)
+
+add_executable(m1_engine_test
+    m1_engine_test.cc
+)
+
+target_link_libraries(m1_engine_test
+    PRIVATE
+        robot_replay_core
+)
+
+target_compile_features(m1_engine_test PRIVATE cxx_std_20)
+
+if(MSVC)
+    target_compile_options(m1_engine_test PRIVATE /W4)
+else()
+    target_compile_options(m1_engine_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_test(NAME m1_engine_test COMMAND m1_engine_test)
+
+add_executable(ui_menu_test
+    ui_menu_test.cc
+    ../src/app/app_view_model.h
+    ../src/app/app_view_model.cc
+    ../src/app/platform_window_stub.cc
+)
+
+target_include_directories(ui_menu_test
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/../src
+)
+
+target_link_libraries(ui_menu_test
+    PRIVATE
+        robot_replay_render
+        robot_replay_uiplugin
+        Qt6::Test
+)
+
+target_compile_features(ui_menu_test PRIVATE cxx_std_20)
+
+add_test(NAME ui_menu_test COMMAND ui_menu_test)

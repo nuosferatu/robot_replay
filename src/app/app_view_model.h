@@ -1,0 +1,230 @@
+#ifndef ROBOT_REPLAY_APP_APP_VIEW_MODEL_H_
+#define ROBOT_REPLAY_APP_APP_VIEW_MODEL_H_
+
+#include <QElapsedTimer>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QTimer>
+#include <QVariantList>
+#include <QWindow>
+
+#include "core/state/app_controller.h"
+
+namespace robot_replay {
+
+// 极薄的 QML 桥接层：只读暴露核心状态与回放遥测，所有 UI 操作统一转发给 AI-Native 命令中心
+class AppViewModel : public QObject {
+    Q_OBJECT
+
+    Q_PROPERTY(QString themeMode READ ThemeModeString NOTIFY stateChanged)
+    Q_PROPERTY(bool isLightTheme READ IsLightTheme NOTIFY stateChanged)
+    Q_PROPERTY(QString iconStyle READ IconStyleString NOTIFY stateChanged)
+    Q_PROPERTY(QString uiFontFamily READ UiFontFamily CONSTANT)
+    Q_PROPERTY(QString monoFontFamily READ MonoFontFamily CONSTANT)
+
+    Q_PROPERTY(bool showGrid READ ShowGrid NOTIFY stateChanged)
+    Q_PROPERTY(bool showAxes READ ShowAxes NOTIFY stateChanged)
+    Q_PROPERTY(QString coordFrame READ CoordFrame NOTIFY stateChanged)
+    Q_PROPERTY(int sceneRevision READ SceneRevision NOTIFY stateChanged)
+
+    Q_PROPERTY(bool leftPanelVisible READ LeftPanelVisible NOTIFY stateChanged)
+    Q_PROPERTY(int leftPanelWidth READ LeftPanelWidth NOTIFY stateChanged)
+    Q_PROPERTY(int rightPanelWidth READ RightPanelWidth NOTIFY stateChanged)
+    Q_PROPERTY(bool cameraExpanded READ CameraExpanded NOTIFY stateChanged)
+    Q_PROPERTY(bool statusBarVisible READ StatusBarVisible NOTIFY stateChanged)
+    Q_PROPERTY(bool debugPanelVisible READ DebugPanelVisible NOTIFY stateChanged)
+    Q_PROPERTY(bool logPanelVisible READ LogPanelVisible NOTIFY stateChanged)
+    Q_PROPERTY(bool settingsWindowOpen READ SettingsWindowOpen NOTIFY stateChanged)
+
+    Q_PROPERTY(QString activeWorkspace READ ActiveWorkspace NOTIFY stateChanged)
+    Q_PROPERTY(QStringList availableWorkspaces READ AvailableWorkspaces NOTIFY stateChanged)
+    Q_PROPERTY(QStringList recentLogDirectories READ RecentLogDirectories NOTIFY stateChanged)
+
+    Q_PROPERTY(QString statusMessage READ StatusMessage NOTIFY stateChanged)
+    Q_PROPERTY(QString statusLevel READ StatusLevel NOTIFY stateChanged)
+    Q_PROPERTY(QString statusRightInfo READ StatusRightInfo NOTIFY stateChanged)
+    Q_PROPERTY(QString currentTimestampHudText READ CurrentTimestampHudText NOTIFY stateChanged)
+
+    Q_PROPERTY(double cameraYawDeg READ CameraYawDeg NOTIFY stateChanged)
+    Q_PROPERTY(double cameraPitchDeg READ CameraPitchDeg NOTIFY stateChanged)
+    Q_PROPERTY(double cameraDistance READ CameraDistance NOTIFY stateChanged)
+    Q_PROPERTY(double cameraTargetX READ CameraTargetX NOTIFY stateChanged)
+    Q_PROPERTY(double cameraTargetY READ CameraTargetY NOTIFY stateChanged)
+    Q_PROPERTY(double cameraTargetZ READ CameraTargetZ NOTIFY stateChanged)
+    Q_PROPERTY(bool isCameraModified READ IsCameraModified NOTIFY stateChanged)
+
+    // M1 回放与时间轴只读绑定属性
+    Q_PROPERTY(QString logDirectory READ LogDirectory NOTIFY stateChanged)
+    Q_PROPERTY(QString playbackStatus READ PlaybackStatusString NOTIFY stateChanged)
+    Q_PROPERTY(bool isPlaying READ IsPlaying NOTIFY stateChanged)
+    Q_PROPERTY(bool hasPlaybackData READ HasPlaybackData NOTIFY stateChanged)
+    Q_PROPERTY(bool loadingData READ LoadingData NOTIFY stateChanged)
+    Q_PROPERTY(bool loadingFinished READ LoadingFinished NOTIFY stateChanged)
+    Q_PROPERTY(double startTsMs READ StartTsMs NOTIFY stateChanged)
+    Q_PROPERTY(double currentTsMs READ CurrentTsMs NOTIFY stateChanged)
+    Q_PROPERTY(double maxPlayedTsMs READ MaxPlayedTsMs NOTIFY stateChanged)
+    Q_PROPERTY(double loadedEndTsMs READ LoadedEndTsMs NOTIFY stateChanged)
+    Q_PROPERTY(QString targetSpeed READ TargetSpeed NOTIFY stateChanged)
+    Q_PROPERTY(QString lastNormalSpeed READ LastNormalSpeed NOTIFY stateChanged)
+    Q_PROPERTY(QString actualSpeedText READ ActualSpeedText NOTIFY stateChanged)
+    Q_PROPERTY(QString stepFilter READ StepFilter NOTIFY stateChanged)
+    Q_PROPERTY(QStringList stepOptions READ StepOptions NOTIFY stateChanged)
+
+    // 侧边栏可折叠渲染器配置模型与右侧日志面板数据
+    Q_PROPERTY(QVariantList renderersModel READ RenderersModel NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList visibleLogsModel READ VisibleLogsModel NOTIFY stateChanged)
+
+    // Debug & Probe 结构化探针视图
+    Q_PROPERTY(QString probeStateJson READ ProbeStateJson NOTIFY stateChanged)
+    Q_PROPERTY(QString snapshotProbeJson READ SnapshotProbeJson NOTIFY stateChanged)
+    Q_PROPERTY(QString bufferStatsJson READ BufferStatsJson NOTIFY stateChanged)
+    Q_PROPERTY(QString traceEventsJson READ TraceEventsJson NOTIFY stateChanged)
+    Q_PROPERTY(QString capabilitiesJson READ CapabilitiesJson NOTIFY stateChanged)
+
+public:
+    explicit AppViewModel(AppController& controller,
+                          QString ui_font_family = QString(),
+                          QString mono_font_family = QString(),
+                          QObject* parent = nullptr);
+    ~AppViewModel() override;
+
+    QString ThemeModeString() const;
+    bool IsLightTheme() const;
+    QString IconStyleString() const;
+    QString UiFontFamily() const { return ui_font_family_; }
+    QString MonoFontFamily() const { return mono_font_family_; }
+
+    bool ShowGrid() const;
+    bool ShowAxes() const;
+    QString CoordFrame() const;
+    int SceneRevision() const { return scene_revision_; }
+
+    bool LeftPanelVisible() const;
+    int LeftPanelWidth() const;
+    int RightPanelWidth() const;
+    bool CameraExpanded() const;
+    bool StatusBarVisible() const;
+    bool DebugPanelVisible() const;
+    bool LogPanelVisible() const;
+    bool SettingsWindowOpen() const;
+
+    QString ActiveWorkspace() const;
+    QStringList AvailableWorkspaces() const;
+    QStringList RecentLogDirectories() const;
+
+    QString StatusMessage() const;
+    QString StatusLevel() const;
+    QString StatusRightInfo() const;
+    QString CurrentTimestampHudText() const;
+
+    double CameraYawDeg() const;
+    double CameraPitchDeg() const;
+    double CameraDistance() const;
+    double CameraTargetX() const;
+    double CameraTargetY() const;
+    double CameraTargetZ() const;
+    bool IsCameraModified() const;
+
+    QString LogDirectory() const;
+    QString PlaybackStatusString() const;
+    bool IsPlaying() const;
+    bool HasPlaybackData() const;
+    bool LoadingData() const;
+    bool LoadingFinished() const;
+    double StartTsMs() const;
+    double CurrentTsMs() const;
+    double MaxPlayedTsMs() const;
+    double LoadedEndTsMs() const;
+    QString TargetSpeed() const;
+    QString LastNormalSpeed() const;
+    QString ActualSpeedText() const;
+    QString StepFilter() const;
+    QStringList StepOptions() const;
+
+    QVariantList RenderersModel() const;
+    QVariantList VisibleLogsModel() const;
+
+    QString ProbeStateJson() const;
+    QString SnapshotProbeJson() const;
+    QString BufferStatsJson() const;
+    QString TraceEventsJson() const;
+    QString CapabilitiesJson() const;
+
+    // 原有基础 UI 与视口命令入口
+    Q_INVOKABLE void setTheme(const QString& theme);
+    Q_INVOKABLE void setIconStyle(const QString& style);
+    Q_INVOKABLE void setGridVisible(bool visible);
+    Q_INVOKABLE void setAxesVisible(bool visible);
+    Q_INVOKABLE void setCoordFrame(const QString& frame);
+    Q_INVOKABLE void setLeftPanelVisible(bool visible);
+    Q_INVOKABLE void setStatusBarVisible(bool visible);
+    Q_INVOKABLE void setDebugPanelVisible(bool visible);
+    Q_INVOKABLE void setSettingsWindowOpen(bool open);
+    Q_INVOKABLE void resetCamera();
+    Q_INVOKABLE void saveDefaultCamera();
+    Q_INVOKABLE void clearTrace();
+    Q_INVOKABLE void setCamera(double yaw_deg,
+                               double pitch_deg,
+                               double distance,
+                               double target_x,
+                               double target_y,
+                               double target_z);
+    Q_INVOKABLE QString queryProbeJson(const QString& probe_name) const;
+    Q_INVOKABLE void configureWindow(QWindow* window, bool only_close_button) const;
+
+    // M1 数据目录、回放控制与渲染器管理命令入口
+    Q_INVOKABLE void setLogDirectory(const QString& dir_or_url);
+    Q_INVOKABLE void removeRecentLogDirectory(const QString& dir_path);
+    Q_INVOKABLE void selectWorkspace(const QString& name);
+    Q_INVOKABLE void setPanelWidths(int left_width, int right_width);
+    Q_INVOKABLE void setCameraExpanded(bool expanded);
+    Q_INVOKABLE void togglePlayPause();
+    Q_INVOKABLE void stopPlayback();
+    Q_INVOKABLE void seekTo(double timestamp_ms);
+    Q_INVOKABLE void stepNext();
+    Q_INVOKABLE void stepPrev();
+    Q_INVOKABLE void setTargetSpeed(const QString& speed_label);
+    Q_INVOKABLE void setStepFilter(const QString& filter);
+
+    Q_INVOKABLE void addRenderer(const QString& kind);
+    Q_INVOKABLE void duplicateRenderer(const QString& id);
+    Q_INVOKABLE void moveRenderer(const QString& id, const QString& direction);
+    Q_INVOKABLE void removeRenderer(const QString& id);
+    Q_INVOKABLE void setRendererEnabled(const QString& id, bool enabled);
+    Q_INVOKABLE void setRendererExpanded(const QString& id, bool expanded);
+    Q_INVOKABLE void setRendererName(const QString& id, const QString& name);
+    Q_INVOKABLE void setRendererTopic(const QString& id, const QString& topic);
+    Q_INVOKABLE void setRendererSyncPoseType(const QString& id, const QString& pose_type);
+    Q_INVOKABLE void setRendererSyncPoseTopic(const QString& id, const QString& pose_topic);
+    Q_INVOKABLE void setRendererColor(const QString& id, const QString& color_name);
+    Q_INVOKABLE void setRendererPointSize(const QString& id, double size);
+    Q_INVOKABLE void setRendererGridResolution(const QString& id, double resolution);
+    Q_INVOKABLE void setRendererGridSubdivisions(const QString& id, int subdivisions);
+    Q_INVOKABLE void setRendererGridMajorCells(const QString& id, int major_cells);
+    Q_INVOKABLE void setRendererAxesStyle(const QString& id, const QString& style);
+    Q_INVOKABLE void setRendererAxisColor(const QString& id,
+                                          const QString& axis,
+                                          const QString& color_name);
+    Q_INVOKABLE void closeLogPanel();
+
+signals:
+    void stateChanged();
+
+private:
+    void SyncPlaybackTimer();
+
+    AppController& controller_;
+    uint64_t listener_id_ = 0;
+    QString ui_font_family_;
+    QString mono_font_family_;
+    IconStyle applied_icon_style_ = IconStyle::Rounded;
+    int scene_revision_ = 0;
+
+    QTimer playback_timer_;
+    QElapsedTimer wall_clock_;
+};
+
+}  // namespace robot_replay
+
+#endif  // ROBOT_REPLAY_APP_APP_VIEW_MODEL_H_
