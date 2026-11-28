@@ -1,21 +1,66 @@
 import QtQuick
 
-// 紧凑工业风格自建按钮：硬朗 1px 边框、2px 微角、无多余过渡动画。
+// 紧凑工业风格自建按钮：硬朗 1px 边框、2px 微角、支持纯文字、纯图标或图标+文字。
 Item {
     id: root
 
     property string text: ""
+    property string iconSource: ""
+    property int iconSize: 14
+    property bool borderless: false
+    property color activeForegroundColor: Theme.accent
     property bool active: false
     property bool primary: false
     property bool enabledState: true
     property int horizontalPadding: Theme.spacingMd
+    property string tooltipText: ""
+    property string statusHint: ""
 
     signal clicked()
 
-    implicitHeight: Theme.controlHeight
-    implicitWidth: Math.max(54, label.implicitWidth + horizontalPadding * 2)
+    implicitHeight: (text.length === 0 && iconSource.length > 0)
+                        ? Math.max(Theme.controlHeight, iconSize + 4)
+                        : Theme.controlHeight
+    implicitWidth: {
+        if (text.length === 0 && iconSource.length > 0) {
+            return Math.max(Theme.controlHeight, iconSize + 4)
+        }
+        return Math.max(54, contentRow.implicitWidth + horizontalPadding * 2)
+    }
+
+    readonly property color foregroundColor: {
+        if (!root.enabledState) {
+            return Theme.textMuted
+        }
+        return root.primary ? Theme.textOnAccent : Theme.textPrimary
+    }
+
+    // 图标遵循全项目统一规则：可用默认白(深色)/黑(浅色)或指定语义色，不可用为灰；悬浮与按下叠加灰阶遮罩
+    readonly property color iconBaseColor: {
+        if (!root.enabledState) {
+            return Theme.iconDisabled
+        }
+        if (root.borderless) {
+            return root.active ? root.activeForegroundColor : Theme.iconDefault
+        }
+        return root.primary ? Theme.textOnAccent : Theme.iconDefault
+    }
+
+    readonly property color iconOverlay: {
+        if (!root.enabledState) {
+            return "transparent"
+        }
+        if (mouseArea.pressed) {
+            return Theme.iconPressedOverlay
+        }
+        if (mouseArea.containsMouse) {
+            return Theme.iconHoverOverlay
+        }
+        return "transparent"
+    }
 
     Rectangle {
+        visible: !root.borderless
         anchors.fill: parent
         radius: Theme.radiusSm
 
@@ -40,22 +85,34 @@ Item {
             if (root.primary || root.active) {
                 return Theme.borderAccent
             }
-            return mouseArea.containsMouse ? Theme.borderStrong : Theme.borderSubtle
+            return (root.enabledState && mouseArea.containsMouse) ? Theme.borderStrong : Theme.borderSubtle
         }
     }
 
-    Text {
-        id: label
+    Row {
+        id: contentRow
         anchors.centerIn: parent
-        text: root.text
-        font.family: Theme.fontFamily
-        font.pixelSize: Theme.fontSizeSm
-        font.weight: (root.primary || root.active) ? Font.Medium : Font.Normal
-        color: {
-            if (!root.enabledState) {
-                return Theme.textMuted
-            }
-            return root.primary ? Theme.textOnAccent : Theme.textPrimary
+        spacing: (root.iconSource.length > 0 && root.text.length > 0) ? Theme.spacingXs : 0
+
+        AppIcon {
+            visible: root.iconSource.length > 0
+            anchors.verticalCenter: parent.verticalCenter
+            width: root.iconSize
+            height: root.iconSize
+            source: root.iconSource
+            color: root.iconBaseColor
+            overlayColor: root.iconOverlay
+        }
+
+        Text {
+            id: label
+            visible: root.text.length > 0
+            anchors.verticalCenter: parent.verticalCenter
+            text: root.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSizeSm
+            font.weight: (root.primary || root.active) ? Font.Medium : Font.Normal
+            color: root.foregroundColor
         }
     }
 
@@ -63,9 +120,38 @@ Item {
         id: mouseArea
         anchors.fill: parent
         hoverEnabled: true
-        enabled: root.enabledState
         cursorShape: root.enabledState ? Qt.PointingHandCursor : Qt.ArrowCursor
 
-        onClicked: root.clicked()
+        onContainsMouseChanged: {
+            TooltipBus.handleHover(root, containsMouse, root.tooltipText)
+            TooltipBus.setStatusHint(root, containsMouse, root.statusHint)
+        }
+        onPressed: TooltipBus.hideAll()
+        onClicked: {
+            if (root.enabledState) {
+                root.clicked()
+            }
+        }
+    }
+
+    onTooltipTextChanged: {
+        if (mouseArea.containsMouse) {
+            TooltipBus.handleHover(root, true, tooltipText)
+        }
+    }
+    onStatusHintChanged: {
+        if (mouseArea.containsMouse) {
+            TooltipBus.setStatusHint(root, true, statusHint)
+        }
+    }
+    onVisibleChanged: {
+        if (!visible) {
+            TooltipBus.hideFor(root)
+            TooltipBus.clearStatusHintFor(root)
+        }
+    }
+    Component.onDestruction: {
+        TooltipBus.hideFor(root)
+        TooltipBus.clearStatusHintFor(root)
     }
 }

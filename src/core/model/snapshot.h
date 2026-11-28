@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/api/json_value.h"
@@ -11,7 +12,10 @@
 
 namespace robot_replay {
 
-// 某个 Topic 在指定时刻 t 命中的轻量切片视图（同毫秒允许存在多条记录）
+// 轨道复合索引键：由数据类型与 Topic 共同确定，允许不同数据类型使用相同的 Topic 名称而不冲突
+using TopicKey = std::pair<DataType, std::string>;
+
+// 某个轨道（data_type + topic）在指定时刻 t 命中的轻量切片视图（同毫秒允许存在多条记录）
 struct TopicSlice {
     std::string topic;
     DataType data_type = DataType::Unknown;
@@ -45,10 +49,11 @@ struct TopicSlice {
 struct WorldSnapshot {
     int64_t timestamp_ms = 0;
     bool valid = false;
-    std::map<std::string, TopicSlice> topics;
+    std::map<TopicKey, TopicSlice> topics;
 
-    const TopicSlice* FindTopic(const std::string& topic_name) const {
-        const auto it = topics.find(topic_name);
+    // 按 (data_type, topic) 精确查找轨道切片
+    const TopicSlice* FindTopic(DataType data_type, const std::string& topic_name) const {
+        const auto it = topics.find(TopicKey{data_type, topic_name});
         if (it == topics.end()) {
             return nullptr;
         }
@@ -61,8 +66,9 @@ struct WorldSnapshot {
         root.SetField("timestamp_ms", timestamp_ms);
 
         JsonValue topic_obj = JsonValue::MakeObject();
-        for (const auto& [name, slice] : topics) {
-            topic_obj.SetField(name, slice.ToJson());
+        for (const auto& [key, slice] : topics) {
+            const std::string composite_key = DataTypeToString(key.first) + ":" + key.second;
+            topic_obj.SetField(composite_key, slice.ToJson());
         }
         root.SetField("topics", std::move(topic_obj));
         return root;

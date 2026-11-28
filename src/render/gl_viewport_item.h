@@ -15,7 +15,7 @@ namespace robot_replay {
 // 供渲染线程只读消费的场景数据快照（在 synchronize 同步点一次性采集）
 struct ViewportSceneData {
     WorldSnapshot snapshot;
-    std::vector<RendererConfig> renderers;
+    std::vector<RendererConfigPtr> renderers;
     CoordFrame coord_frame = CoordFrame::Map;
 };
 

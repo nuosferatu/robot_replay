@@ -1,6 +1,5 @@
 #include <filesystem>
 
-#include <QDir>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QLocale>
@@ -14,7 +13,6 @@
 #include "app/app_view_model.h"
 #include "app/font_loader.h"
 #include "app/platform_window.h"
-#include "core/parsers/builtin_parsers.h"
 #include "core/state/app_controller.h"
 #include "render/gl_viewport_item.h"
 
@@ -42,15 +40,6 @@ void ConfigureOpenGlGraphicsApi() {
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 }
 
-// 若工作目录尚无默认样例数据，则生成一套标准模拟数据集（仅落盘，不自动预加载）
-void EnsureSampleDataExists() {
-    const std::filesystem::path sample_dir =
-        std::filesystem::path(QDir::currentPath().toStdString()) / "sample_data" / "demo_run";
-    if (!std::filesystem::exists(sample_dir / "pointcloud.bin")) {
-        robot_replay::GenerateSampleLogDirectory(sample_dir, 120, 1700000000000LL);
-    }
-}
-
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -64,8 +53,8 @@ int main(int argc, char* argv[]) {
     app.setApplicationName(QStringLiteral("Robot Replay"));
     app.setApplicationDisplayName(QStringLiteral("Robot Replay"));
     app.setOrganizationName(QStringLiteral("RobotReplay"));
-
-    EnsureSampleDataExists();
+    // 关闭最后一个窗口即直接退出整个应用进程，不残留后台驻留进程
+    app.setQuitOnLastWindowClosed(true);
 
     // 加载随软件绑定的 UI 非等宽字体与 Maple Mono CN 等宽字体
     const robot_replay::LoadedFontFamilies fonts = robot_replay::LoadBundledFonts();
@@ -81,7 +70,7 @@ int main(int argc, char* argv[]) {
     robot_replay::GlViewportItem::SetGlobalSceneProvider([&controller]() {
         robot_replay::ViewportSceneData scene;
         scene.snapshot = controller.Playback().GetCurrentSnapshot();
-        scene.renderers = controller.GetState().renderers;
+        scene.renderers = robot_replay::CloneRendererList(controller.GetState().renderers);
         scene.coord_frame = controller.GetState().viewport.coord_frame;
         return scene;
     });
@@ -106,6 +95,16 @@ int main(int argc, char* argv[]) {
     QQmlApplicationEngine engine;
     QObject::connect(
         &engine,
+        &QQmlEngine::quit,
+        &app,
+        []() {
+            QCoreApplication::quit();
+            robot_replay::WakePlatformEventLoop();
+        },
+        Qt::QueuedConnection
+    );
+    QObject::connect(
+        &engine,
         &QQmlApplicationEngine::objectCreationFailed,
         &app,
         []() { QCoreApplication::exit(-1); },
@@ -118,10 +117,22 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    // 对主窗口应用平台原生标题居中配置
+    // 对主窗口应用平台原生标题居中配置，绑定唯一主窗口关闭即退出的原生通知，
+    // 并移除 macOS 菜单中按住 Option 出现的“退出并保留窗口”项
     if (auto* main_window = qobject_cast<QWindow*>(engine.rootObjects().first())) {
         robot_replay::ConfigureNativeWindow(main_window, false);
+        robot_replay::BindMainWindowCloseToQuit(main_window, [&view_model]() {
+            view_model.requestApplicationExit();
+        });
     }
+    robot_replay::InstallPlatformMenuSanitizer();
+
+    // 应用退出前主动停止后台加载线程与模拟会话，确保终端进程即时干净退出
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&controller]() {
+        controller.Playback().Stop();
+        robot_replay::UnbindMainWindowCloseToQuit();
+        robot_replay::UninstallPlatformMenuSanitizer();
+    });
 
     return app.exec();
 }

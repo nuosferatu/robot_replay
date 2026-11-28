@@ -52,8 +52,20 @@ std::filesystem::path ConfigStore::WorkspacesDir() const {
     return root_dir_ / "workspaces";
 }
 
+std::filesystem::path ConfigStore::WorkspaceDir(const std::string& name) const {
+    return WorkspacesDir() / name;
+}
+
 std::filesystem::path ConfigStore::WorkspacePath(const std::string& name) const {
+    return WorkspaceDir(name) / "layout.json";
+}
+
+std::filesystem::path ConfigStore::LegacyWorkspacePath(const std::string& name) const {
     return WorkspacesDir() / (name + ".json");
+}
+
+std::filesystem::path ConfigStore::WorkspaceParamsPath(const std::string& name) const {
+    return WorkspaceDir(name) / "config.json";
 }
 
 bool ConfigStore::LoadPreferences(AppPreferences& out_prefs) const {
@@ -98,6 +110,9 @@ bool ConfigStore::LoadPreferences(AppPreferences& out_prefs) const {
         !v->AsString()->empty()) {
         out_prefs.last_workspace = *v->AsString();
     }
+    if (const auto* v = parsed->FindField("confirm_unsaved_workspace"); v && v->AsBool()) {
+        out_prefs.confirm_unsaved_workspace = *v->AsBool();
+    }
 
     out_prefs.recent_log_directories.clear();
     if (const auto* arr = parsed->FindField("recent_log_directories"); arr && arr->AsArray()) {
@@ -123,6 +138,7 @@ bool ConfigStore::SavePreferences(const AppPreferences& prefs) const {
     root.SetField("last_normal_speed", prefs.last_normal_speed);
     root.SetField("last_log_directory", prefs.last_log_directory);
     root.SetField("last_workspace", prefs.last_workspace);
+    root.SetField("confirm_unsaved_workspace", prefs.confirm_unsaved_workspace);
 
     JsonValue recent = JsonValue::MakeArray();
     for (const auto& dir : prefs.recent_log_directories) {
@@ -143,13 +159,16 @@ std::vector<std::string> ConfigStore::ListWorkspaces() const {
     if (std::filesystem::exists(WorkspacesDir(), ec) &&
         std::filesystem::is_directory(WorkspacesDir(), ec)) {
         for (const auto& entry : std::filesystem::directory_iterator(WorkspacesDir(), ec)) {
-            if (entry.is_regular_file() && entry.path().extension() == ".json") {
+            if (entry.is_directory()) {
+                names.push_back(entry.path().filename().string());
+            } else if (entry.is_regular_file() && entry.path().extension() == ".json") {
                 names.push_back(entry.path().stem().string());
             }
         }
     }
 
     std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
     if (names.empty()) {
         names.push_back("default");
     }
@@ -161,8 +180,10 @@ bool ConfigStore::LoadWorkspace(const std::string& name, WorkspaceConfig& out_ws
         return false;
     }
 
+    // 优先读取 workspaces/<name>/layout.json，若不存在则兼容回退读取旧版 workspaces/<name>.json
     std::string text;
-    if (!ReadFileToString(WorkspacePath(name), text)) {
+    if (!ReadFileToString(WorkspacePath(name), text) &&
+        !ReadFileToString(LegacyWorkspacePath(name), text)) {
         return false;
     }
 
@@ -231,79 +252,16 @@ bool ConfigStore::LoadWorkspace(const std::string& name, WorkspaceConfig& out_ws
     out_ws.renderers.clear();
     if (const auto* arr = parsed->FindField("renderers"); arr && arr->AsArray()) {
         for (const auto& item : *arr->AsArray()) {
-            if (!item.IsObject()) {
-                continue;
+            if (RendererConfigPtr cfg = DeserializeRendererConfig(item)) {
+                out_ws.renderers.push_back(std::move(cfg));
             }
-
-            RendererConfig cfg;
-            if (const auto* v = item.FindField("id"); v && v->AsString()) {
-                cfg.id = *v->AsString();
-            }
-            if (const auto* v = item.FindField("kind"); v && v->AsString()) {
-                RendererKind kind = RendererKind::PointCloud;
-                if (!TryParseRendererKind(*v->AsString(), kind)) {
-                    continue;
-                }
-                cfg.kind = kind;
-            }
-            if (const auto* v = item.FindField("name"); v && v->AsString()) {
-                cfg.name = *v->AsString();
-            }
-            if (const auto* v = item.FindField("enabled"); v && v->AsBool()) {
-                cfg.enabled = *v->AsBool();
-            }
-            if (const auto* v = item.FindField("expanded"); v && v->AsBool()) {
-                cfg.expanded = *v->AsBool();
-            }
-            if (const auto* v = item.FindField("topic"); v && v->AsString()) {
-                cfg.topic = *v->AsString();
-            }
-            if (const auto* v = item.FindField("sync_pose_type"); v && v->AsString()) {
-                cfg.sync_pose_type = *v->AsString();
-            }
-            if (const auto* v = item.FindField("sync_pose_topic"); v && v->AsString()) {
-                cfg.sync_pose_topic = *v->AsString();
-            }
-            if (const auto* v = item.FindField("color_name"); v && v->AsString()) {
-                cfg.color_name = *v->AsString();
-            }
-            if (const auto* v = item.FindField("point_size"); v && v->AsDouble()) {
-                cfg.point_size = static_cast<float>(*v->AsDouble());
-            }
-            if (const auto* v = item.FindField("grid_resolution"); v && v->AsDouble()) {
-                cfg.grid_resolution = *v->AsDouble();
-            }
-            if (const auto* v = item.FindField("grid_subdivisions"); v && v->AsInt()) {
-                cfg.grid_subdivisions = static_cast<int>(*v->AsInt());
-            }
-            if (const auto* v = item.FindField("grid_major_cells"); v && v->AsInt()) {
-                cfg.grid_major_cells = static_cast<int>(*v->AsInt());
-            }
-            if (const auto* v = item.FindField("axes_style"); v && v->AsString()) {
-                cfg.axes_style = *v->AsString();
-            }
-            if (const auto* v = item.FindField("axis_x_color"); v && v->AsString()) {
-                cfg.axis_x_color = *v->AsString();
-            }
-            if (const auto* v = item.FindField("axis_y_color"); v && v->AsString()) {
-                cfg.axis_y_color = *v->AsString();
-            }
-            if (const auto* v = item.FindField("axis_z_color"); v && v->AsString()) {
-                cfg.axis_z_color = *v->AsString();
-            }
-
-            out_ws.renderers.push_back(std::move(cfg));
         }
     }
 
     return true;
 }
 
-bool ConfigStore::SaveWorkspace(const WorkspaceConfig& ws) const {
-    if (!IsEnabled() || ws.name.empty()) {
-        return false;
-    }
-
+JsonValue ConfigStore::SerializeWorkspace(const WorkspaceConfig& ws) {
     JsonValue root = JsonValue::MakeObject();
     root.SetField("name", ws.name);
     root.SetField("coord_frame", CoordFrameToString(ws.coord_frame));
@@ -317,74 +275,106 @@ bool ConfigStore::SaveWorkspace(const WorkspaceConfig& ws) const {
 
     JsonValue arr = JsonValue::MakeArray();
     for (const auto& r : ws.renderers) {
-        arr.PushBack(r.ToJson());
+        if (r) {
+            arr.PushBack(r->ToJson());
+        }
     }
     root.SetField("renderers", std::move(arr));
+    return root;
+}
 
+bool ConfigStore::SaveWorkspace(const WorkspaceConfig& ws) const {
+    if (!IsEnabled() || ws.name.empty()) {
+        return false;
+    }
+
+    const JsonValue root = SerializeWorkspace(ws);
     return WriteStringToFile(WorkspacePath(ws.name), root.ToJsonString(true, 4) + "\n");
+}
+
+bool ConfigStore::LoadWorkspaceParams(const std::string& name, JsonValue& out_params) const {
+    if (!IsEnabled() || name.empty()) {
+        return false;
+    }
+
+    std::string text;
+    if (!ReadFileToString(WorkspaceParamsPath(name), text)) {
+        return false;
+    }
+
+    const auto parsed = JsonValue::Parse(text);
+    if (!parsed.has_value() || !parsed->IsObject()) {
+        return false;
+    }
+
+    out_params = *parsed;
+    return true;
+}
+
+bool ConfigStore::SaveWorkspaceParams(const std::string& name, const JsonValue& params) const {
+    if (!IsEnabled() || name.empty() || !params.IsObject()) {
+        return false;
+    }
+
+    return WriteStringToFile(WorkspaceParamsPath(name), params.ToJsonString(true, 4) + "\n");
 }
 
 WorkspaceConfig ConfigStore::CreateDefaultWorkspaceConfig() {
     WorkspaceConfig ws;
     ws.name = "default";
 
-    RendererConfig grid;
-    grid.id = "renderer_1";
-    grid.kind = RendererKind::Grid;
-    grid.name = "Grid";
-    grid.enabled = true;
-    grid.expanded = false;
-    grid.color_name = "gray";
-    grid.grid_resolution = 1.0;
-    grid.grid_subdivisions = 5;
-    grid.grid_major_cells = 8;
+    auto grid = std::make_shared<GridRendererConfig>();
+    grid->id = "renderer_1";
+    grid->name = "Grid";
+    grid->enabled = true;
+    grid->expanded = false;
+    grid->color_name = "gray";
+    grid->grid_resolution = 1.0;
+    grid->grid_subdivisions = 5;
+    grid->grid_major_cells = 8;
     ws.renderers.push_back(std::move(grid));
 
-    RendererConfig axes;
-    axes.id = "renderer_2";
-    axes.kind = RendererKind::Axes;
-    axes.name = "Axes";
-    axes.enabled = true;
-    axes.expanded = false;
-    axes.axes_style = "rgb";
-    axes.color_name = "cyan";
-    axes.axis_x_color = "red";
-    axes.axis_y_color = "green";
-    axes.axis_z_color = "blue";
-    axes.point_size = 2.5f;
+    auto axes = std::make_shared<AxesRendererConfig>();
+    axes->id = "renderer_2";
+    axes->name = "Axes";
+    axes->enabled = true;
+    axes->expanded = false;
+    axes->axes_style = "rgb";
+    axes->color_name = "cyan";
+    axes->axis_x_color = "red";
+    axes->axis_y_color = "green";
+    axes->axis_z_color = "blue";
+    axes->axis_length = 2.5f;
     ws.renderers.push_back(std::move(axes));
 
-    RendererConfig cloud;
-    cloud.id = "renderer_3";
-    cloud.kind = RendererKind::PointCloud;
-    cloud.name = "Point Cloud";
-    cloud.enabled = true;
-    cloud.expanded = false;
-    cloud.topic = "/lidar/front_ground";
-    cloud.sync_pose_type = "pose_3d";
-    cloud.sync_pose_topic = "/localization/pose";
-    cloud.color_name = "cyan";
-    cloud.point_size = 3.0f;
+    auto cloud = std::make_shared<PointCloudRendererConfig>();
+    cloud->id = "renderer_3";
+    cloud->name = "Point Cloud";
+    cloud->enabled = true;
+    cloud->expanded = false;
+    cloud->topic = "/input/lidar/front_ground";
+    cloud->sync_pose_type = "pose_3d";
+    cloud->sync_pose_topic = "/input/localization/pose";
+    cloud->color_name = "cyan";
+    cloud->point_size = 3.0f;
     ws.renderers.push_back(std::move(cloud));
 
-    RendererConfig pose;
-    pose.id = "renderer_4";
-    pose.kind = RendererKind::Pose;
-    pose.name = "Pose";
-    pose.enabled = true;
-    pose.expanded = false;
-    pose.topic = "/localization/pose";
-    pose.color_name = "amber";
-    pose.point_size = 1.2f;
+    auto pose = std::make_shared<Pose3DRendererConfig>();
+    pose->id = "renderer_4";
+    pose->name = "Pose 3D";
+    pose->enabled = true;
+    pose->expanded = false;
+    pose->topic = "/input/localization/pose";
+    pose->color_name = "amber";
+    pose->arrow_scale = 1.2f;
     ws.renderers.push_back(std::move(pose));
 
-    RendererConfig log_view;
-    log_view.id = "renderer_5";
-    log_view.kind = RendererKind::LogView;
-    log_view.name = "Runtime Log";
-    log_view.enabled = false;
-    log_view.expanded = false;
-    log_view.topic = "/system/log";
+    auto log_view = std::make_shared<LogViewRendererConfig>();
+    log_view->id = "renderer_5";
+    log_view->name = "Runtime Log";
+    log_view->enabled = false;
+    log_view->expanded = false;
+    log_view->topic = "/input/system/log";
     ws.renderers.push_back(std::move(log_view));
 
     return ws;

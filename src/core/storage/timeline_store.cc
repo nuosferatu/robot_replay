@@ -7,11 +7,11 @@ namespace robot_replay {
 
 namespace {
 
-// 在有序记录数组内按 data_ts_ms 稳定插入（绝大多数情况下直接尾插，O(1)）
-void InsertRecordOrdered(std::vector<DataRecord>& records, DataRecord record) {
+// 在有序记录数组内按 data_ts_ms 稳定插入（绝大多数情况下直接尾插，O(1)），返回实际插入下标
+size_t InsertRecordOrdered(std::vector<DataRecord>& records, DataRecord record) {
     if (records.empty() || records.back().data_ts_ms <= record.data_ts_ms) {
         records.push_back(std::move(record));
-        return;
+        return records.size() - 1;
     }
 
     const auto pos = std::upper_bound(
@@ -22,47 +22,100 @@ void InsertRecordOrdered(std::vector<DataRecord>& records, DataRecord record) {
             return ts < item.data_ts_ms;
         }
     );
+    const size_t idx = static_cast<size_t>(pos - records.begin());
     records.insert(pos, std::move(record));
+    return idx;
 }
 
 }  // namespace
+
+void TimelineStore::InsertRecordLocked(DataRecord record) {
+    if (record.topic.empty()) {
+        return;
+    }
+
+    const uint64_t payload_sz =
+        record.payload ? static_cast<uint64_t>(record.payload->EstimateMemoryBytes()) : 0ULL;
+
+    const TopicKey key{record.data_type, record.topic};
+    auto& bucket = buckets_[key];
+    if (bucket.records.empty()) {
+        bucket.desc.topic = record.topic;
+        bucket.desc.data_type = record.data_type;
+        bucket.desc.first_ts_ms = record.data_ts_ms;
+        bucket.desc.last_ts_ms = record.data_ts_ms;
+        if (const auto ov_it = decay_overrides_.find(key); ov_it != decay_overrides_.end()) {
+            bucket.desc.decay_window_ms = ov_it->second;
+        } else if (const auto wild_it = topic_only_decay_overrides_.find(record.topic);
+                   wild_it != topic_only_decay_overrides_.end()) {
+            bucket.desc.decay_window_ms = wild_it->second;
+        }
+    } else {
+        bucket.desc.first_ts_ms = std::min(bucket.desc.first_ts_ms, record.data_ts_ms);
+        bucket.desc.last_ts_ms = std::max(bucket.desc.last_ts_ms, record.data_ts_ms);
+    }
+
+    if (!has_data_) {
+        has_data_ = true;
+        start_ts_ms_ = record.data_ts_ms;
+        loaded_end_ts_ms_ = record.data_ts_ms;
+    } else {
+        start_ts_ms_ = std::min(start_ts_ms_, record.data_ts_ms);
+        loaded_end_ts_ms_ = std::max(loaded_end_ts_ms_, record.data_ts_ms);
+    }
+
+    std::string log_tag;
+    const bool is_text_log = (record.data_type == DataType::TextLog);
+    if (is_text_log && record.payload) {
+        if (const auto* text_payload = dynamic_cast<const TextLogPayload*>(record.payload.get())) {
+            log_tag = text_payload->tag;
+        }
+    }
+
+    const size_t inserted_idx = InsertRecordOrdered(bucket.records, std::move(record));
+
+    // 为 TextLog 轨道维护带标签汇总下标（Tagged）与按原始 tag 分组下标（只存主数组下标，零载荷拷贝）
+    if (is_text_log) {
+        const bool was_tail_append = (inserted_idx + 1 == bucket.records.size());
+        if (!was_tail_append) {
+            for (size_t& existing_idx : bucket.tagged_indices) {
+                if (existing_idx >= inserted_idx) {
+                    ++existing_idx;
+                }
+            }
+            for (auto& [_, indices] : bucket.tag_indices) {
+                for (size_t& existing_idx : indices) {
+                    if (existing_idx >= inserted_idx) {
+                        ++existing_idx;
+                    }
+                }
+            }
+        }
+        if (!log_tag.empty()) {
+            auto insert_sorted_index = [was_tail_append, inserted_idx](std::vector<size_t>& vec) {
+                if (was_tail_append || vec.empty() || vec.back() < inserted_idx) {
+                    vec.push_back(inserted_idx);
+                } else {
+                    const auto pos = std::upper_bound(vec.begin(), vec.end(), inserted_idx);
+                    vec.insert(pos, inserted_idx);
+                }
+            };
+            insert_sorted_index(bucket.tagged_indices);
+            insert_sorted_index(bucket.tag_indices[log_tag]);
+        }
+    }
+
+    bucket.desc.record_count = static_cast<int64_t>(bucket.records.size());
+    bucket.payload_bytes += payload_sz;
+    approx_payload_bytes_ += payload_sz;
+    ++total_records_;
+}
 
 void TimelineStore::AppendSortedBatch(std::vector<DataRecord> batch, int64_t ready_until_ts_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
 
     for (auto& record : batch) {
-        if (record.topic.empty()) {
-            continue;
-        }
-
-        auto& bucket = buckets_[record.topic];
-        if (bucket.records.empty()) {
-            bucket.desc.track = record.track;
-            bucket.desc.topic = record.topic;
-            bucket.desc.data_type = record.data_type;
-            bucket.desc.first_ts_ms = record.data_ts_ms;
-            bucket.desc.last_ts_ms = record.data_ts_ms;
-            const auto ov_it = decay_overrides_.find(record.topic);
-            if (ov_it != decay_overrides_.end()) {
-                bucket.desc.decay_window_ms = ov_it->second;
-            }
-        } else {
-            bucket.desc.first_ts_ms = std::min(bucket.desc.first_ts_ms, record.data_ts_ms);
-            bucket.desc.last_ts_ms = std::max(bucket.desc.last_ts_ms, record.data_ts_ms);
-        }
-
-        if (!has_data_) {
-            has_data_ = true;
-            start_ts_ms_ = record.data_ts_ms;
-            loaded_end_ts_ms_ = record.data_ts_ms;
-        } else {
-            start_ts_ms_ = std::min(start_ts_ms_, record.data_ts_ms);
-            loaded_end_ts_ms_ = std::max(loaded_end_ts_ms_, record.data_ts_ms);
-        }
-
-        InsertRecordOrdered(bucket.records, std::move(record));
-        bucket.desc.record_count = static_cast<int64_t>(bucket.records.size());
-        ++total_records_;
+        InsertRecordLocked(std::move(record));
     }
 
     if (has_data_) {
@@ -70,6 +123,15 @@ void TimelineStore::AppendSortedBatch(std::vector<DataRecord> batch, int64_t rea
         if (ready_until_ts_ms_ < start_ts_ms_) {
             ready_until_ts_ms_ = start_ts_ms_;
         }
+    }
+}
+
+void TimelineStore::AppendRecord(DataRecord record) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const int64_t ts = record.data_ts_ms;
+    InsertRecordLocked(std::move(record));
+    if (has_data_ && ready_until_ts_ms_ < start_ts_ms_) {
+        ready_until_ts_ms_ = std::max(start_ts_ms_, ts);
     }
 }
 
@@ -81,14 +143,28 @@ void TimelineStore::Clear() {
     loaded_end_ts_ms_ = 0;
     ready_until_ts_ms_ = 0;
     total_records_ = 0;
+    approx_payload_bytes_ = 0;
 }
 
-void TimelineStore::SetTopicDecayWindow(const std::string& topic, int64_t decay_window_ms) {
+void TimelineStore::SetTopicDecayWindow(DataType data_type,
+                                        const std::string& topic,
+                                        int64_t decay_window_ms) {
     std::lock_guard<std::mutex> lock(mutex_);
     const int64_t clamped = std::max<int64_t>(0, decay_window_ms);
-    decay_overrides_[topic] = clamped;
 
-    const auto it = buckets_.find(topic);
+    if (data_type == DataType::Unknown) {
+        topic_only_decay_overrides_[topic] = clamped;
+        for (auto& [key, bucket] : buckets_) {
+            if (key.second == topic) {
+                bucket.desc.decay_window_ms = clamped;
+            }
+        }
+        return;
+    }
+
+    const TopicKey key{data_type, topic};
+    decay_overrides_[key] = clamped;
+    const auto it = buckets_.find(key);
     if (it != buckets_.end()) {
         it->second.desc.decay_window_ms = clamped;
     }
@@ -105,7 +181,7 @@ WorldSnapshot TimelineStore::BuildSnapshot(int64_t timestamp_ms) const {
         return snapshot;
     }
 
-    for (const auto& [topic_name, bucket] : buckets_) {
+    for (const auto& [key, bucket] : buckets_) {
         if (bucket.records.empty()) {
             continue;
         }
@@ -135,8 +211,8 @@ WorldSnapshot TimelineStore::BuildSnapshot(int64_t timestamp_ms) const {
         }
 
         TopicSlice slice;
-        slice.topic = topic_name;
-        slice.data_type = bucket.desc.data_type;
+        slice.topic = key.second;
+        slice.data_type = key.first;
         slice.matched_ts_ms = matched_ts;
 
         // 纯数据时间差 Decay 过期判断
@@ -148,7 +224,7 @@ WorldSnapshot TimelineStore::BuildSnapshot(int64_t timestamp_ms) const {
             slice.records_at_ts.assign(first_same_ts, upper);
         }
 
-        snapshot.topics.emplace(topic_name, std::move(slice));
+        snapshot.topics.emplace(key, std::move(slice));
     }
 
     return snapshot;
@@ -156,44 +232,107 @@ WorldSnapshot TimelineStore::BuildSnapshot(int64_t timestamp_ms) const {
 
 std::vector<DataRecord> TimelineStore::QueryLogsUpTo(const std::string& topic,
                                                      int64_t timestamp_ms,
-                                                     size_t max_count) const {
+                                                     size_t max_count,
+                                                     const std::string& tag_filter) const {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<DataRecord> result;
 
-    const auto it = buckets_.find(topic);
+    const auto it = buckets_.find(TopicKey{DataType::TextLog, topic});
     if (it == buckets_.end() || it->second.records.empty()) {
         return result;
     }
 
     const auto& records = it->second.records;
+    if (tag_filter.empty() || tag_filter == "All") {
+        const auto upper = std::upper_bound(
+            records.begin(),
+            records.end(),
+            timestamp_ms,
+            [](int64_t ts, const DataRecord& item) {
+                return ts < item.data_ts_ms;
+            }
+        );
+
+        const auto count = static_cast<size_t>(upper - records.begin());
+        if (count == 0) {
+            return result;
+        }
+
+        const size_t take = (max_count > 0 && count > max_count) ? max_count : count;
+        const auto start_it = upper - static_cast<std::ptrdiff_t>(take);
+        result.assign(start_it, upper);
+        return result;
+    }
+
+    // 过滤 "Tagged"（全部已打标签日志）或单个具体 tag：直接在轻量下标索引上二分查找，共享同一份 shared_ptr 载荷
+    const std::vector<size_t>* indices_ptr = nullptr;
+    if (tag_filter == "Tagged") {
+        indices_ptr = &it->second.tagged_indices;
+    } else {
+        const auto tag_it = it->second.tag_indices.find(tag_filter);
+        if (tag_it != it->second.tag_indices.end()) {
+            indices_ptr = &tag_it->second;
+        }
+    }
+    if (indices_ptr == nullptr || indices_ptr->empty()) {
+        return result;
+    }
+
+    const auto& indices = *indices_ptr;
     const auto upper = std::upper_bound(
-        records.begin(),
-        records.end(),
+        indices.begin(),
+        indices.end(),
         timestamp_ms,
-        [](int64_t ts, const DataRecord& item) {
-            return ts < item.data_ts_ms;
+        [&records](int64_t ts, size_t idx) {
+            return ts < records[idx].data_ts_ms;
         }
     );
 
-    const auto count = static_cast<size_t>(upper - records.begin());
+    const auto count = static_cast<size_t>(upper - indices.begin());
     if (count == 0) {
         return result;
     }
 
     const size_t take = (max_count > 0 && count > max_count) ? max_count : count;
     const auto start_it = upper - static_cast<std::ptrdiff_t>(take);
-    result.assign(start_it, upper);
+    result.reserve(take);
+    for (auto cur = start_it; cur != upper; ++cur) {
+        result.push_back(records[*cur]);
+    }
     return result;
+}
+
+std::vector<std::string> TimelineStore::ListLogTagsUpTo(const std::string& topic,
+                                                        int64_t timestamp_ms) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<std::string> tags;
+
+    const auto it = buckets_.find(TopicKey{DataType::TextLog, topic});
+    if (it == buckets_.end() || it->second.records.empty()) {
+        return tags;
+    }
+
+    const auto& records = it->second.records;
+    for (const auto& [tag_name, indices] : it->second.tag_indices) {
+        if (!indices.empty() && records[indices.front()].data_ts_ms <= timestamp_ms) {
+            tags.push_back(tag_name);
+        }
+    }
+    return tags;
 }
 
 bool TimelineStore::MatchesFilter(const TopicBucket& bucket, const std::string& filter) const {
     if (filter.empty() || filter == "any") {
         return true;
     }
+    const std::string type_str = DataTypeToString(bucket.desc.data_type);
+    if (filter == (type_str + ":" + bucket.desc.topic)) {
+        return true;
+    }
     if (bucket.desc.topic == filter) {
         return true;
     }
-    return DataTypeToString(bucket.desc.data_type) == filter;
+    return type_str == filter;
 }
 
 std::optional<int64_t> TimelineStore::FindNextTimestamp(
@@ -204,7 +343,7 @@ std::optional<int64_t> TimelineStore::FindNextTimestamp(
     bool found = false;
     int64_t best_ts = std::numeric_limits<int64_t>::max();
 
-    for (const auto& [topic_name, bucket] : buckets_) {
+    for (const auto& [key, bucket] : buckets_) {
         if (!MatchesFilter(bucket, type_or_topic_filter) || bucket.records.empty()) {
             continue;
         }
@@ -240,7 +379,7 @@ std::optional<int64_t> TimelineStore::FindPrevTimestamp(
     bool found = false;
     int64_t best_ts = std::numeric_limits<int64_t>::min();
 
-    for (const auto& [topic_name, bucket] : buckets_) {
+    for (const auto& [key, bucket] : buckets_) {
         if (!MatchesFilter(bucket, type_or_topic_filter) || bucket.records.empty()) {
             continue;
         }
@@ -284,7 +423,7 @@ std::vector<TopicDescriptor> TimelineStore::ListTopics() const {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<TopicDescriptor> list;
     list.reserve(buckets_.size());
-    for (const auto& [name, bucket] : buckets_) {
+    for (const auto& [key, bucket] : buckets_) {
         list.push_back(bucket.desc);
     }
     return list;
@@ -293,9 +432,9 @@ std::vector<TopicDescriptor> TimelineStore::ListTopics() const {
 std::vector<std::string> TimelineStore::ListTopicsByType(DataType type) const {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<std::string> topics;
-    for (const auto& [name, bucket] : buckets_) {
-        if (bucket.desc.data_type == type) {
-            topics.push_back(name);
+    for (const auto& [key, bucket] : buckets_) {
+        if (key.first == type) {
+            topics.push_back(key.second);
         }
     }
     return topics;
@@ -304,9 +443,10 @@ std::vector<std::string> TimelineStore::ListTopicsByType(DataType type) const {
 std::vector<std::string> TimelineStore::ListCompatibleSyncTopics(DataType source_type) const {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<std::string> topics;
-    for (const auto& [name, bucket] : buckets_) {
-        if (IsSyncCompatible(source_type, bucket.desc.data_type)) {
-            topics.push_back(name);
+    for (const auto& [key, bucket] : buckets_) {
+        if (IsSyncCompatible(source_type, key.first) &&
+            std::find(topics.begin(), topics.end(), key.second) == topics.end()) {
+            topics.push_back(key.second);
         }
     }
     return topics;
@@ -325,6 +465,43 @@ JsonValue TimelineStore::SummaryToJson() const {
     }
     root.SetField("topics", std::move(topic_arr));
     return root;
+}
+
+uint64_t TimelineStore::ApproxMemoryBytes() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return approx_payload_bytes_ +
+           static_cast<uint64_t>(total_records_) * sizeof(DataRecord);
+}
+
+void TimelineStore::CollectMemoryStats(StorageAreaStats& out_area,
+                                       std::unordered_set<const DataPayload*>& seen_payloads,
+                                       uint64_t& out_dedup_payload_bytes,
+                                       int64_t& out_total_payload_refs) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    out_area = StorageAreaStats{};
+    out_area.total_records = total_records_;
+    out_area.record_overhead_bytes =
+        static_cast<uint64_t>(total_records_) * sizeof(DataRecord);
+
+    for (const auto& [key, bucket] : buckets_) {
+        TrackMemoryStat track;
+        track.data_type = key.first;
+        track.topic = key.second;
+        track.record_count = static_cast<int64_t>(bucket.records.size());
+        track.payload_bytes = bucket.payload_bytes;
+        out_area.payload_bytes += bucket.payload_bytes;
+        out_area.tracks.push_back(std::move(track));
+
+        for (const auto& rec : bucket.records) {
+            if (rec.payload) {
+                ++out_total_payload_refs;
+                if (seen_payloads.insert(rec.payload.get()).second) {
+                    out_dedup_payload_bytes +=
+                        static_cast<uint64_t>(rec.payload->EstimateMemoryBytes());
+                }
+            }
+        }
+    }
 }
 
 }  // namespace robot_replay

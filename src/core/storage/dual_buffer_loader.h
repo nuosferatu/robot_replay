@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -13,9 +14,16 @@
 
 #include "core/api/json_value.h"
 #include "core/model/data_types.h"
-#include "core/storage/timeline_store.h"
+#include "core/storage/staging_queue.h"
+#include "core/workspace/simulation_workspace.h"
 
 namespace robot_replay {
+
+// 单次播放会话携带的工作区参数与 C++ 仿真实例（由 PlaybackController 在 Play -> Stop 期间持有）
+struct LoadSessionOptions {
+    JsonValue workspace_config = JsonValue::MakeObject();
+    std::unique_ptr<ISimulationWorkspace> workspace;
+};
 
 // 双层滑动重排 Buffer 配置参数
 struct DualBufferConfig {
@@ -52,20 +60,23 @@ struct BufferStats {
     }
 };
 
-// 异步双层滑动重排加载器：
-// - 后台线程并行/轮询读取目录内匹配解析器的多份日志文件进后备 Buffer；
-// - 前台小容量排序窗口满载后排序，推出前 80% 安全有序数据进入 TimelineStore，
-//   保留后 20% 与下一批新数据合并重排，自然纠正相邻数帧的轻微乱序；
-// - Stop() 立即中止后台线程并清空双 Buffer，保证下次重新播放与首次行为完全一致。
+// 阶段一异步全速双层滑动重排加载器：
+// - 后台线程全速读取目录内所有已启用解析器的日志文件进后备 Buffer；
+// - 前台小容量排序窗口满载后排序，推出前 80% 安全有序数据进入 OrderedStagingQueue（待分发队列），
+//   保留后 20% 吸收后续局部乱序；
+// - 不直接触碰 TimelineStore 与 ISimulationWorkspace，由阶段二统一分发闸门按节拍放行；
+// - Stop() 立即中止后台线程并清空双 Buffer，保证二次播放行为与首次完全一致。
 class DualBufferLoader {
 public:
     using ProgressCallback = std::function<void(const BufferStats&)>;
 
-    explicit DualBufferLoader(TimelineStore& store, DualBufferConfig config = {});
+    explicit DualBufferLoader(OrderedStagingQueue& staging_queue, DualBufferConfig config = {});
     ~DualBufferLoader();
 
-    // 启动后台异步加载（仅在用户点击 Play 时调用，选目录时绝不预加载）
-    bool Start(const std::filesystem::path& directory, ProgressCallback on_progress = nullptr);
+    // 启动后台异步全速加载（仅在用户点击 Play 时调用，选目录时绝不预加载）
+    bool Start(const std::filesystem::path& directory,
+               JsonValue workspace_config = JsonValue::MakeObject(),
+               ProgressCallback on_progress = nullptr);
 
     // 停止后台线程并彻底清理内部后备与前台 Buffer
     void StopAndReset();
@@ -75,9 +86,11 @@ public:
     BufferStats GetStats() const;
 
 private:
-    void WorkerLoop(std::filesystem::path directory, ProgressCallback on_progress);
+    void WorkerLoop(std::filesystem::path directory,
+                    JsonValue workspace_config,
+                    ProgressCallback on_progress);
 
-    TimelineStore& store_;
+    OrderedStagingQueue& staging_queue_;
     DualBufferConfig config_;
 
     std::atomic<bool> stop_requested_{false};

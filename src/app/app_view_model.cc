@@ -2,6 +2,17 @@
 
 #include <cmath>
 
+#include <QClipboard>
+#include <QDir>
+#include <QFile>
+#include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMetaObject>
+#include <QPointer>
+#include <QQuickWindow>
+#include <QStandardPaths>
+#include <QStyleHints>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -12,13 +23,87 @@ namespace robot_replay {
 namespace {
 
 constexpr int PLAYBACK_TICK_INTERVAL_MS = 20;
-constexpr size_t MAX_VISIBLE_LOGS_IN_PANEL = 160;
+constexpr size_t MAX_VISIBLE_LOGS_IN_PANEL = 2000;
 
 QStringList MergeUnique(QStringList base, const QString& must_include) {
     if (!must_include.isEmpty() && !base.contains(must_include)) {
         base.prepend(must_include);
     }
     return base;
+}
+
+// 友好格式化字节数为 B / KB / MB / GB 字符串，供状态栏与 Debug Memory 面板统一展示
+QString FormatByteSize(uint64_t bytes) {
+    if (bytes < 1024ULL) {
+        return QStringLiteral("%1 B").arg(bytes);
+    }
+    const double kb = static_cast<double>(bytes) / 1024.0;
+    if (kb < 1024.0) {
+        return QStringLiteral("%1 KB").arg(kb, 0, 'f', 1);
+    }
+    const double mb = kb / 1024.0;
+    if (mb < 1024.0) {
+        return QStringLiteral("%1 MB").arg(mb, 0, 'f', 2);
+    }
+    const double gb = mb / 1024.0;
+    return QStringLiteral("%1 GB").arg(gb, 0, 'f', 2);
+}
+
+// 递归合并外部 JSON 提示词典，使磁盘自定义覆盖文件可局部覆盖内置 tooltips.json
+QVariantMap MergeVariantMaps(QVariantMap base, const QVariantMap& overlay) {
+    for (auto it = overlay.constBegin(); it != overlay.constEnd(); ++it) {
+        if (it.value().typeId() == QMetaType::QVariantMap &&
+            base.value(it.key()).typeId() == QMetaType::QVariantMap) {
+            base.insert(it.key(), MergeVariantMaps(base.value(it.key()).toMap(), it.value().toMap()));
+        } else {
+            base.insert(it.key(), it.value());
+        }
+    }
+    return base;
+}
+
+// 从内置资源配置文件 :/ui_config/tooltips.json 加载全量提示，并支持应用配置目录下 tooltips.json 覆盖
+QVariantMap LoadTooltipsCatalog() {
+    QVariantMap catalog;
+    auto load_json_map = [](const QString& path, QVariantMap& out_map) -> bool {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            return false;
+        }
+        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
+        if (!doc.isObject()) {
+            return false;
+        }
+        out_map = doc.object().toVariantMap();
+        return true;
+    };
+
+    load_json_map(QStringLiteral(":/ui_config/tooltips.json"), catalog);
+
+    const QString config_dir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    if (!config_dir.isEmpty()) {
+        QVariantMap user_override;
+        if (load_json_map(QDir(config_dir).filePath(QStringLiteral("tooltips.json")), user_override)) {
+            catalog = MergeVariantMaps(std::move(catalog), user_override);
+        }
+    }
+    return catalog;
+}
+
+QVariant JsonValueToQVariant(const JsonValue& val) {
+    if (val.IsBool() && val.AsBool().has_value()) {
+        return *val.AsBool();
+    }
+    if (val.IsInt() && val.AsInt().has_value()) {
+        return static_cast<qlonglong>(*val.AsInt());
+    }
+    if (val.IsDouble() && val.AsDouble().has_value()) {
+        return *val.AsDouble();
+    }
+    if (val.IsString() && val.AsString().has_value()) {
+        return QString::fromStdString(*val.AsString());
+    }
+    return QVariant();
 }
 
 }  // namespace
@@ -31,7 +116,35 @@ AppViewModel::AppViewModel(AppController& controller,
       controller_(controller),
       ui_font_family_(std::move(ui_font_family)),
       mono_font_family_(std::move(mono_font_family)),
-      applied_icon_style_(controller.GetState().icon_style) {
+      tooltips_catalog_(LoadTooltipsCatalog()),
+      applied_icon_style_(controller.GetState().icon_style),
+      applied_theme_mode_(controller.GetState().theme) {
+    // 启动时先同步原生窗口外观，再读取系统当前深浅色
+    ApplyPlatformThemeMode(applied_theme_mode_);
+    system_is_dark_ = IsPlatformDarkTheme();
+
+    if (qGuiApp != nullptr && qGuiApp->styleHints() != nullptr) {
+        connect(qGuiApp->styleHints(), &QStyleHints::colorSchemeChanged, this, [this]() {
+            RefreshSystemTheme();
+        });
+    }
+
+    QPointer<AppViewModel> weak_self(this);
+    platform_theme_observer_ = RegisterPlatformThemeObserver([weak_self]() {
+        if (!weak_self) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            weak_self,
+            [weak_self]() {
+                if (weak_self) {
+                    weak_self->RefreshSystemTheme();
+                }
+            },
+            Qt::QueuedConnection
+        );
+    });
+
     playback_timer_.setInterval(PLAYBACK_TICK_INTERVAL_MS);
     connect(&playback_timer_, &QTimer::timeout, this, [this]() {
         const qint64 elapsed = wall_clock_.restart();
@@ -47,15 +160,90 @@ AppViewModel::AppViewModel(AppController& controller,
             );
         }
 
+        bool need_window_repaint = false;
+        if (state.theme != applied_theme_mode_) {
+            applied_theme_mode_ = state.theme;
+            ApplyPlatformThemeMode(applied_theme_mode_);
+            if (applied_theme_mode_ == ThemeMode::System) {
+                system_is_dark_ = IsPlatformDarkTheme();
+            }
+            need_window_repaint = true;
+        }
+        if (state.settings_window_open != applied_settings_open_) {
+            const bool closing = applied_settings_open_ && !state.settings_window_open;
+            applied_settings_open_ = state.settings_window_open;
+            if (closing) {
+                need_window_repaint = true;
+            }
+        }
+        if (state.config_window_open != applied_config_open_) {
+            const bool closing = applied_config_open_ && !state.config_window_open;
+            applied_config_open_ = state.config_window_open;
+            if (closing) {
+                need_window_repaint = true;
+            }
+        }
+
         ++scene_revision_;
         SyncPlaybackTimer();
         emit stateChanged();
+
+        // 切换主题或关闭模态设置窗后，跨 Cocoa 外观事务周期强制重绘所有可见 QQuickWindow，防止黑/白屏滞后
+        if (need_window_repaint) {
+            ScheduleRepaintAllWindows();
+        }
     });
 }
 
 AppViewModel::~AppViewModel() {
     playback_timer_.stop();
+    UnregisterPlatformThemeObserver(platform_theme_observer_);
+    platform_theme_observer_ = nullptr;
     controller_.RemoveStateListener(listener_id_);
+}
+
+void AppViewModel::ScheduleRepaintAllWindows() {
+    if (exit_requested_) {
+        return;
+    }
+    auto repaint_now = [this]() {
+        if (exit_requested_ || qGuiApp == nullptr) {
+            return;
+        }
+        for (QWindow* win : qGuiApp->topLevelWindows()) {
+            if (win == nullptr || !win->isVisible()) {
+                continue;
+            }
+            if (auto* quick_win = qobject_cast<QQuickWindow*>(win)) {
+                quick_win->update();
+            }
+            win->requestUpdate();
+        }
+    };
+
+    repaint_now();
+    QPointer<AppViewModel> weak_self(this);
+    for (const int delay_ms : {0, 50, 150}) {
+        QTimer::singleShot(delay_ms, this, [weak_self, repaint_now]() {
+            if (weak_self) {
+                repaint_now();
+            }
+        });
+    }
+}
+
+void AppViewModel::RefreshSystemTheme() {
+    const bool next_dark = IsPlatformDarkTheme();
+    if (next_dark == system_is_dark_) {
+        return;
+    }
+
+    system_is_dark_ = next_dark;
+    if (controller_.GetState().theme == ThemeMode::System) {
+        ++scene_revision_;
+        emit stateChanged();
+        ScheduleRepaintAllWindows();
+    }
 }
 
 void AppViewModel::SyncPlaybackTimer() {
@@ -75,7 +263,11 @@ QString AppViewModel::ThemeModeString() const {
 }
 
 bool AppViewModel::IsLightTheme() const {
-    return controller_.GetState().theme == ThemeMode::Light;
+    const ThemeMode mode = controller_.GetState().theme;
+    if (mode == ThemeMode::System) {
+        return !system_is_dark_;
+    }
+    return mode == ThemeMode::Light;
 }
 
 QString AppViewModel::IconStyleString() const {
@@ -120,7 +312,7 @@ bool AppViewModel::DebugPanelVisible() const {
 
 bool AppViewModel::LogPanelVisible() const {
     for (const auto& r : controller_.GetState().renderers) {
-        if (r.kind == RendererKind::LogView && r.enabled) {
+        if (r && r->Kind() == RendererKind::LogView && r->enabled) {
             return true;
         }
     }
@@ -131,8 +323,95 @@ bool AppViewModel::SettingsWindowOpen() const {
     return controller_.GetState().settings_window_open;
 }
 
+bool AppViewModel::ConfigWindowOpen() const {
+    return controller_.GetState().config_window_open;
+}
+
+QVariantList AppViewModel::WorkspaceConfigGroups() const {
+    QVariantList groups;
+    const WorkspaceConfigSchema schema = controller_.ActiveWorkspaceSchema();
+    const JsonValue& cfg = controller_.GetState().workspace_config;
+
+    // 严格按当前工作区的 C++ Schema 驱动界面分组、控件类型与条件显隐，数据值从 config.json 读取
+    for (const auto& group_spec : schema.groups) {
+        const JsonValue* group_obj = cfg.FindField(group_spec.group_name);
+        QVariantList items;
+
+        for (const auto& field_spec : group_spec.fields) {
+            const JsonValue* cur_val =
+                (group_obj != nullptr && group_obj->IsObject())
+                    ? group_obj->FindField(field_spec.key)
+                    : nullptr;
+            const JsonValue& effective_val =
+                (cur_val != nullptr && !cur_val->IsNull()) ? *cur_val : field_spec.default_value;
+
+            bool is_visible = true;
+            if (!field_spec.visible_when_key.empty()) {
+                std::string dep_val;
+                if (group_obj != nullptr && group_obj->IsObject()) {
+                    if (const auto* dep = group_obj->FindField(field_spec.visible_when_key);
+                        dep != nullptr && dep->AsString().has_value()) {
+                        dep_val = *dep->AsString();
+                    }
+                }
+                if (dep_val.empty()) {
+                    if (const auto* dep_spec = schema.FindField(
+                            group_spec.group_name, field_spec.visible_when_key);
+                        dep_spec != nullptr && dep_spec->default_value.AsString().has_value()) {
+                        dep_val = *dep_spec->default_value.AsString();
+                    }
+                }
+                is_visible = (dep_val == field_spec.visible_when_value);
+            }
+
+            QStringList options_list;
+            for (const auto& opt : field_spec.options) {
+                options_list.append(QString::fromStdString(opt));
+            }
+
+            QVariantMap entry;
+            entry.insert(QStringLiteral("key"), QString::fromStdString(field_spec.key));
+            entry.insert(QStringLiteral("label"), QString::fromStdString(field_spec.DisplayLabel()));
+            entry.insert(QStringLiteral("tooltip"), QString::fromStdString(field_spec.tooltip));
+            entry.insert(
+                QStringLiteral("widget"),
+                QString::fromStdString(ConfigFieldWidgetToString(field_spec.widget))
+            );
+            // 保留兼容旧测试与简化判断的 type 字段
+            entry.insert(
+                QStringLiteral("type"),
+                field_spec.widget == ConfigFieldWidget::Checkbox
+                    ? QStringLiteral("bool")
+                    : QString::fromStdString(ConfigFieldWidgetToString(field_spec.widget))
+            );
+            entry.insert(QStringLiteral("value"), JsonValueToQVariant(effective_val));
+            entry.insert(QStringLiteral("options"), options_list);
+            entry.insert(QStringLiteral("visible"), is_visible);
+            items.append(entry);
+        }
+
+        if (!items.isEmpty()) {
+            QVariantMap group_map;
+            group_map.insert(QStringLiteral("groupName"), QString::fromStdString(group_spec.group_name));
+            group_map.insert(QStringLiteral("title"), QString::fromStdString(group_spec.DisplayTitle()));
+            group_map.insert(QStringLiteral("items"), items);
+            groups.append(group_map);
+        }
+    }
+
+    return groups;
+}
+
 QString AppViewModel::ActiveWorkspace() const {
     return QString::fromStdString(controller_.GetState().active_workspace);
+}
+
+bool AppViewModel::WorkspaceModified() const {
+    return controller_.GetState().workspace_modified;
+}
+
+bool AppViewModel::ConfirmUnsavedWorkspace() const {
+    return controller_.GetState().confirm_unsaved_workspace;
 }
 
 QStringList AppViewModel::AvailableWorkspaces() const {
@@ -161,13 +440,14 @@ QString AppViewModel::StatusLevel() const {
 
 QString AppViewModel::StatusRightInfo() const {
     const auto& pb = controller_.Playback().GetState();
+    const QString mem_text = QStringLiteral("Mem: %1").arg(FormatByteSize(pb.approx_memory_bytes));
     if (!pb.has_data) {
-        return QString();
+        return mem_text;
     }
 
     const QString load_tag = pb.loading_finished ? QStringLiteral("Loaded") : QStringLiteral("Loading");
     const qint64 span_ms = pb.loaded_end_ts_ms - pb.start_ts_ms;
-    return QStringLiteral("%1 (%2 ms)").arg(load_tag).arg(span_ms);
+    return QStringLiteral("%1 (%2 ms)  |  %3").arg(load_tag).arg(span_ms).arg(mem_text);
 }
 
 QString AppViewModel::CurrentTimestampHudText() const {
@@ -259,6 +539,10 @@ QString AppViewModel::ActualSpeedText() const {
     return QString::fromStdString(controller_.Playback().GetState().actual_speed_text);
 }
 
+QString AppViewModel::ActualSimSpeedText() const {
+    return QString::fromStdString(controller_.Playback().GetState().actual_sim_speed_text);
+}
+
 QString AppViewModel::StepFilter() const {
     return QString::fromStdString(controller_.Playback().GetState().step_filter);
 }
@@ -278,68 +562,80 @@ QVariantList AppViewModel::RenderersModel() const {
     const auto& renderers = controller_.GetState().renderers;
     for (size_t idx = 0; idx < renderers.size(); ++idx) {
         const auto& r = renderers[idx];
+        if (!r) {
+            continue;
+        }
+
+        // 公共基类字段 + 为 QML 卡片模板准备安全默认值，随后按具体派生配置类填充专属属性
         QVariantMap item;
-        item.insert(QStringLiteral("id"), QString::fromStdString(r.id));
-        item.insert(QStringLiteral("kind"), QString::fromStdString(RendererKindToString(r.kind)));
-        item.insert(QStringLiteral("name"), QString::fromStdString(r.name));
-        item.insert(QStringLiteral("enabled"), r.enabled);
-        item.insert(QStringLiteral("expanded"), r.expanded);
+        item.insert(QStringLiteral("id"), QString::fromStdString(r->id));
+        item.insert(QStringLiteral("kind"), QString::fromStdString(RendererKindToString(r->Kind())));
+        item.insert(QStringLiteral("name"), QString::fromStdString(r->name));
+        item.insert(QStringLiteral("enabled"), r->enabled);
+        item.insert(QStringLiteral("expanded"), r->expanded);
         item.insert(QStringLiteral("canMoveUp"), idx > 0);
         item.insert(QStringLiteral("canMoveDown"), idx + 1 < renderers.size());
-        item.insert(
-            QStringLiteral("topic"),
-            r.topic.empty() ? QStringLiteral("None") : QString::fromStdString(r.topic)
-        );
-        item.insert(
-            QStringLiteral("syncPoseType"),
-            r.sync_pose_type.empty() ? QStringLiteral("None")
-                                     : QString::fromStdString(r.sync_pose_type)
-        );
-        item.insert(
-            QStringLiteral("syncPoseTopic"),
-            r.sync_pose_topic.empty() ? QStringLiteral("None")
-                                      : QString::fromStdString(r.sync_pose_topic)
-        );
-        item.insert(QStringLiteral("colorName"), QString::fromStdString(r.color_name));
-        item.insert(QStringLiteral("pointSize"), static_cast<double>(r.point_size));
-        item.insert(QStringLiteral("gridResolution"), r.grid_resolution);
-        item.insert(QStringLiteral("gridSubdivisions"), r.grid_subdivisions);
-        item.insert(QStringLiteral("gridMajorCells"), r.grid_major_cells);
-        item.insert(QStringLiteral("axesStyle"), QString::fromStdString(r.axes_style));
-        item.insert(QStringLiteral("axisXColor"), QString::fromStdString(r.axis_x_color));
-        item.insert(QStringLiteral("axisYColor"), QString::fromStdString(r.axis_y_color));
-        item.insert(QStringLiteral("axisZColor"), QString::fromStdString(r.axis_z_color));
 
-        // 收集当前动态已出现且匹配该渲染器类型的 Topic 列表（始终以 None 开头）
+        item.insert(QStringLiteral("topic"), QStringLiteral("None"));
+        item.insert(QStringLiteral("syncPoseType"), QStringLiteral("None"));
+        item.insert(QStringLiteral("syncPoseTopic"), QStringLiteral("None"));
+        item.insert(QStringLiteral("colorName"), QStringLiteral("cyan"));
+        item.insert(QStringLiteral("pointSize"), 1.0);
+        item.insert(QStringLiteral("gridResolution"), 1.0);
+        item.insert(QStringLiteral("gridSubdivisions"), 5);
+        item.insert(QStringLiteral("gridMajorCells"), 8);
+        item.insert(QStringLiteral("axesStyle"), QStringLiteral("rgb"));
+        item.insert(QStringLiteral("axisXColor"), QStringLiteral("red"));
+        item.insert(QStringLiteral("axisYColor"), QStringLiteral("green"));
+        item.insert(QStringLiteral("axisZColor"), QStringLiteral("blue"));
+        item.insert(QStringLiteral("tagFilter"), QStringLiteral("All"));
+        item.insert(QStringLiteral("availableTags"), QStringList{QStringLiteral("All"), QStringLiteral("Tagged")});
+        item.insert(QStringLiteral("rainbowColors"), true);
+        item.insert(QStringLiteral("showTag"), true);
+        item.insert(QStringLiteral("follow"), true);
+
         QStringList avail_topics;
-        if (r.kind == RendererKind::PointCloud || r.kind == RendererKind::Pose ||
-            r.kind == RendererKind::LogView) {
-            avail_topics.append(QStringLiteral("None"));
-            if (r.kind == RendererKind::Pose) {
-                for (const auto& t : store.ListTopicsByType(DataType::Pose2D)) {
-                    avail_topics.append(QString::fromStdString(t));
-                }
-                for (const auto& t : store.ListTopicsByType(DataType::Pose3D)) {
-                    avail_topics.append(QString::fromStdString(t));
-                }
-            } else {
-                const DataType expected = ExpectedDataTypeForRenderer(r.kind);
-                for (const auto& t : store.ListTopicsByType(expected)) {
-                    avail_topics.append(QString::fromStdString(t));
-                }
-            }
-            if (!r.topic.empty()) {
-                avail_topics = MergeUnique(avail_topics, QString::fromStdString(r.topic));
-            }
-        }
-        item.insert(QStringLiteral("availableTopics"), avail_topics);
-
-        // 仅点云渲染器暴露两级同步配置：
-        // 1) supportedSyncPoseTypes：严格来自点云预定义支持的 Pose 类型表；
-        // 2) availableSyncPoseTopics：仅动态列出严格匹配当前选定唯一 sync_pose_type 的 Topic。
         QStringList supported_pose_types;
         QStringList sync_topics;
-        if (r.kind == RendererKind::PointCloud) {
+
+        if (const auto* grid = dynamic_cast<const GridRendererConfig*>(r.get())) {
+            item.insert(QStringLiteral("colorName"), QString::fromStdString(grid->color_name));
+            item.insert(QStringLiteral("gridResolution"), grid->grid_resolution);
+            item.insert(QStringLiteral("gridSubdivisions"), grid->grid_subdivisions);
+            item.insert(QStringLiteral("gridMajorCells"), grid->grid_major_cells);
+        } else if (const auto* axes = dynamic_cast<const AxesRendererConfig*>(r.get())) {
+            item.insert(QStringLiteral("axesStyle"), QString::fromStdString(axes->axes_style));
+            item.insert(QStringLiteral("colorName"), QString::fromStdString(axes->color_name));
+            item.insert(QStringLiteral("axisXColor"), QString::fromStdString(axes->axis_x_color));
+            item.insert(QStringLiteral("axisYColor"), QString::fromStdString(axes->axis_y_color));
+            item.insert(QStringLiteral("axisZColor"), QString::fromStdString(axes->axis_z_color));
+            item.insert(QStringLiteral("pointSize"), static_cast<double>(axes->axis_length));
+        } else if (const auto* pc = dynamic_cast<const PointCloudRendererConfig*>(r.get())) {
+            item.insert(
+                QStringLiteral("topic"),
+                pc->topic.empty() ? QStringLiteral("None") : QString::fromStdString(pc->topic)
+            );
+            item.insert(
+                QStringLiteral("syncPoseType"),
+                pc->sync_pose_type.empty() ? QStringLiteral("None")
+                                           : QString::fromStdString(pc->sync_pose_type)
+            );
+            item.insert(
+                QStringLiteral("syncPoseTopic"),
+                pc->sync_pose_topic.empty() ? QStringLiteral("None")
+                                            : QString::fromStdString(pc->sync_pose_topic)
+            );
+            item.insert(QStringLiteral("colorName"), QString::fromStdString(pc->color_name));
+            item.insert(QStringLiteral("pointSize"), static_cast<double>(pc->point_size));
+
+            avail_topics.append(QStringLiteral("None"));
+            for (const auto& t : store.ListTopicsByType(DataType::PointCloud3D)) {
+                avail_topics.append(QString::fromStdString(t));
+            }
+            if (!pc->topic.empty()) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(pc->topic));
+            }
+
             supported_pose_types.append(QStringLiteral("None"));
             for (DataType dt : ListSupportedSyncPoseTypes(DataType::PointCloud3D)) {
                 supported_pose_types.append(QString::fromStdString(DataTypeToString(dt)));
@@ -347,16 +643,88 @@ QVariantList AppViewModel::RenderersModel() const {
 
             sync_topics.append(QStringLiteral("None"));
             DataType selected_pose_type = DataType::Unknown;
-            if (!r.sync_pose_type.empty() &&
-                TryParseDataType(r.sync_pose_type, selected_pose_type)) {
+            if (!pc->sync_pose_type.empty() &&
+                TryParseDataType(pc->sync_pose_type, selected_pose_type)) {
                 for (const auto& t : store.ListTopicsByType(selected_pose_type)) {
                     sync_topics.append(QString::fromStdString(t));
                 }
             }
-            if (!r.sync_pose_topic.empty()) {
-                sync_topics = MergeUnique(sync_topics, QString::fromStdString(r.sync_pose_topic));
+            if (!pc->sync_pose_topic.empty()) {
+                sync_topics = MergeUnique(sync_topics, QString::fromStdString(pc->sync_pose_topic));
+            }
+        } else if (const auto* pose2d = dynamic_cast<const Pose2DRendererConfig*>(r.get())) {
+            item.insert(
+                QStringLiteral("topic"),
+                pose2d->topic.empty() ? QStringLiteral("None") : QString::fromStdString(pose2d->topic)
+            );
+            item.insert(QStringLiteral("colorName"), QString::fromStdString(pose2d->color_name));
+            item.insert(QStringLiteral("pointSize"), static_cast<double>(pose2d->arrow_scale));
+
+            avail_topics.append(QStringLiteral("None"));
+            for (const auto& t : store.ListTopicsByType(DataType::Pose2D)) {
+                avail_topics.append(QString::fromStdString(t));
+            }
+            if (!pose2d->topic.empty()) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(pose2d->topic));
+            }
+        } else if (const auto* pose3d = dynamic_cast<const Pose3DRendererConfig*>(r.get())) {
+            item.insert(
+                QStringLiteral("topic"),
+                pose3d->topic.empty() ? QStringLiteral("None") : QString::fromStdString(pose3d->topic)
+            );
+            item.insert(QStringLiteral("colorName"), QString::fromStdString(pose3d->color_name));
+            item.insert(QStringLiteral("pointSize"), static_cast<double>(pose3d->arrow_scale));
+
+            avail_topics.append(QStringLiteral("None"));
+            for (const auto& t : store.ListTopicsByType(DataType::Pose3D)) {
+                avail_topics.append(QString::fromStdString(t));
+            }
+            if (!pose3d->topic.empty()) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(pose3d->topic));
+            }
+        } else if (const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get())) {
+            item.insert(
+                QStringLiteral("topic"),
+                log_cfg->topic.empty() ? QStringLiteral("None")
+                                       : QString::fromStdString(log_cfg->topic)
+            );
+            const QString cur_tag_filter =
+                log_cfg->tag_filter.empty() ? QStringLiteral("All")
+                                            : QString::fromStdString(log_cfg->tag_filter);
+            item.insert(QStringLiteral("tagFilter"), cur_tag_filter);
+            item.insert(QStringLiteral("rainbowColors"), log_cfg->rainbow_colors);
+            item.insert(QStringLiteral("showTag"), log_cfg->show_tag);
+            item.insert(QStringLiteral("follow"), log_cfg->follow);
+
+            // 仅枚举截至回放最远访问水位（max_viewed_ts_ms）已经见过的原始 tag，前两项固定为 All 与 Tagged
+            QStringList avail_tags;
+            avail_tags.append(QStringLiteral("All"));
+            avail_tags.append(QStringLiteral("Tagged"));
+            const auto& pb_state = controller_.Playback().GetState();
+            if (pb_state.has_data && !log_cfg->topic.empty() &&
+                (pb_state.max_viewed_ts_ms > 0 || pb_state.current_ts_ms > 0)) {
+                const int64_t upper_ts = std::max(pb_state.current_ts_ms, pb_state.max_viewed_ts_ms);
+                for (const auto& t : store.ListLogTagsUpTo(log_cfg->topic, upper_ts)) {
+                    avail_tags.append(QString::fromStdString(t));
+                }
+            }
+            if (cur_tag_filter != QStringLiteral("All") &&
+                cur_tag_filter != QStringLiteral("Tagged") &&
+                !avail_tags.contains(cur_tag_filter)) {
+                avail_tags.append(cur_tag_filter);
+            }
+            item.insert(QStringLiteral("availableTags"), avail_tags);
+
+            avail_topics.append(QStringLiteral("None"));
+            for (const auto& t : store.ListTopicsByType(DataType::TextLog)) {
+                avail_topics.append(QString::fromStdString(t));
+            }
+            if (!log_cfg->topic.empty()) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(log_cfg->topic));
             }
         }
+
+        item.insert(QStringLiteral("availableTopics"), avail_topics);
         item.insert(QStringLiteral("supportedSyncPoseTypes"), supported_pose_types);
         item.insert(QStringLiteral("availableSyncPoseTopics"), sync_topics);
 
@@ -373,11 +741,14 @@ QVariantList AppViewModel::VisibleLogsModel() const {
         return list;
     }
 
-    // 找到首个启用的 LogView 渲染器所绑定的 Topic
+    // 找到首个启用的 LogView 渲染器所绑定的 Topic 与 Tag Filter
     std::string active_log_topic;
+    std::string active_tag_filter = "All";
     for (const auto& r : controller_.GetState().renderers) {
-        if (r.kind == RendererKind::LogView && r.enabled && !r.topic.empty()) {
-            active_log_topic = r.topic;
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg != nullptr && log_cfg->enabled && !log_cfg->topic.empty()) {
+            active_log_topic = log_cfg->topic;
+            active_tag_filter = log_cfg->tag_filter.empty() ? "All" : log_cfg->tag_filter;
             break;
         }
     }
@@ -385,8 +756,28 @@ QVariantList AppViewModel::VisibleLogsModel() const {
         return list;
     }
 
+    // 严格按回放游标实际到达过的最远时间（max_viewed_ts_ms）刷出日志，并零拷贝应用 tag 过滤：
+    // - 不受后台加载进度与 Mode 2 后台模拟进度提前推高影响；
+    // - 往前回放或倒退时不删除已刷出的日志；
+    // - 单 tag 过滤模式下，若当前回放时刻的日志不是该 tag，则该时刻不高亮任何行（不做 decay 回退）。
+    if (pb.max_viewed_ts_ms <= 0 && pb.current_ts_ms <= 0) {
+        return list;
+    }
+    const int64_t upper_ts = std::max(pb.current_ts_ms, pb.max_viewed_ts_ms);
     const auto logs = controller_.Playback().Store().QueryLogsUpTo(
-        active_log_topic, pb.current_ts_ms, MAX_VISIBLE_LOGS_IN_PANEL);
+        active_log_topic, upper_ts, MAX_VISIBLE_LOGS_IN_PANEL, active_tag_filter);
+
+    // 读取当前回放帧快照中该日志 Topic 命中的 TopicSlice 时间戳，用于高亮聚焦当前回放日志行
+    bool has_matched_slice = false;
+    int64_t matched_slice_ts = 0;
+    const WorldSnapshot& snap = controller_.Playback().GetCurrentSnapshot();
+    if (snap.valid) {
+        const TopicSlice* slice = snap.FindTopic(DataType::TextLog, active_log_topic);
+        if (slice != nullptr && !slice->expired_by_decay && !slice->records_at_ts.empty()) {
+            has_matched_slice = true;
+            matched_slice_ts = slice->matched_ts_ms;
+        }
+    }
 
     for (const auto& rec : logs) {
         const auto* payload = dynamic_cast<const TextLogPayload*>(rec.payload.get());
@@ -394,16 +785,101 @@ QVariantList AppViewModel::VisibleLogsModel() const {
             continue;
         }
 
+        const bool is_current = has_matched_slice && (rec.data_ts_ms == matched_slice_ts);
+
         QVariantMap row;
         row.insert(QStringLiteral("tsMs"), static_cast<double>(rec.data_ts_ms));
         row.insert(QStringLiteral("relMs"), static_cast<double>(rec.data_ts_ms - pb.start_ts_ms));
-        row.insert(QStringLiteral("level"), QString::fromStdString(payload->level));
-        row.insert(QStringLiteral("source"), QString::fromStdString(payload->source));
-        row.insert(QStringLiteral("message"), QString::fromStdString(payload->message));
+        row.insert(QStringLiteral("tag"), QString::fromStdString(payload->tag));
+        row.insert(QStringLiteral("content"), QString::fromStdString(payload->content));
+        row.insert(QStringLiteral("isCurrent"), is_current);
+        QVariantMap extra_fields;
+        for (const auto& [k, v] : payload->fields) {
+            extra_fields.insert(QString::fromStdString(k), QString::fromStdString(v));
+        }
+        row.insert(QStringLiteral("fields"), extra_fields);
         list.append(row);
     }
 
     return list;
+}
+
+QString AppViewModel::ActiveLogViewId() const {
+    for (const auto& r : controller_.GetState().renderers) {
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg != nullptr && log_cfg->enabled) {
+            return QString::fromStdString(log_cfg->id);
+        }
+    }
+    return QString();
+}
+
+QStringList AppViewModel::LogViewAvailableTags() const {
+    QStringList avail_tags{QStringLiteral("All"), QStringLiteral("Tagged")};
+    for (const auto& r : controller_.GetState().renderers) {
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg == nullptr || !log_cfg->enabled) {
+            continue;
+        }
+        const auto& pb_state = controller_.Playback().GetState();
+        if (pb_state.has_data && !log_cfg->topic.empty() &&
+            (pb_state.max_viewed_ts_ms > 0 || pb_state.current_ts_ms > 0)) {
+            const int64_t upper_ts = std::max(pb_state.current_ts_ms, pb_state.max_viewed_ts_ms);
+            for (const auto& t : controller_.Playback().Store().ListLogTagsUpTo(log_cfg->topic, upper_ts)) {
+                avail_tags.append(QString::fromStdString(t));
+            }
+        }
+        const QString cur_tag =
+            log_cfg->tag_filter.empty() ? QStringLiteral("All")
+                                        : QString::fromStdString(log_cfg->tag_filter);
+        if (cur_tag != QStringLiteral("All") && cur_tag != QStringLiteral("Tagged") &&
+            !avail_tags.contains(cur_tag)) {
+            avail_tags.append(cur_tag);
+        }
+        break;
+    }
+    return avail_tags;
+}
+
+QString AppViewModel::LogViewTagFilter() const {
+    for (const auto& r : controller_.GetState().renderers) {
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg != nullptr && log_cfg->enabled) {
+            return log_cfg->tag_filter.empty() ? QStringLiteral("All")
+                                               : QString::fromStdString(log_cfg->tag_filter);
+        }
+    }
+    return QStringLiteral("All");
+}
+
+bool AppViewModel::LogViewRainbowColors() const {
+    for (const auto& r : controller_.GetState().renderers) {
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg != nullptr && log_cfg->enabled) {
+            return log_cfg->rainbow_colors;
+        }
+    }
+    return true;
+}
+
+bool AppViewModel::LogViewShowTag() const {
+    for (const auto& r : controller_.GetState().renderers) {
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg != nullptr && log_cfg->enabled) {
+            return log_cfg->show_tag;
+        }
+    }
+    return true;
+}
+
+bool AppViewModel::LogViewFollow() const {
+    for (const auto& r : controller_.GetState().renderers) {
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg != nullptr && log_cfg->enabled) {
+            return log_cfg->follow;
+        }
+    }
+    return true;
 }
 
 QString AppViewModel::ProbeStateJson() const {
@@ -416,6 +892,50 @@ QString AppViewModel::SnapshotProbeJson() const {
 
 QString AppViewModel::BufferStatsJson() const {
     return queryProbeJson(QStringLiteral("storage.buffer_stats"));
+}
+
+QVariantMap AppViewModel::MemoryStatsModel() const {
+    const CombinedMemoryStats stats = controller_.Playback().GetMemoryStats();
+    const auto& pb = controller_.Playback().GetState();
+
+    auto build_track_list = [](const std::vector<TrackMemoryStat>& tracks) {
+        QVariantList list;
+        for (const auto& t : tracks) {
+            QVariantMap row;
+            row.insert(QStringLiteral("dataType"), QString::fromStdString(DataTypeToString(t.data_type)));
+            row.insert(QStringLiteral("topic"), QString::fromStdString(t.topic));
+            row.insert(QStringLiteral("recordCount"), static_cast<qlonglong>(t.record_count));
+            row.insert(QStringLiteral("bytesText"), FormatByteSize(t.payload_bytes));
+            list.append(row);
+        }
+        return list;
+    };
+
+    QVariantMap root;
+    root.insert(QStringLiteral("feedMode"), QString::fromStdString(pb.feed_mode));
+    root.insert(QStringLiteral("simSpeed"), QString::fromStdString(pb.sim_speed));
+    root.insert(QStringLiteral("totalEstimatedText"), FormatByteSize(stats.total_estimated_bytes));
+    root.insert(QStringLiteral("dedupPayloadText"), FormatByteSize(stats.deduplicated_payload_bytes));
+    root.insert(QStringLiteral("overheadText"), FormatByteSize(stats.total_record_overhead_bytes));
+    root.insert(QStringLiteral("uniquePayloads"), static_cast<qlonglong>(stats.unique_payload_count));
+    root.insert(QStringLiteral("totalRefs"), static_cast<qlonglong>(stats.total_payload_refs));
+    root.insert(
+        QStringLiteral("sharedRefs"),
+        static_cast<qlonglong>(std::max<int64_t>(0, stats.total_payload_refs - stats.unique_payload_count))
+    );
+
+    root.insert(QStringLiteral("stagingTotalRecords"), static_cast<qlonglong>(stats.staging_queue.total_records));
+    root.insert(QStringLiteral("stagingBytesText"), FormatByteSize(stats.staging_queue.payload_bytes));
+    root.insert(QStringLiteral("stagingTracks"), build_track_list(stats.staging_queue.tracks));
+
+    root.insert(QStringLiteral("snapshotTotalRecords"), static_cast<qlonglong>(stats.snapshot_store.total_records));
+    root.insert(QStringLiteral("snapshotBytesText"), FormatByteSize(stats.snapshot_store.payload_bytes));
+    root.insert(QStringLiteral("snapshotTracks"), build_track_list(stats.snapshot_store.tracks));
+    return root;
+}
+
+QString AppViewModel::MemoryStatsJson() const {
+    return queryProbeJson(QStringLiteral("storage.memory_stats"));
 }
 
 QString AppViewModel::TraceEventsJson() const {
@@ -486,12 +1006,42 @@ void AppViewModel::setSettingsWindowOpen(bool open) {
     controller_.ExecuteCommand("ui.set_settings_window_open", args);
 }
 
-void AppViewModel::resetCamera() {
-    controller_.ExecuteCommand("viewport.reset_camera");
+void AppViewModel::setConfigWindowOpen(bool open) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("open", open);
+    controller_.ExecuteCommand("ui.set_config_window_open", args);
 }
 
-void AppViewModel::saveDefaultCamera() {
-    controller_.ExecuteCommand("viewport.save_default_camera");
+void AppViewModel::setWorkspaceConfigBool(const QString& group,
+                                          const QString& key,
+                                          bool value) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("group", group.toStdString());
+    args.SetField("key", key.toStdString());
+    args.SetField("value", value);
+    controller_.ExecuteCommand("workspace.set_config_bool", args);
+}
+
+void AppViewModel::setWorkspaceConfigValue(const QString& group,
+                                           const QString& key,
+                                           const QVariant& value) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("group", group.toStdString());
+    args.SetField("key", key.toStdString());
+    if (value.typeId() == QMetaType::Bool) {
+        args.SetField("value", value.toBool());
+    } else if (value.typeId() == QMetaType::Int || value.typeId() == QMetaType::LongLong) {
+        args.SetField("value", static_cast<int64_t>(value.toLongLong()));
+    } else if (value.typeId() == QMetaType::Double) {
+        args.SetField("value", value.toDouble());
+    } else {
+        args.SetField("value", value.toString().toStdString());
+    }
+    controller_.ExecuteCommand("workspace.set_config_value", args);
+}
+
+void AppViewModel::resetCamera() {
+    controller_.ExecuteCommand("viewport.reset_camera");
 }
 
 void AppViewModel::clearTrace() {
@@ -523,6 +1073,52 @@ void AppViewModel::configureWindow(QWindow* window, bool only_close_button) cons
     ConfigureNativeWindow(window, only_close_button);
 }
 
+void AppViewModel::scheduleRepaintAllWindows() {
+    ScheduleRepaintAllWindows();
+}
+
+void AppViewModel::requestApplicationExit() {
+    if (exit_requested_) {
+        return;
+    }
+    exit_requested_ = true;
+
+    // 立即停止回放定时器与后台加载/模拟会话，避免关闭过程中继续触发 OpenGL 重绘或状态通知
+    playback_timer_.stop();
+    controller_.Playback().Stop();
+
+    // 直接隐藏并释放全部辅助子窗的原生句柄，避免残留隐藏 NSWindow 阻滞退出或触发额外状态刷新
+    if (qGuiApp != nullptr) {
+        for (QWindow* win : qGuiApp->topLevelWindows()) {
+            if (win != nullptr && win->transientParent() != nullptr) {
+                win->hide();
+                win->destroy();
+            }
+        }
+    }
+
+    emit applicationExitRequested();
+
+    // 投递到下一轮事件循环执行完整退出，并在 macOS 上主动唤醒原生事件循环确保立即返回
+    if (qGuiApp != nullptr) {
+        QMetaObject::invokeMethod(
+            qGuiApp,
+            []() {
+                QCoreApplication::quit();
+                WakePlatformEventLoop();
+            },
+            Qt::QueuedConnection
+        );
+    }
+}
+
+void AppViewModel::copyToClipboard(const QString& text) {
+    if (qGuiApp == nullptr || qGuiApp->clipboard() == nullptr) {
+        return;
+    }
+    qGuiApp->clipboard()->setText(text);
+}
+
 void AppViewModel::setLogDirectory(const QString& dir_or_url) {
     QString local_path = dir_or_url;
     if (local_path.startsWith(QStringLiteral("file://"))) {
@@ -544,6 +1140,20 @@ void AppViewModel::selectWorkspace(const QString& name) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("name", name.toStdString());
     controller_.ExecuteCommand("workspace.select", args);
+}
+
+void AppViewModel::saveWorkspaceLayout() {
+    controller_.ExecuteCommand("workspace.save_layout");
+}
+
+void AppViewModel::revertWorkspaceLayout() {
+    controller_.ExecuteCommand("workspace.revert_layout");
+}
+
+void AppViewModel::setConfirmUnsavedWorkspace(bool enabled) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("enabled", enabled);
+    controller_.ExecuteCommand("ui.set_confirm_unsaved_workspace", args);
 }
 
 void AppViewModel::setPanelWidths(int left_width, int right_width) {
@@ -725,10 +1335,38 @@ void AppViewModel::setRendererAxisColor(const QString& id,
     controller_.ExecuteCommand("renderer.update", args);
 }
 
+void AppViewModel::setRendererTagFilter(const QString& id, const QString& tag_filter) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("tag_filter", tag_filter.toStdString());
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererRainbowColors(const QString& id, bool rainbow_colors) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("rainbow_colors", rainbow_colors);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererShowTag(const QString& id, bool show_tag) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("show_tag", show_tag);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererFollow(const QString& id, bool follow) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("follow", follow);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
 void AppViewModel::closeLogPanel() {
     for (const auto& r : controller_.GetState().renderers) {
-        if (r.kind == RendererKind::LogView && r.enabled) {
-            setRendererEnabled(QString::fromStdString(r.id), false);
+        if (r && r->Kind() == RendererKind::LogView && r->enabled) {
+            setRendererEnabled(QString::fromStdString(r->id), false);
         }
     }
 }

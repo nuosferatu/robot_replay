@@ -4,17 +4,23 @@ import RobotReplay
 import RobotReplay.App 1.0
 
 // 工业风模态偏好设置窗口：
-// - 窗口宽高严格贴合当前设置项内容，无多余边界留白；
+// - 适度加宽固定尺寸，底部内置 4 行实时状态栏展示当前悬浮设置项的完整说明（无需悬浮气泡遮挡选项）；
 // - 每行设置项名称在左、可选项目在右；
 // - 应用模态 + 标题居中 + 禁用最大化与最小化（仅关闭按钮可用）。
 Window {
     id: settingsWindow
+    objectName: "settingsWindow"
+
+    property bool uiDebugActive: false
+    property bool uiDebugShowLabels: true
 
     readonly property int contentPadding: Theme.spacingMd
-    readonly property int rowWidth: 280
-    readonly property int optionButtonWidth: 84
+    readonly property int rowWidth: 420
+    readonly property int themeOptionWidth: 74
+    readonly property int iconOptionWidth: 113
+    readonly property int statusBarHeight: 76
     readonly property int targetWidth: rowWidth + contentPadding * 2
-    readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2
+    readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2 + statusBarHeight
 
     width: targetWidth
     height: targetHeight
@@ -29,30 +35,40 @@ Window {
     flags: Qt.Dialog | Qt.CustomizeWindowHint | Qt.WindowTitleHint | Qt.WindowCloseButtonHint
     visible: AppViewModel.settingsWindowOpen
 
-    // 窗口显示时应用原生标题居中并禁用最大化/最小化按钮
+    // 窗口显示时应用原生标题居中并禁用最大化/最小化按钮；隐藏/关闭时清理本窗口实时状态提示
     onVisibleChanged: {
+        TooltipBus.hideAll()
+        TooltipBus.clearStatusHintForRoot(settingsWindow.contentItem)
         if (visible) {
             AppViewModel.configureWindow(settingsWindow, true)
         }
     }
 
     onClosing: function(closeEvent) {
+        TooltipBus.hideAll()
+        TooltipBus.clearStatusHintForRoot(settingsWindow.contentItem)
         closeEvent.accepted = false
         AppViewModel.setSettingsWindowOpen(false)
     }
 
     Column {
         id: contentColumn
+        objectName: "settingsContent"
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.margins: settingsWindow.contentPadding
         spacing: Theme.spacingSm
 
-        // 设置项 1：主题模式（左标签，右可选项）
+        // 设置项 1：主题模式（左标签，右可选项：System / Dark / Light）
         Item {
+            objectName: "settingsRowTheme"
             width: parent.width
             height: Theme.controlHeight
+
+            AppTooltipArea {
+                statusHint: TooltipBus.text("preferences.theme_label")
+            }
 
             Text {
                 anchors.left: parent.left
@@ -69,16 +85,26 @@ Window {
                 spacing: Theme.spacingXs
 
                 AppButton {
+                    text: "System"
+                    implicitWidth: settingsWindow.themeOptionWidth
+                    active: AppViewModel.themeMode === "system"
+                    statusHint: TooltipBus.text("preferences.theme_system")
+                    onClicked: AppViewModel.setTheme("system")
+                }
+
+                AppButton {
                     text: "Dark"
-                    implicitWidth: settingsWindow.optionButtonWidth
+                    implicitWidth: settingsWindow.themeOptionWidth
                     active: AppViewModel.themeMode === "dark"
+                    statusHint: TooltipBus.text("preferences.theme_dark")
                     onClicked: AppViewModel.setTheme("dark")
                 }
 
                 AppButton {
                     text: "Light"
-                    implicitWidth: settingsWindow.optionButtonWidth
+                    implicitWidth: settingsWindow.themeOptionWidth
                     active: AppViewModel.themeMode === "light"
+                    statusHint: TooltipBus.text("preferences.theme_light")
                     onClicked: AppViewModel.setTheme("light")
                 }
             }
@@ -86,8 +112,13 @@ Window {
 
         // 设置项 2：应用图标风格（左标签，右可选项）
         Item {
+            objectName: "settingsRowAppIcon"
             width: parent.width
             height: Theme.controlHeight
+
+            AppTooltipArea {
+                statusHint: TooltipBus.text("preferences.app_icon_label")
+            }
 
             Text {
                 anchors.left: parent.left
@@ -105,18 +136,117 @@ Window {
 
                 AppButton {
                     text: "Rounded"
-                    implicitWidth: settingsWindow.optionButtonWidth
+                    implicitWidth: settingsWindow.iconOptionWidth
                     active: AppViewModel.iconStyle === "rounded"
+                    statusHint: TooltipBus.text("preferences.app_icon_rounded")
                     onClicked: AppViewModel.setIconStyle("rounded")
                 }
 
                 AppButton {
                     text: "Borderless"
-                    implicitWidth: settingsWindow.optionButtonWidth
+                    implicitWidth: settingsWindow.iconOptionWidth
                     active: AppViewModel.iconStyle === "borderless"
+                    statusHint: TooltipBus.text("preferences.app_icon_borderless")
                     onClicked: AppViewModel.setIconStyle("borderless")
                 }
             }
         }
+
+        // 设置项 3：工作区存在未保存变更时，切换工作区或关闭窗口是否弹窗提示（默认关闭）
+        Item {
+            objectName: "settingsRowUnsavedPrompt"
+            width: parent.width
+            height: Theme.controlHeight
+
+            AppTooltipArea {
+                statusHint: TooltipBus.text("preferences.unsaved_prompt_label")
+            }
+
+            Text {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Unsaved Prompt"
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSm
+                color: Theme.textPrimary
+            }
+
+            Row {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spacingXs
+
+                AppButton {
+                    objectName: "prefUnsavedPromptOff"
+                    text: "Off"
+                    implicitWidth: settingsWindow.iconOptionWidth
+                    active: !AppViewModel.confirmUnsavedWorkspace
+                    statusHint: TooltipBus.text("preferences.unsaved_prompt_off")
+                    onClicked: AppViewModel.setConfirmUnsavedWorkspace(false)
+                }
+
+                AppButton {
+                    objectName: "prefUnsavedPromptOn"
+                    text: "On"
+                    implicitWidth: settingsWindow.iconOptionWidth
+                    active: AppViewModel.confirmUnsavedWorkspace
+                    statusHint: TooltipBus.text("preferences.unsaved_prompt_on")
+                    onClicked: AppViewModel.setConfirmUnsavedWorkspace(true)
+                }
+            }
+        }
+    }
+
+    // 底部 4 行实时详细说明状态栏（0ms 响应鼠标悬浮）
+    Rectangle {
+        id: settingsStatusBar
+        objectName: "settingsStatusBar"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: settingsWindow.statusBarHeight
+        color: Theme.bgHeader
+
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: Theme.borderSubtle
+        }
+
+        readonly property string liveHint: TooltipBus.statusHintFor(settingsWindow.contentItem)
+
+        Text {
+            id: settingsStatusText
+            objectName: "settingsStatusText"
+            anchors.fill: parent
+            anchors.leftMargin: Theme.spacingMd
+            anchors.rightMargin: Theme.spacingMd
+            anchors.topMargin: Theme.spacingSm
+            anchors.bottomMargin: Theme.spacingSm
+            wrapMode: Text.Wrap
+            maximumLineCount: 4
+            elide: Text.ElideRight
+            lineHeight: 1.35
+            text: settingsStatusBar.liveHint.length > 0
+                      ? settingsStatusBar.liveHint
+                      : TooltipBus.text("preferences.default_hint")
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSizeXs
+            color: settingsStatusBar.liveHint.length > 0
+                       ? Theme.textPrimary
+                       : Theme.textMuted
+        }
+    }
+
+    // 独立窗口内点击穿透 UI 布局调试叠加层
+    UiDebugOverlay {
+        id: settingsUiDebugOverlay
+        objectName: "settingsUiDebugOverlay"
+        anchors.fill: parent
+        active: settingsWindow.visible && settingsWindow.uiDebugActive
+        showLabels: settingsWindow.uiDebugShowLabels
+        targetRoot: contentColumn
     }
 }

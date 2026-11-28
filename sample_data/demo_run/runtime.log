@@ -1,450 +1,450 @@
 # timestamp_ms|LEVEL|source|message
-1700000000000|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=1 points=220
-1700000000100|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=2 points=220
-1700000000200|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=3 points=220
-1700000000500|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=6 points=220
-1700000000400|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=5 points=220
-1700000000600|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=7 points=220
-1700000000300|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=4 points=220
-1700000000700|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=8 points=220
-1700000000800|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=9 points=220
-1700000000900|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=10 points=220
-1700000001200|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=13 points=220
-1700000001100|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=12 points=220
-1700000001000|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=11 points=220
-1700000001300|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=14 points=220
-1700000001400|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=15 points=220
-1700000001500|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=16 points=220
-1700000001900|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=20 points=220
-1700000001600|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=17 points=220
-1700000001800|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=19 points=220
-1700000001700|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=18 points=220
-1700000002000|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=21 points=220
-1700000002100|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=22 points=220
-1700000002200|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=23 points=220
-1700000002300|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=24 points=220
-1700000002600|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=27 points=220
-1700000002500|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=26 points=220
-1700000002400|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=25 points=220
-1700000002800|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=29 points=220
-1700000002700|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=28 points=220
-1700000002900|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=30 points=220
-1700000003000|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=31 points=220
-1700000003300|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=34 points=220
-1700000003200|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=33 points=220
-1700000003100|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=32 points=220
-1700000003400|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=35 points=220
-1700000003500|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=36 points=220
-1700000003600|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=37 points=220
-1700000003700|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=38 points=220
-1700000003900|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=40 points=220
-1700000004000|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=41 points=220
-1700000003800|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=39 points=220
-1700000004100|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=42 points=220
-1700000004200|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=43 points=220
-1700000004300|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=44 points=220
-1700000004400|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=45 points=220
-1700000004700|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=48 points=220
-1700000004600|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=47 points=220
-1700000004500|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=46 points=220
-1700000004800|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=49 points=220
-1700000005000|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=51 points=220
-1700000004900|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=50 points=220
-1700000005100|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=52 points=220
-1700000005400|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=55 points=220
-1700000005300|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=54 points=220
-1700000005200|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=53 points=220
-1700000005500|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=56 points=220
-1700000005600|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=57 points=220
-1700000005700|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=58 points=220
-1700000005800|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=59 points=220
-1700000006100|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=62 points=220
-1700000005900|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=60 points=220
-1700000006000|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=61 points=220
-1700000006200|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=63 points=220
-1700000006300|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=64 points=220
-1700000006400|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=65 points=220
-1700000006500|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=66 points=220
-1700000006800|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=69 points=220
-1700000006700|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=68 points=220
-1700000006600|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=67 points=220
-1700000006900|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=70 points=220
-1700000007000|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=71 points=220
-1700000007200|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=73 points=220
-1700000007100|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=72 points=220
-1700000007500|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=76 points=220
-1700000007400|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=75 points=220
-1700000007300|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=74 points=220
-1700000007600|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=77 points=220
-1700000007700|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=78 points=220
-1700000007800|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=79 points=220
-1700000007900|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=80 points=220
-1700000008200|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=83 points=220
-1700000008100|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=82 points=220
-1700000008300|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=84 points=220
-1700000008000|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=81 points=220
-1700000008400|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=85 points=220
-1700000008500|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=86 points=220
-1700000008600|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=87 points=220
-1700000008900|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=90 points=220
-1700000008800|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=89 points=220
-1700000008700|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=88 points=220
-1700000009000|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=91 points=220
-1700000009100|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=92 points=220
-1700000009200|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=93 points=220
-1700000009600|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=97 points=220
-1700000009300|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=94 points=220
-1700000009500|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=96 points=220
-1700000009400|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=95 points=220
-1700000009700|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=98 points=220
-1700000009800|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=99 points=220
-1700000009900|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=100 points=220
-1700000010000|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=101 points=220
-1700000010300|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=104 points=220
-1700000010200|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=103 points=220
-1700000010100|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=102 points=220
-1700000010500|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=106 points=220
-1700000010400|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=105 points=220
-1700000010600|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=107 points=220
-1700000010700|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=108 points=220
-1700000011000|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=111 points=220
-1700000010900|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=110 points=220
-1700000010800|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=109 points=220
-1700000011100|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=112 points=220
-1700000011200|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=113 points=220
-1700000011300|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=114 points=220
-1700000011400|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=115 points=220
-1700000011600|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=117 points=220
-1700000011700|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=118 points=220
-1700000011500|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=116 points=220
-1700000011800|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=119 points=220
-1700000011900|DISPATCH|lidar_driver.cc:142|dispatch /lidar/front_ground frame=120 points=220
-1700000000000|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=1 x=0.00 y=0.00 yaw=1.00
+1700000000000|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=1 points=220
+1700000000100|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=2 points=220
+1700000000200|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=3 points=220
+1700000000500|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=6 points=220
+1700000000400|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=5 points=220
+1700000000600|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=7 points=220
+1700000000300|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=4 points=220
+1700000000700|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=8 points=220
+1700000000800|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=9 points=220
+1700000000900|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=10 points=220
+1700000001200|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=13 points=220
+1700000001100|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=12 points=220
+1700000001000|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=11 points=220
+1700000001300|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=14 points=220
+1700000001400|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=15 points=220
+1700000001500|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=16 points=220
+1700000001900|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=20 points=220
+1700000001600|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=17 points=220
+1700000001800|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=19 points=220
+1700000001700|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=18 points=220
+1700000002000|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=21 points=220
+1700000002100|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=22 points=220
+1700000002200|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=23 points=220
+1700000002300|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=24 points=220
+1700000002600|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=27 points=220
+1700000002500|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=26 points=220
+1700000002400|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=25 points=220
+1700000002800|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=29 points=220
+1700000002700|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=28 points=220
+1700000002900|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=30 points=220
+1700000003000|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=31 points=220
+1700000003300|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=34 points=220
+1700000003200|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=33 points=220
+1700000003100|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=32 points=220
+1700000003400|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=35 points=220
+1700000003500|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=36 points=220
+1700000003600|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=37 points=220
+1700000003700|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=38 points=220
+1700000003900|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=40 points=220
+1700000004000|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=41 points=220
+1700000003800|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=39 points=220
+1700000004100|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=42 points=220
+1700000004200|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=43 points=220
+1700000004300|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=44 points=220
+1700000004400|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=45 points=220
+1700000004700|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=48 points=220
+1700000004600|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=47 points=220
+1700000004500|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=46 points=220
+1700000004800|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=49 points=220
+1700000005000|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=51 points=220
+1700000004900|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=50 points=220
+1700000005100|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=52 points=220
+1700000005400|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=55 points=220
+1700000005300|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=54 points=220
+1700000005200|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=53 points=220
+1700000005500|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=56 points=220
+1700000005600|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=57 points=220
+1700000005700|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=58 points=220
+1700000005800|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=59 points=220
+1700000006100|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=62 points=220
+1700000005900|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=60 points=220
+1700000006000|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=61 points=220
+1700000006200|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=63 points=220
+1700000006300|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=64 points=220
+1700000006400|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=65 points=220
+1700000006500|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=66 points=220
+1700000006800|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=69 points=220
+1700000006700|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=68 points=220
+1700000006600|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=67 points=220
+1700000006900|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=70 points=220
+1700000007000|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=71 points=220
+1700000007200|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=73 points=220
+1700000007100|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=72 points=220
+1700000007500|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=76 points=220
+1700000007400|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=75 points=220
+1700000007300|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=74 points=220
+1700000007600|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=77 points=220
+1700000007700|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=78 points=220
+1700000007800|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=79 points=220
+1700000007900|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=80 points=220
+1700000008200|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=83 points=220
+1700000008100|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=82 points=220
+1700000008300|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=84 points=220
+1700000008000|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=81 points=220
+1700000008400|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=85 points=220
+1700000008500|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=86 points=220
+1700000008600|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=87 points=220
+1700000008900|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=90 points=220
+1700000008800|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=89 points=220
+1700000008700|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=88 points=220
+1700000009000|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=91 points=220
+1700000009100|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=92 points=220
+1700000009200|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=93 points=220
+1700000009600|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=97 points=220
+1700000009300|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=94 points=220
+1700000009500|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=96 points=220
+1700000009400|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=95 points=220
+1700000009700|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=98 points=220
+1700000009800|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=99 points=220
+1700000009900|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=100 points=220
+1700000010000|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=101 points=220
+1700000010300|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=104 points=220
+1700000010200|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=103 points=220
+1700000010100|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=102 points=220
+1700000010500|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=106 points=220
+1700000010400|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=105 points=220
+1700000010600|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=107 points=220
+1700000010700|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=108 points=220
+1700000011000|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=111 points=220
+1700000010900|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=110 points=220
+1700000010800|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=109 points=220
+1700000011100|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=112 points=220
+1700000011200|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=113 points=220
+1700000011300|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=114 points=220
+1700000011400|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=115 points=220
+1700000011600|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=117 points=220
+1700000011700|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=118 points=220
+1700000011500|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=116 points=220
+1700000011800|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=119 points=220
+1700000011900|DISPATCH|lidar_driver.cc:142|dispatch /input/lidar/front_ground frame=120 points=220
+1700000000000|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=1 x=0.00 y=0.00 yaw=1.00
 1700000000000|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000000100|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=3 x=0.08 y=0.12 yaw=1.00
-1700000000050|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=2 x=0.04 y=0.06 yaw=1.00
+1700000000100|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=3 x=0.08 y=0.12 yaw=1.00
+1700000000050|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=2 x=0.04 y=0.06 yaw=1.00
 1700000000000|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000000150|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=4 x=0.11 y=0.18 yaw=1.00
-1700000000250|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=6 x=0.19 y=0.29 yaw=1.00
-1700000000200|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=5 x=0.15 y=0.23 yaw=1.00
+1700000000150|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=4 x=0.11 y=0.18 yaw=1.00
+1700000000250|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=6 x=0.19 y=0.29 yaw=1.00
+1700000000200|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=5 x=0.15 y=0.23 yaw=1.00
 1700000000250|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
 1700000000360|WARN|imu_sync.cc:119|jitter exceeded threshold (14ms), using nearest pose
-1700000000350|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=8 x=0.26 y=0.41 yaw=1.00
-1700000000300|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=7 x=0.23 y=0.35 yaw=1.00
-1700000000400|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=9 x=0.30 y=0.47 yaw=0.99
-1700000000450|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=10 x=0.34 y=0.52 yaw=0.99
-1700000000500|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=11 x=0.38 y=0.58 yaw=0.99
+1700000000350|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=8 x=0.26 y=0.41 yaw=1.00
+1700000000300|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=7 x=0.23 y=0.35 yaw=1.00
+1700000000400|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=9 x=0.30 y=0.47 yaw=0.99
+1700000000450|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=10 x=0.34 y=0.52 yaw=0.99
+1700000000500|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=11 x=0.38 y=0.58 yaw=0.99
 1700000000500|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000000600|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=13 x=0.45 y=0.69 yaw=0.98
+1700000000600|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=13 x=0.45 y=0.69 yaw=0.98
 1700000000500|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000000550|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=12 x=0.41 y=0.64 yaw=0.99
-1700000000650|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=14 x=0.49 y=0.75 yaw=0.98
-1700000000700|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=15 x=0.53 y=0.81 yaw=0.98
-1700000000750|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=16 x=0.56 y=0.86 yaw=0.97
+1700000000550|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=12 x=0.41 y=0.64 yaw=0.99
+1700000000650|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=14 x=0.49 y=0.75 yaw=0.98
+1700000000700|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=15 x=0.53 y=0.81 yaw=0.98
+1700000000750|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=16 x=0.56 y=0.86 yaw=0.97
 1700000000750|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000000900|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=19 x=0.68 y=1.02 yaw=0.96
-1700000000850|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=18 x=0.64 y=0.97 yaw=0.97
-1700000000800|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=17 x=0.60 y=0.92 yaw=0.97
-1700000000950|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=20 x=0.71 y=1.08 yaw=0.96
+1700000000900|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=19 x=0.68 y=1.02 yaw=0.96
+1700000000850|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=18 x=0.64 y=0.97 yaw=0.97
+1700000000800|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=17 x=0.60 y=0.92 yaw=0.97
+1700000000950|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=20 x=0.71 y=1.08 yaw=0.96
 1700000000965|ERROR|obstacle_tracker.cc:308|tracking timeout on cluster_id=4, fallback triggered
 1700000001000|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000001000|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=21 x=0.75 y=1.13 yaw=0.95
-1700000001100|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=23 x=0.83 y=1.24 yaw=0.94
-1700000001050|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=22 x=0.79 y=1.18 yaw=0.95
+1700000001000|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=21 x=0.75 y=1.13 yaw=0.95
+1700000001100|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=23 x=0.83 y=1.24 yaw=0.94
+1700000001050|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=22 x=0.79 y=1.18 yaw=0.95
 1700000001000|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000001150|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=24 x=0.86 y=1.29 yaw=0.94
-1700000001200|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=25 x=0.90 y=1.34 yaw=0.93
-1700000001250|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=26 x=0.94 y=1.39 yaw=0.92
+1700000001150|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=24 x=0.86 y=1.29 yaw=0.94
+1700000001200|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=25 x=0.90 y=1.34 yaw=0.93
+1700000001250|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=26 x=0.94 y=1.39 yaw=0.92
 1700000001250|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000001400|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=29 x=1.05 y=1.53 yaw=0.90
-1700000001350|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=28 x=1.01 y=1.48 yaw=0.91
-1700000001450|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=30 x=1.09 y=1.58 yaw=0.89
-1700000001300|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=27 x=0.98 y=1.44 yaw=0.92
-1700000001500|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=31 x=1.12 y=1.62 yaw=0.88
+1700000001400|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=29 x=1.05 y=1.53 yaw=0.90
+1700000001350|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=28 x=1.01 y=1.48 yaw=0.91
+1700000001450|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=30 x=1.09 y=1.58 yaw=0.89
+1700000001300|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=27 x=0.98 y=1.44 yaw=0.92
+1700000001500|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=31 x=1.12 y=1.62 yaw=0.88
 1700000001500|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
 1700000001500|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000001600|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=33 x=1.20 y=1.71 yaw=0.86
-1700000001550|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=32 x=1.16 y=1.67 yaw=0.87
+1700000001600|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=33 x=1.20 y=1.71 yaw=0.86
+1700000001550|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=32 x=1.16 y=1.67 yaw=0.87
 1700000001510|WARN|imu_sync.cc:119|jitter exceeded threshold (14ms), using nearest pose
-1700000001650|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=34 x=1.24 y=1.76 yaw=0.85
-1700000001700|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=35 x=1.28 y=1.80 yaw=0.84
-1700000001750|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=36 x=1.31 y=1.84 yaw=0.83
-1700000001900|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=39 x=1.43 y=1.96 yaw=0.80
+1700000001650|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=34 x=1.24 y=1.76 yaw=0.85
+1700000001700|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=35 x=1.28 y=1.80 yaw=0.84
+1700000001750|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=36 x=1.31 y=1.84 yaw=0.83
+1700000001900|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=39 x=1.43 y=1.96 yaw=0.80
 1700000001750|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000001850|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=38 x=1.39 y=1.92 yaw=0.81
-1700000001800|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=37 x=1.35 y=1.88 yaw=0.82
-1700000001950|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=40 x=1.46 y=2.00 yaw=0.78
-1700000002000|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=41 x=1.50 y=2.04 yaw=0.77
+1700000001850|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=38 x=1.39 y=1.92 yaw=0.81
+1700000001800|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=37 x=1.35 y=1.88 yaw=0.82
+1700000001950|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=40 x=1.46 y=2.00 yaw=0.78
+1700000002000|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=41 x=1.50 y=2.04 yaw=0.77
 1700000002000|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
 1700000002000|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000002150|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=44 x=1.61 y=2.14 yaw=0.72
-1700000002100|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=43 x=1.58 y=2.11 yaw=0.74
-1700000002050|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=42 x=1.54 y=2.07 yaw=0.76
-1700000002250|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=46 x=1.69 y=2.21 yaw=0.69
-1700000002200|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=45 x=1.65 y=2.17 yaw=0.71
+1700000002150|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=44 x=1.61 y=2.14 yaw=0.72
+1700000002100|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=43 x=1.58 y=2.11 yaw=0.74
+1700000002050|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=42 x=1.54 y=2.07 yaw=0.76
+1700000002250|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=46 x=1.69 y=2.21 yaw=0.69
+1700000002200|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=45 x=1.65 y=2.17 yaw=0.71
 1700000002250|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000002300|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=47 x=1.73 y=2.24 yaw=0.67
-1700000002450|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=50 x=1.84 y=2.32 yaw=0.61
-1700000002400|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=49 x=1.80 y=2.29 yaw=0.63
-1700000002350|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=48 x=1.76 y=2.26 yaw=0.65
-1700000002500|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=51 x=1.88 y=2.35 yaw=0.59
+1700000002300|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=47 x=1.73 y=2.24 yaw=0.67
+1700000002450|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=50 x=1.84 y=2.32 yaw=0.61
+1700000002400|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=49 x=1.80 y=2.29 yaw=0.63
+1700000002350|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=48 x=1.76 y=2.26 yaw=0.65
+1700000002500|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=51 x=1.88 y=2.35 yaw=0.59
 1700000002500|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
 1700000002500|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000002550|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=52 x=1.91 y=2.37 yaw=0.57
-1700000002650|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=54 x=1.99 y=2.42 yaw=0.52
+1700000002550|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=52 x=1.91 y=2.37 yaw=0.57
+1700000002650|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=54 x=1.99 y=2.42 yaw=0.52
 1700000002660|WARN|imu_sync.cc:119|jitter exceeded threshold (14ms), using nearest pose
-1700000002600|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=53 x=1.95 y=2.39 yaw=0.55
-1700000002700|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=55 x=2.03 y=2.44 yaw=0.50
-1700000002750|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=56 x=2.06 y=2.46 yaw=0.47
+1700000002600|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=53 x=1.95 y=2.39 yaw=0.55
+1700000002700|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=55 x=2.03 y=2.44 yaw=0.50
+1700000002750|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=56 x=2.06 y=2.46 yaw=0.47
 1700000002750|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000002800|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=57 x=2.10 y=2.48 yaw=0.45
-1700000002900|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=59 x=2.18 y=2.51 yaw=0.39
-1700000002850|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=58 x=2.14 y=2.49 yaw=0.42
+1700000002800|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=57 x=2.10 y=2.48 yaw=0.45
+1700000002900|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=59 x=2.18 y=2.51 yaw=0.39
+1700000002850|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=58 x=2.14 y=2.49 yaw=0.42
 1700000002815|ERROR|obstacle_tracker.cc:308|tracking timeout on cluster_id=4, fallback triggered
-1700000002950|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=60 x=2.21 y=2.52 yaw=0.36
+1700000002950|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=60 x=2.21 y=2.52 yaw=0.36
 1700000003000|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000003000|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=61 x=2.25 y=2.54 yaw=0.33
+1700000003000|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=61 x=2.25 y=2.54 yaw=0.33
 1700000003000|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000003150|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=64 x=2.36 y=2.57 yaw=0.23
-1700000003100|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=63 x=2.33 y=2.56 yaw=0.27
-1700000003050|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=62 x=2.29 y=2.55 yaw=0.30
-1700000003200|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=65 x=2.40 y=2.58 yaw=0.20
-1700000003250|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=66 x=2.44 y=2.58 yaw=0.17
+1700000003150|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=64 x=2.36 y=2.57 yaw=0.23
+1700000003100|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=63 x=2.33 y=2.56 yaw=0.27
+1700000003050|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=62 x=2.29 y=2.55 yaw=0.30
+1700000003200|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=65 x=2.40 y=2.58 yaw=0.20
+1700000003250|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=66 x=2.44 y=2.58 yaw=0.17
 1700000003250|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000003300|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=67 x=2.48 y=2.59 yaw=0.13
-1700000003450|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=70 x=2.59 y=2.60 yaw=0.03
-1700000003350|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=68 x=2.51 y=2.59 yaw=0.10
-1700000003400|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=69 x=2.55 y=2.60 yaw=0.06
-1700000003500|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=71 x=2.62 y=2.60 yaw=-0.01
+1700000003300|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=67 x=2.48 y=2.59 yaw=0.13
+1700000003450|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=70 x=2.59 y=2.60 yaw=0.03
+1700000003350|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=68 x=2.51 y=2.59 yaw=0.10
+1700000003400|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=69 x=2.55 y=2.60 yaw=0.06
+1700000003500|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=71 x=2.62 y=2.60 yaw=-0.01
 1700000003500|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
 1700000003500|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000003550|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=72 x=2.66 y=2.60 yaw=-0.04
-1700000003700|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=75 x=2.78 y=2.59 yaw=-0.15
-1700000003650|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=74 x=2.74 y=2.59 yaw=-0.11
-1700000003600|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=73 x=2.70 y=2.60 yaw=-0.08
-1700000003750|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=76 x=2.81 y=2.58 yaw=-0.18
+1700000003550|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=72 x=2.66 y=2.60 yaw=-0.04
+1700000003700|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=75 x=2.78 y=2.59 yaw=-0.15
+1700000003650|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=74 x=2.74 y=2.59 yaw=-0.11
+1700000003600|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=73 x=2.70 y=2.60 yaw=-0.08
+1700000003750|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=76 x=2.81 y=2.58 yaw=-0.18
 1700000003750|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
 1700000003810|WARN|imu_sync.cc:119|jitter exceeded threshold (14ms), using nearest pose
-1700000003800|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=77 x=2.85 y=2.57 yaw=-0.21
-1700000003950|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=80 x=2.96 y=2.54 yaw=-0.31
-1700000003900|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=79 x=2.93 y=2.56 yaw=-0.28
-1700000003850|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=78 x=2.89 y=2.57 yaw=-0.25
-1700000004000|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=81 x=3.00 y=2.53 yaw=-0.34
+1700000003800|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=77 x=2.85 y=2.57 yaw=-0.21
+1700000003950|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=80 x=2.96 y=2.54 yaw=-0.31
+1700000003900|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=79 x=2.93 y=2.56 yaw=-0.28
+1700000003850|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=78 x=2.89 y=2.57 yaw=-0.25
+1700000004000|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=81 x=3.00 y=2.53 yaw=-0.34
 1700000004000|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
 1700000004000|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000004050|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=82 x=3.04 y=2.52 yaw=-0.37
-1700000004200|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=85 x=3.15 y=2.47 yaw=-0.46
-1700000004150|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=84 x=3.11 y=2.49 yaw=-0.43
-1700000004250|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=86 x=3.19 y=2.45 yaw=-0.48
-1700000004100|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=83 x=3.08 y=2.50 yaw=-0.40
+1700000004050|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=82 x=3.04 y=2.52 yaw=-0.37
+1700000004200|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=85 x=3.15 y=2.47 yaw=-0.46
+1700000004150|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=84 x=3.11 y=2.49 yaw=-0.43
+1700000004250|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=86 x=3.19 y=2.45 yaw=-0.48
+1700000004100|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=83 x=3.08 y=2.50 yaw=-0.40
 1700000004250|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000004300|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=87 x=3.22 y=2.43 yaw=-0.51
-1700000004350|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=88 x=3.26 y=2.41 yaw=-0.53
-1700000004500|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=91 x=3.38 y=2.34 yaw=-0.60
-1700000004450|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=90 x=3.34 y=2.36 yaw=-0.58
-1700000004400|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=89 x=3.30 y=2.39 yaw=-0.56
+1700000004300|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=87 x=3.22 y=2.43 yaw=-0.51
+1700000004350|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=88 x=3.26 y=2.41 yaw=-0.53
+1700000004500|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=91 x=3.38 y=2.34 yaw=-0.60
+1700000004450|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=90 x=3.34 y=2.36 yaw=-0.58
+1700000004400|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=89 x=3.30 y=2.39 yaw=-0.56
 1700000004500|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
 1700000004500|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000004550|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=92 x=3.41 y=2.31 yaw=-0.62
-1700000004700|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=95 x=3.53 y=2.22 yaw=-0.68
-1700000004600|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=93 x=3.45 y=2.28 yaw=-0.64
+1700000004550|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=92 x=3.41 y=2.31 yaw=-0.62
+1700000004700|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=95 x=3.53 y=2.22 yaw=-0.68
+1700000004600|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=93 x=3.45 y=2.28 yaw=-0.64
 1700000004665|ERROR|obstacle_tracker.cc:308|tracking timeout on cluster_id=4, fallback triggered
-1700000004650|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=94 x=3.49 y=2.25 yaw=-0.66
-1700000004750|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=96 x=3.56 y=2.19 yaw=-0.70
+1700000004650|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=94 x=3.49 y=2.25 yaw=-0.66
+1700000004750|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=96 x=3.56 y=2.19 yaw=-0.70
 1700000004750|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000004800|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=97 x=3.60 y=2.16 yaw=-0.71
-1700000004850|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=98 x=3.64 y=2.13 yaw=-0.73
+1700000004800|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=97 x=3.60 y=2.16 yaw=-0.71
+1700000004850|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=98 x=3.64 y=2.13 yaw=-0.73
 1700000004960|WARN|imu_sync.cc:119|jitter exceeded threshold (14ms), using nearest pose
-1700000004950|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=100 x=3.71 y=2.06 yaw=-0.76
-1700000004900|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=99 x=3.68 y=2.09 yaw=-0.75
+1700000004950|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=100 x=3.71 y=2.06 yaw=-0.76
+1700000004900|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=99 x=3.68 y=2.09 yaw=-0.75
 1700000005000|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000005000|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=101 x=3.75 y=2.02 yaw=-0.78
+1700000005000|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=101 x=3.75 y=2.02 yaw=-0.78
 1700000005000|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000005050|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=102 x=3.79 y=1.99 yaw=-0.79
-1700000005200|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=105 x=3.90 y=1.87 yaw=-0.83
-1700000005150|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=104 x=3.86 y=1.91 yaw=-0.81
-1700000005100|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=103 x=3.83 y=1.95 yaw=-0.80
-1700000005250|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=106 x=3.94 y=1.83 yaw=-0.84
+1700000005050|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=102 x=3.79 y=1.99 yaw=-0.79
+1700000005200|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=105 x=3.90 y=1.87 yaw=-0.83
+1700000005150|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=104 x=3.86 y=1.91 yaw=-0.81
+1700000005100|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=103 x=3.83 y=1.95 yaw=-0.80
+1700000005250|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=106 x=3.94 y=1.83 yaw=-0.84
 1700000005250|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000005300|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=107 x=3.98 y=1.78 yaw=-0.85
-1700000005350|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=108 x=4.01 y=1.74 yaw=-0.86
-1700000005450|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=110 x=4.09 y=1.65 yaw=-0.88
-1700000005500|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=111 x=4.12 y=1.61 yaw=-0.89
-1700000005400|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=109 x=4.05 y=1.70 yaw=-0.87
+1700000005300|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=107 x=3.98 y=1.78 yaw=-0.85
+1700000005350|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=108 x=4.01 y=1.74 yaw=-0.86
+1700000005450|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=110 x=4.09 y=1.65 yaw=-0.88
+1700000005500|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=111 x=4.12 y=1.61 yaw=-0.89
+1700000005400|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=109 x=4.05 y=1.70 yaw=-0.87
 1700000005500|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
 1700000005500|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000005550|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=112 x=4.16 y=1.56 yaw=-0.90
-1700000005600|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=113 x=4.20 y=1.51 yaw=-0.90
-1700000005750|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=116 x=4.31 y=1.37 yaw=-0.92
-1700000005700|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=115 x=4.28 y=1.42 yaw=-0.92
-1700000005650|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=114 x=4.24 y=1.47 yaw=-0.91
+1700000005550|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=112 x=4.16 y=1.56 yaw=-0.90
+1700000005600|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=113 x=4.20 y=1.51 yaw=-0.90
+1700000005750|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=116 x=4.31 y=1.37 yaw=-0.92
+1700000005700|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=115 x=4.28 y=1.42 yaw=-0.92
+1700000005650|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=114 x=4.24 y=1.47 yaw=-0.91
 1700000005750|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000005850|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=118 x=4.39 y=1.27 yaw=-0.94
-1700000005800|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=117 x=4.35 y=1.32 yaw=-0.93
-1700000005900|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=119 x=4.43 y=1.22 yaw=-0.94
+1700000005850|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=118 x=4.39 y=1.27 yaw=-0.94
+1700000005800|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=117 x=4.35 y=1.32 yaw=-0.93
+1700000005900|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=119 x=4.43 y=1.22 yaw=-0.94
 1700000006000|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000006000|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=121 x=4.50 y=1.11 yaw=-0.95
-1700000005950|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=120 x=4.46 y=1.16 yaw=-0.95
+1700000006000|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=121 x=4.50 y=1.11 yaw=-0.95
+1700000005950|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=120 x=4.46 y=1.16 yaw=-0.95
 1700000006000|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000006050|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=122 x=4.54 y=1.06 yaw=-0.96
-1700000006100|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=123 x=4.58 y=1.00 yaw=-0.96
+1700000006050|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=122 x=4.54 y=1.06 yaw=-0.96
+1700000006100|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=123 x=4.58 y=1.00 yaw=-0.96
 1700000006110|WARN|imu_sync.cc:119|jitter exceeded threshold (14ms), using nearest pose
-1700000006250|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=126 x=4.69 y=0.84 yaw=-0.98
-1700000006150|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=124 x=4.61 y=0.95 yaw=-0.97
-1700000006200|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=125 x=4.65 y=0.90 yaw=-0.97
+1700000006250|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=126 x=4.69 y=0.84 yaw=-0.98
+1700000006150|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=124 x=4.61 y=0.95 yaw=-0.97
+1700000006200|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=125 x=4.65 y=0.90 yaw=-0.97
 1700000006250|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000006300|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=127 x=4.73 y=0.78 yaw=-0.98
-1700000006350|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=128 x=4.76 y=0.73 yaw=-0.98
-1700000006400|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=129 x=4.80 y=0.67 yaw=-0.98
+1700000006300|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=127 x=4.73 y=0.78 yaw=-0.98
+1700000006350|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=128 x=4.76 y=0.73 yaw=-0.98
+1700000006400|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=129 x=4.80 y=0.67 yaw=-0.98
 1700000006500|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000006500|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=131 x=4.88 y=0.56 yaw=-0.99
-1700000006450|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=130 x=4.84 y=0.62 yaw=-0.99
+1700000006500|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=131 x=4.88 y=0.56 yaw=-0.99
+1700000006450|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=130 x=4.84 y=0.62 yaw=-0.99
 1700000006500|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
 1700000006515|ERROR|obstacle_tracker.cc:308|tracking timeout on cluster_id=4, fallback triggered
-1700000006600|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=133 x=4.95 y=0.44 yaw=-0.99
-1700000006550|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=132 x=4.91 y=0.50 yaw=-0.99
-1700000006750|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=136 x=5.06 y=0.27 yaw=-1.00
-1700000006700|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=135 x=5.03 y=0.33 yaw=-1.00
-1700000006650|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=134 x=4.99 y=0.39 yaw=-1.00
+1700000006600|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=133 x=4.95 y=0.44 yaw=-0.99
+1700000006550|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=132 x=4.91 y=0.50 yaw=-0.99
+1700000006750|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=136 x=5.06 y=0.27 yaw=-1.00
+1700000006700|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=135 x=5.03 y=0.33 yaw=-1.00
+1700000006650|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=134 x=4.99 y=0.39 yaw=-1.00
 1700000006750|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000006800|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=137 x=5.10 y=0.21 yaw=-1.00
-1700000006850|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=138 x=5.14 y=0.15 yaw=-1.00
-1700000006900|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=139 x=5.18 y=0.10 yaw=-1.00
+1700000006800|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=137 x=5.10 y=0.21 yaw=-1.00
+1700000006850|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=138 x=5.14 y=0.15 yaw=-1.00
+1700000006900|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=139 x=5.18 y=0.10 yaw=-1.00
 1700000007000|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000007000|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=141 x=5.25 y=-0.02 yaw=-1.00
+1700000007000|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=141 x=5.25 y=-0.02 yaw=-1.00
 1700000007000|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000006950|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=140 x=5.21 y=0.04 yaw=-1.00
-1700000007050|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=142 x=5.29 y=-0.08 yaw=-1.00
-1700000007100|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=143 x=5.33 y=-0.14 yaw=-1.00
-1700000007150|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=144 x=5.36 y=-0.20 yaw=-1.00
+1700000006950|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=140 x=5.21 y=0.04 yaw=-1.00
+1700000007050|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=142 x=5.29 y=-0.08 yaw=-1.00
+1700000007100|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=143 x=5.33 y=-0.14 yaw=-1.00
+1700000007150|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=144 x=5.36 y=-0.20 yaw=-1.00
 1700000007250|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000007250|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=146 x=5.44 y=-0.31 yaw=-1.00
-1700000007200|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=145 x=5.40 y=-0.26 yaw=-1.00
+1700000007250|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=146 x=5.44 y=-0.31 yaw=-1.00
+1700000007200|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=145 x=5.40 y=-0.26 yaw=-1.00
 1700000007260|WARN|imu_sync.cc:119|jitter exceeded threshold (14ms), using nearest pose
-1700000007300|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=147 x=5.48 y=-0.37 yaw=-1.00
-1700000007350|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=148 x=5.51 y=-0.43 yaw=-0.99
+1700000007300|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=147 x=5.48 y=-0.37 yaw=-1.00
+1700000007350|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=148 x=5.51 y=-0.43 yaw=-0.99
 1700000007500|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000007400|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=149 x=5.55 y=-0.49 yaw=-0.99
-1700000007500|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=151 x=5.62 y=-0.60 yaw=-0.99
-1700000007450|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=150 x=5.59 y=-0.54 yaw=-0.99
+1700000007400|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=149 x=5.55 y=-0.49 yaw=-0.99
+1700000007500|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=151 x=5.62 y=-0.60 yaw=-0.99
+1700000007450|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=150 x=5.59 y=-0.54 yaw=-0.99
 1700000007500|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000007550|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=152 x=5.66 y=-0.66 yaw=-0.99
-1700000007600|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=153 x=5.70 y=-0.71 yaw=-0.98
-1700000007650|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=154 x=5.74 y=-0.77 yaw=-0.98
+1700000007550|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=152 x=5.66 y=-0.66 yaw=-0.99
+1700000007600|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=153 x=5.70 y=-0.71 yaw=-0.98
+1700000007650|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=154 x=5.74 y=-0.77 yaw=-0.98
 1700000007750|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000007750|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=156 x=5.81 y=-0.88 yaw=-0.97
-1700000007700|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=155 x=5.78 y=-0.83 yaw=-0.98
-1700000007850|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=158 x=5.89 y=-0.99 yaw=-0.96
-1700000007800|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=157 x=5.85 y=-0.94 yaw=-0.97
-1700000007900|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=159 x=5.93 y=-1.04 yaw=-0.96
-1700000007950|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=160 x=5.96 y=-1.10 yaw=-0.96
+1700000007750|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=156 x=5.81 y=-0.88 yaw=-0.97
+1700000007700|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=155 x=5.78 y=-0.83 yaw=-0.98
+1700000007850|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=158 x=5.89 y=-0.99 yaw=-0.96
+1700000007800|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=157 x=5.85 y=-0.94 yaw=-0.97
+1700000007900|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=159 x=5.93 y=-1.04 yaw=-0.96
+1700000007950|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=160 x=5.96 y=-1.10 yaw=-0.96
 1700000008000|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
 1700000008000|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000008000|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=161 x=6.00 y=-1.15 yaw=-0.95
-1700000008050|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=162 x=6.04 y=-1.20 yaw=-0.94
-1700000008100|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=163 x=6.07 y=-1.25 yaw=-0.94
-1700000008150|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=164 x=6.11 y=-1.31 yaw=-0.93
-1700000008200|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=165 x=6.15 y=-1.36 yaw=-0.93
+1700000008000|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=161 x=6.00 y=-1.15 yaw=-0.95
+1700000008050|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=162 x=6.04 y=-1.20 yaw=-0.94
+1700000008100|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=163 x=6.07 y=-1.25 yaw=-0.94
+1700000008150|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=164 x=6.11 y=-1.31 yaw=-0.93
+1700000008200|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=165 x=6.15 y=-1.36 yaw=-0.93
 1700000008250|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000008300|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=167 x=6.23 y=-1.45 yaw=-0.91
-1700000008250|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=166 x=6.19 y=-1.41 yaw=-0.92
-1700000008350|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=168 x=6.26 y=-1.50 yaw=-0.91
+1700000008300|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=167 x=6.23 y=-1.45 yaw=-0.91
+1700000008250|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=166 x=6.19 y=-1.41 yaw=-0.92
+1700000008350|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=168 x=6.26 y=-1.50 yaw=-0.91
 1700000008365|ERROR|obstacle_tracker.cc:308|tracking timeout on cluster_id=4, fallback triggered
-1700000008400|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=169 x=6.30 y=-1.55 yaw=-0.90
+1700000008400|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=169 x=6.30 y=-1.55 yaw=-0.90
 1700000008410|WARN|imu_sync.cc:119|jitter exceeded threshold (14ms), using nearest pose
 1700000008500|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000008500|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=171 x=6.38 y=-1.64 yaw=-0.88
-1700000008450|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=170 x=6.34 y=-1.60 yaw=-0.89
+1700000008500|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=171 x=6.38 y=-1.64 yaw=-0.88
+1700000008450|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=170 x=6.34 y=-1.60 yaw=-0.89
 1700000008500|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000008600|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=173 x=6.45 y=-1.73 yaw=-0.86
-1700000008550|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=172 x=6.41 y=-1.69 yaw=-0.87
-1700000008650|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=174 x=6.49 y=-1.77 yaw=-0.85
+1700000008600|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=173 x=6.45 y=-1.73 yaw=-0.86
+1700000008550|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=172 x=6.41 y=-1.69 yaw=-0.87
+1700000008650|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=174 x=6.49 y=-1.77 yaw=-0.85
 1700000008750|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000008750|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=176 x=6.56 y=-1.86 yaw=-0.83
-1700000008700|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=175 x=6.53 y=-1.82 yaw=-0.84
-1700000008800|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=177 x=6.60 y=-1.90 yaw=-0.82
-1700000008850|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=178 x=6.64 y=-1.94 yaw=-0.81
-1700000008900|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=179 x=6.68 y=-1.98 yaw=-0.79
-1700000008950|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=180 x=6.71 y=-2.01 yaw=-0.78
+1700000008750|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=176 x=6.56 y=-1.86 yaw=-0.83
+1700000008700|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=175 x=6.53 y=-1.82 yaw=-0.84
+1700000008800|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=177 x=6.60 y=-1.90 yaw=-0.82
+1700000008850|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=178 x=6.64 y=-1.94 yaw=-0.81
+1700000008900|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=179 x=6.68 y=-1.98 yaw=-0.79
+1700000008950|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=180 x=6.71 y=-2.01 yaw=-0.78
 1700000009000|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000009000|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=181 x=6.75 y=-2.05 yaw=-0.76
+1700000009000|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=181 x=6.75 y=-2.05 yaw=-0.76
 1700000009000|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000009050|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=182 x=6.79 y=-2.09 yaw=-0.75
-1700000009100|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=183 x=6.82 y=-2.12 yaw=-0.73
-1700000009150|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=184 x=6.86 y=-2.15 yaw=-0.72
-1700000009200|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=185 x=6.90 y=-2.19 yaw=-0.70
-1700000009300|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=187 x=6.98 y=-2.25 yaw=-0.67
+1700000009050|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=182 x=6.79 y=-2.09 yaw=-0.75
+1700000009100|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=183 x=6.82 y=-2.12 yaw=-0.73
+1700000009150|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=184 x=6.86 y=-2.15 yaw=-0.72
+1700000009200|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=185 x=6.90 y=-2.19 yaw=-0.70
+1700000009300|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=187 x=6.98 y=-2.25 yaw=-0.67
 1700000009250|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000009250|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=186 x=6.94 y=-2.22 yaw=-0.68
-1700000009350|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=188 x=7.01 y=-2.28 yaw=-0.65
-1700000009400|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=189 x=7.05 y=-2.30 yaw=-0.63
-1700000009500|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=191 x=7.12 y=-2.36 yaw=-0.58
-1700000009450|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=190 x=7.09 y=-2.33 yaw=-0.61
-1700000009550|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=192 x=7.16 y=-2.38 yaw=-0.56
+1700000009250|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=186 x=6.94 y=-2.22 yaw=-0.68
+1700000009350|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=188 x=7.01 y=-2.28 yaw=-0.65
+1700000009400|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=189 x=7.05 y=-2.30 yaw=-0.63
+1700000009500|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=191 x=7.12 y=-2.36 yaw=-0.58
+1700000009450|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=190 x=7.09 y=-2.33 yaw=-0.61
+1700000009550|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=192 x=7.16 y=-2.38 yaw=-0.56
 1700000009500|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
 1700000009500|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
 1700000009560|WARN|imu_sync.cc:119|jitter exceeded threshold (14ms), using nearest pose
-1700000009600|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=193 x=7.20 y=-2.40 yaw=-0.54
-1700000009650|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=194 x=7.24 y=-2.42 yaw=-0.51
-1700000009700|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=195 x=7.28 y=-2.44 yaw=-0.49
-1700000009800|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=197 x=7.35 y=-2.48 yaw=-0.43
+1700000009600|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=193 x=7.20 y=-2.40 yaw=-0.54
+1700000009650|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=194 x=7.24 y=-2.42 yaw=-0.51
+1700000009700|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=195 x=7.28 y=-2.44 yaw=-0.49
+1700000009800|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=197 x=7.35 y=-2.48 yaw=-0.43
 1700000009750|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000009850|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=198 x=7.39 y=-2.50 yaw=-0.41
-1700000009750|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=196 x=7.31 y=-2.46 yaw=-0.46
-1700000009900|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=199 x=7.43 y=-2.51 yaw=-0.38
-1700000009950|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=200 x=7.46 y=-2.53 yaw=-0.35
-1700000010000|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=201 x=7.50 y=-2.54 yaw=-0.32
-1700000010050|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=202 x=7.54 y=-2.55 yaw=-0.29
+1700000009850|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=198 x=7.39 y=-2.50 yaw=-0.41
+1700000009750|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=196 x=7.31 y=-2.46 yaw=-0.46
+1700000009900|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=199 x=7.43 y=-2.51 yaw=-0.38
+1700000009950|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=200 x=7.46 y=-2.53 yaw=-0.35
+1700000010000|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=201 x=7.50 y=-2.54 yaw=-0.32
+1700000010050|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=202 x=7.54 y=-2.55 yaw=-0.29
 1700000010000|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
 1700000010000|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000010100|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=203 x=7.58 y=-2.56 yaw=-0.25
-1700000010150|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=204 x=7.61 y=-2.57 yaw=-0.22
-1700000010200|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=205 x=7.65 y=-2.58 yaw=-0.19
-1700000010300|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=207 x=7.73 y=-2.59 yaw=-0.12
+1700000010100|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=203 x=7.58 y=-2.56 yaw=-0.25
+1700000010150|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=204 x=7.61 y=-2.57 yaw=-0.22
+1700000010200|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=205 x=7.65 y=-2.58 yaw=-0.19
+1700000010300|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=207 x=7.73 y=-2.59 yaw=-0.12
 1700000010215|ERROR|obstacle_tracker.cc:308|tracking timeout on cluster_id=4, fallback triggered
 1700000010250|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000010250|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=206 x=7.69 y=-2.59 yaw=-0.15
-1700000010350|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=208 x=7.76 y=-2.60 yaw=-0.09
-1700000010400|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=209 x=7.80 y=-2.60 yaw=-0.05
-1700000010450|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=210 x=7.84 y=-2.60 yaw=-0.02
-1700000010500|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=211 x=7.88 y=-2.60 yaw=0.02
-1700000010550|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=212 x=7.91 y=-2.60 yaw=0.05
+1700000010250|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=206 x=7.69 y=-2.59 yaw=-0.15
+1700000010350|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=208 x=7.76 y=-2.60 yaw=-0.09
+1700000010400|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=209 x=7.80 y=-2.60 yaw=-0.05
+1700000010450|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=210 x=7.84 y=-2.60 yaw=-0.02
+1700000010500|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=211 x=7.88 y=-2.60 yaw=0.02
+1700000010550|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=212 x=7.91 y=-2.60 yaw=0.05
 1700000010500|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
 1700000010500|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000010650|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=214 x=7.99 y=-2.59 yaw=0.12
-1700000010600|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=213 x=7.95 y=-2.60 yaw=0.09
-1700000010700|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=215 x=8.03 y=-2.59 yaw=0.16
+1700000010650|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=214 x=7.99 y=-2.59 yaw=0.12
+1700000010600|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=213 x=7.95 y=-2.60 yaw=0.09
+1700000010700|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=215 x=8.03 y=-2.59 yaw=0.16
 1700000010710|WARN|imu_sync.cc:119|jitter exceeded threshold (14ms), using nearest pose
-1700000010800|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=217 x=8.10 y=-2.57 yaw=0.23
+1700000010800|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=217 x=8.10 y=-2.57 yaw=0.23
 1700000010750|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000010750|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=216 x=8.06 y=-2.58 yaw=0.19
-1700000010850|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=218 x=8.14 y=-2.56 yaw=0.26
-1700000010900|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=219 x=8.18 y=-2.55 yaw=0.29
-1700000010950|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=220 x=8.21 y=-2.54 yaw=0.32
-1700000011000|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=221 x=8.25 y=-2.53 yaw=0.35
+1700000010750|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=216 x=8.06 y=-2.58 yaw=0.19
+1700000010850|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=218 x=8.14 y=-2.56 yaw=0.26
+1700000010900|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=219 x=8.18 y=-2.55 yaw=0.29
+1700000010950|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=220 x=8.21 y=-2.54 yaw=0.32
+1700000011000|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=221 x=8.25 y=-2.53 yaw=0.35
 1700000011000|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000011050|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=222 x=8.29 y=-2.51 yaw=0.38
+1700000011050|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=222 x=8.29 y=-2.51 yaw=0.38
 1700000011000|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000011100|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=223 x=8.33 y=-2.50 yaw=0.41
-1700000011150|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=224 x=8.36 y=-2.48 yaw=0.44
-1700000011200|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=225 x=8.40 y=-2.46 yaw=0.47
-1700000011250|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=226 x=8.44 y=-2.44 yaw=0.49
-1700000011350|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=228 x=8.51 y=-2.40 yaw=0.54
-1700000011300|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=227 x=8.48 y=-2.42 yaw=0.52
+1700000011100|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=223 x=8.33 y=-2.50 yaw=0.41
+1700000011150|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=224 x=8.36 y=-2.48 yaw=0.44
+1700000011200|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=225 x=8.40 y=-2.46 yaw=0.47
+1700000011250|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=226 x=8.44 y=-2.44 yaw=0.49
+1700000011350|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=228 x=8.51 y=-2.40 yaw=0.54
+1700000011300|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=227 x=8.48 y=-2.42 yaw=0.52
 1700000011250|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000011400|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=229 x=8.55 y=-2.38 yaw=0.56
-1700000011500|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=231 x=8.62 y=-2.33 yaw=0.61
-1700000011450|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=230 x=8.59 y=-2.35 yaw=0.59
+1700000011400|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=229 x=8.55 y=-2.38 yaw=0.56
+1700000011500|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=231 x=8.62 y=-2.33 yaw=0.61
+1700000011450|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=230 x=8.59 y=-2.35 yaw=0.59
 1700000011500|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
-1700000011600|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=233 x=8.70 y=-2.27 yaw=0.65
-1700000011550|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=232 x=8.66 y=-2.30 yaw=0.63
+1700000011600|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=233 x=8.70 y=-2.27 yaw=0.65
+1700000011550|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=232 x=8.66 y=-2.30 yaw=0.63
 1700000011500|INFO|state_machine.cc:64|broadcast robot_state=CRUISING speed=0.75m/s
-1700000011650|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=234 x=8.74 y=-2.24 yaw=0.67
-1700000011700|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=235 x=8.78 y=-2.21 yaw=0.69
-1700000011750|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=236 x=8.81 y=-2.18 yaw=0.70
+1700000011650|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=234 x=8.74 y=-2.24 yaw=0.67
+1700000011700|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=235 x=8.78 y=-2.21 yaw=0.69
+1700000011750|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=236 x=8.81 y=-2.18 yaw=0.70
 1700000011750|DEBUG|planner_core.cc:214|debug horizon check ok, active_waypoints=12
 1700000011860|WARN|imu_sync.cc:119|jitter exceeded threshold (14ms), using nearest pose
-1700000011800|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=237 x=8.85 y=-2.15 yaw=0.72
-1700000011850|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=238 x=8.89 y=-2.12 yaw=0.74
-1700000011900|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=239 x=8.93 y=-2.08 yaw=0.75
-1700000011950|DISPATCH|localization_node.cc:88|dispatch /localization/pose frame=240 x=8.96 y=-2.05 yaw=0.77
+1700000011800|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=237 x=8.85 y=-2.15 yaw=0.72
+1700000011850|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=238 x=8.89 y=-2.12 yaw=0.74
+1700000011900|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=239 x=8.93 y=-2.08 yaw=0.75
+1700000011950|DISPATCH|localization_node.cc:88|dispatch /input/localization/pose frame=240 x=8.96 y=-2.05 yaw=0.77

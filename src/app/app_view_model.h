@@ -7,6 +7,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <QVariantList>
+#include <QVariantMap>
 #include <QWindow>
 
 #include "core/state/app_controller.h"
@@ -22,6 +23,7 @@ class AppViewModel : public QObject {
     Q_PROPERTY(QString iconStyle READ IconStyleString NOTIFY stateChanged)
     Q_PROPERTY(QString uiFontFamily READ UiFontFamily CONSTANT)
     Q_PROPERTY(QString monoFontFamily READ MonoFontFamily CONSTANT)
+    Q_PROPERTY(QVariantMap tooltipsCatalog READ TooltipsCatalog CONSTANT)
 
     Q_PROPERTY(bool showGrid READ ShowGrid NOTIFY stateChanged)
     Q_PROPERTY(bool showAxes READ ShowAxes NOTIFY stateChanged)
@@ -36,8 +38,12 @@ class AppViewModel : public QObject {
     Q_PROPERTY(bool debugPanelVisible READ DebugPanelVisible NOTIFY stateChanged)
     Q_PROPERTY(bool logPanelVisible READ LogPanelVisible NOTIFY stateChanged)
     Q_PROPERTY(bool settingsWindowOpen READ SettingsWindowOpen NOTIFY stateChanged)
+    Q_PROPERTY(bool configWindowOpen READ ConfigWindowOpen NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList workspaceConfigGroups READ WorkspaceConfigGroups NOTIFY stateChanged)
 
     Q_PROPERTY(QString activeWorkspace READ ActiveWorkspace NOTIFY stateChanged)
+    Q_PROPERTY(bool workspaceModified READ WorkspaceModified NOTIFY stateChanged)
+    Q_PROPERTY(bool confirmUnsavedWorkspace READ ConfirmUnsavedWorkspace NOTIFY stateChanged)
     Q_PROPERTY(QStringList availableWorkspaces READ AvailableWorkspaces NOTIFY stateChanged)
     Q_PROPERTY(QStringList recentLogDirectories READ RecentLogDirectories NOTIFY stateChanged)
 
@@ -68,17 +74,26 @@ class AppViewModel : public QObject {
     Q_PROPERTY(QString targetSpeed READ TargetSpeed NOTIFY stateChanged)
     Q_PROPERTY(QString lastNormalSpeed READ LastNormalSpeed NOTIFY stateChanged)
     Q_PROPERTY(QString actualSpeedText READ ActualSpeedText NOTIFY stateChanged)
+    Q_PROPERTY(QString actualSimSpeedText READ ActualSimSpeedText NOTIFY stateChanged)
     Q_PROPERTY(QString stepFilter READ StepFilter NOTIFY stateChanged)
     Q_PROPERTY(QStringList stepOptions READ StepOptions NOTIFY stateChanged)
 
     // 侧边栏可折叠渲染器配置模型与右侧日志面板数据
     Q_PROPERTY(QVariantList renderersModel READ RenderersModel NOTIFY stateChanged)
     Q_PROPERTY(QVariantList visibleLogsModel READ VisibleLogsModel NOTIFY stateChanged)
+    Q_PROPERTY(QString activeLogViewId READ ActiveLogViewId NOTIFY stateChanged)
+    Q_PROPERTY(QStringList logViewAvailableTags READ LogViewAvailableTags NOTIFY stateChanged)
+    Q_PROPERTY(QString logViewTagFilter READ LogViewTagFilter NOTIFY stateChanged)
+    Q_PROPERTY(bool logViewRainbowColors READ LogViewRainbowColors NOTIFY stateChanged)
+    Q_PROPERTY(bool logViewShowTag READ LogViewShowTag NOTIFY stateChanged)
+    Q_PROPERTY(bool logViewFollow READ LogViewFollow NOTIFY stateChanged)
 
     // Debug & Probe 结构化探针视图
     Q_PROPERTY(QString probeStateJson READ ProbeStateJson NOTIFY stateChanged)
     Q_PROPERTY(QString snapshotProbeJson READ SnapshotProbeJson NOTIFY stateChanged)
     Q_PROPERTY(QString bufferStatsJson READ BufferStatsJson NOTIFY stateChanged)
+    Q_PROPERTY(QVariantMap memoryStatsModel READ MemoryStatsModel NOTIFY stateChanged)
+    Q_PROPERTY(QString memoryStatsJson READ MemoryStatsJson NOTIFY stateChanged)
     Q_PROPERTY(QString traceEventsJson READ TraceEventsJson NOTIFY stateChanged)
     Q_PROPERTY(QString capabilitiesJson READ CapabilitiesJson NOTIFY stateChanged)
 
@@ -94,6 +109,7 @@ public:
     QString IconStyleString() const;
     QString UiFontFamily() const { return ui_font_family_; }
     QString MonoFontFamily() const { return mono_font_family_; }
+    QVariantMap TooltipsCatalog() const { return tooltips_catalog_; }
 
     bool ShowGrid() const;
     bool ShowAxes() const;
@@ -108,8 +124,12 @@ public:
     bool DebugPanelVisible() const;
     bool LogPanelVisible() const;
     bool SettingsWindowOpen() const;
+    bool ConfigWindowOpen() const;
+    QVariantList WorkspaceConfigGroups() const;
 
     QString ActiveWorkspace() const;
+    bool WorkspaceModified() const;
+    bool ConfirmUnsavedWorkspace() const;
     QStringList AvailableWorkspaces() const;
     QStringList RecentLogDirectories() const;
 
@@ -139,15 +159,24 @@ public:
     QString TargetSpeed() const;
     QString LastNormalSpeed() const;
     QString ActualSpeedText() const;
+    QString ActualSimSpeedText() const;
     QString StepFilter() const;
     QStringList StepOptions() const;
 
     QVariantList RenderersModel() const;
     QVariantList VisibleLogsModel() const;
+    QString ActiveLogViewId() const;
+    QStringList LogViewAvailableTags() const;
+    QString LogViewTagFilter() const;
+    bool LogViewRainbowColors() const;
+    bool LogViewShowTag() const;
+    bool LogViewFollow() const;
 
     QString ProbeStateJson() const;
     QString SnapshotProbeJson() const;
     QString BufferStatsJson() const;
+    QVariantMap MemoryStatsModel() const;
+    QString MemoryStatsJson() const;
     QString TraceEventsJson() const;
     QString CapabilitiesJson() const;
 
@@ -161,8 +190,14 @@ public:
     Q_INVOKABLE void setStatusBarVisible(bool visible);
     Q_INVOKABLE void setDebugPanelVisible(bool visible);
     Q_INVOKABLE void setSettingsWindowOpen(bool open);
+    Q_INVOKABLE void setConfigWindowOpen(bool open);
+    Q_INVOKABLE void setWorkspaceConfigBool(const QString& group,
+                                            const QString& key,
+                                            bool value);
+    Q_INVOKABLE void setWorkspaceConfigValue(const QString& group,
+                                             const QString& key,
+                                             const QVariant& value);
     Q_INVOKABLE void resetCamera();
-    Q_INVOKABLE void saveDefaultCamera();
     Q_INVOKABLE void clearTrace();
     Q_INVOKABLE void setCamera(double yaw_deg,
                                double pitch_deg,
@@ -172,11 +207,17 @@ public:
                                double target_z);
     Q_INVOKABLE QString queryProbeJson(const QString& probe_name) const;
     Q_INVOKABLE void configureWindow(QWindow* window, bool only_close_button) const;
+    Q_INVOKABLE void scheduleRepaintAllWindows();
+    Q_INVOKABLE void requestApplicationExit();
+    Q_INVOKABLE void copyToClipboard(const QString& text);
 
     // M1 数据目录、回放控制与渲染器管理命令入口
     Q_INVOKABLE void setLogDirectory(const QString& dir_or_url);
     Q_INVOKABLE void removeRecentLogDirectory(const QString& dir_path);
     Q_INVOKABLE void selectWorkspace(const QString& name);
+    Q_INVOKABLE void saveWorkspaceLayout();
+    Q_INVOKABLE void revertWorkspaceLayout();
+    Q_INVOKABLE void setConfirmUnsavedWorkspace(bool enabled);
     Q_INVOKABLE void setPanelWidths(int left_width, int right_width);
     Q_INVOKABLE void setCameraExpanded(bool expanded);
     Q_INVOKABLE void togglePlayPause();
@@ -206,19 +247,33 @@ public:
     Q_INVOKABLE void setRendererAxisColor(const QString& id,
                                           const QString& axis,
                                           const QString& color_name);
+    Q_INVOKABLE void setRendererTagFilter(const QString& id, const QString& tag_filter);
+    Q_INVOKABLE void setRendererRainbowColors(const QString& id, bool rainbow_colors);
+    Q_INVOKABLE void setRendererShowTag(const QString& id, bool show_tag);
+    Q_INVOKABLE void setRendererFollow(const QString& id, bool follow);
     Q_INVOKABLE void closeLogPanel();
 
 signals:
     void stateChanged();
+    void applicationExitRequested();
 
 private:
     void SyncPlaybackTimer();
+    void RefreshSystemTheme();
+    void ScheduleRepaintAllWindows();
 
     AppController& controller_;
     uint64_t listener_id_ = 0;
     QString ui_font_family_;
     QString mono_font_family_;
+    QVariantMap tooltips_catalog_;
     IconStyle applied_icon_style_ = IconStyle::Rounded;
+    ThemeMode applied_theme_mode_ = ThemeMode::Dark;
+    bool applied_settings_open_ = false;
+    bool applied_config_open_ = false;
+    bool system_is_dark_ = true;
+    bool exit_requested_ = false;
+    void* platform_theme_observer_ = nullptr;
     int scene_revision_ = 0;
 
     QTimer playback_timer_;

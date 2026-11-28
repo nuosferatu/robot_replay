@@ -1,0 +1,496 @@
+#ifndef ROBOT_REPLAY_CORE_STATE_RENDERER_CONFIG_H_
+#define ROBOT_REPLAY_CORE_STATE_RENDERER_CONFIG_H_
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/api/json_value.h"
+#include "core/model/data_types.h"
+
+namespace robot_replay {
+
+// 左侧边栏统一图层渲染器种类枚举（2D 位姿与 3D 位姿各自独立）
+enum class RendererKind { Grid, Axes, PointCloud, Pose2D, Pose3D, LogView };
+
+inline std::string RendererKindToString(RendererKind kind) {
+    switch (kind) {
+        case RendererKind::Grid:
+            return "grid";
+        case RendererKind::Axes:
+            return "axes";
+        case RendererKind::PointCloud:
+            return "point_cloud";
+        case RendererKind::Pose2D:
+            return "pose_2d";
+        case RendererKind::Pose3D:
+            return "pose_3d";
+        case RendererKind::LogView:
+            return "log_view";
+    }
+    return "point_cloud";
+}
+
+inline bool TryParseRendererKind(const std::string& text, RendererKind& out_kind) {
+    if (text == "grid") {
+        out_kind = RendererKind::Grid;
+        return true;
+    }
+    if (text == "axes") {
+        out_kind = RendererKind::Axes;
+        return true;
+    }
+    if (text == "point_cloud") {
+        out_kind = RendererKind::PointCloud;
+        return true;
+    }
+    if (text == "pose_2d") {
+        out_kind = RendererKind::Pose2D;
+        return true;
+    }
+    if (text == "pose_3d" || text == "pose") {
+        // 兼容旧版 layout.json 中的 "pose" 字段，自动映射至 Pose3D
+        out_kind = RendererKind::Pose3D;
+        return true;
+    }
+    if (text == "log_view") {
+        out_kind = RendererKind::LogView;
+        return true;
+    }
+    return false;
+}
+
+inline DataType ExpectedDataTypeForRenderer(RendererKind kind) {
+    switch (kind) {
+        case RendererKind::PointCloud:
+            return DataType::PointCloud3D;
+        case RendererKind::Pose2D:
+            return DataType::Pose2D;
+        case RendererKind::Pose3D:
+            return DataType::Pose3D;
+        case RendererKind::LogView:
+            return DataType::TextLog;
+        case RendererKind::Grid:
+        case RendererKind::Axes:
+            return DataType::Unknown;
+    }
+    return DataType::Unknown;
+}
+
+inline std::string DefaultDisplayNameForRenderer(RendererKind kind) {
+    switch (kind) {
+        case RendererKind::Grid:
+            return "Grid";
+        case RendererKind::Axes:
+            return "Axes";
+        case RendererKind::PointCloud:
+            return "Point Cloud";
+        case RendererKind::Pose2D:
+            return "Pose 2D";
+        case RendererKind::Pose3D:
+            return "Pose 3D";
+        case RendererKind::LogView:
+            return "Log View";
+    }
+    return "Renderer";
+}
+
+// 渲染器配置公共基类：仅保存所有渲染器共通的基础标识与显示开关，
+// 各渲染器的专属参数均下沉至对应派生配置类中独立维护。
+struct RendererConfig {
+    std::string id;
+    std::string name;
+    bool enabled = true;
+    bool expanded = false;
+
+    virtual ~RendererConfig() = default;
+    virtual RendererKind Kind() const = 0;
+    virtual std::shared_ptr<RendererConfig> Clone() const = 0;
+    virtual JsonValue ToJson() const = 0;
+    virtual bool ApplyPatch(const JsonValue& args, std::string& out_error) = 0;
+
+protected:
+    void FillBaseJson(JsonValue& root) const {
+        root.SetField("id", id);
+        root.SetField("kind", RendererKindToString(Kind()));
+        root.SetField("name", name);
+        root.SetField("enabled", enabled);
+        root.SetField("expanded", expanded);
+    }
+
+    void ApplyBasePatch(const JsonValue& args) {
+        if (const auto* v = args.FindField("name"); v && v->AsString()) {
+            name = *v->AsString();
+        }
+        if (const auto* v = args.FindField("enabled"); v && v->AsBool()) {
+            enabled = *v->AsBool();
+        }
+        if (const auto* v = args.FindField("expanded"); v && v->AsBool()) {
+            expanded = *v->AsBool();
+        }
+    }
+
+    static double ClampDouble(double val, double low, double high) {
+        return std::max(low, std::min(val, high));
+    }
+};
+
+using RendererConfigPtr = std::shared_ptr<RendererConfig>;
+
+// 1. 地面参考网格渲染器专属配置
+struct GridRendererConfig : public RendererConfig {
+    std::string color_name = "gray";  // 主线配色预设
+    double grid_resolution = 1.0;     // 最小小格子边长（米）
+    int grid_subdivisions = 5;        // 每个大格内包含的小格子数
+    int grid_major_cells = 8;         // 总共大格子数（沿 X/Y 轴对称分布）
+
+    RendererKind Kind() const override { return RendererKind::Grid; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<GridRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("color_name", color_name);
+        root.SetField("grid_resolution", grid_resolution);
+        root.SetField("grid_subdivisions", grid_subdivisions);
+        root.SetField("grid_major_cells", grid_major_cells);
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& /*out_error*/) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
+            color_name = *v->AsString();
+        }
+        if (const auto* v = args.FindField("grid_resolution"); v && v->AsDouble()) {
+            grid_resolution = ClampDouble(*v->AsDouble(), 0.05, 100.0);
+        }
+        if (const auto* v = args.FindField("grid_subdivisions"); v && v->AsInt()) {
+            grid_subdivisions = static_cast<int>(
+                ClampDouble(static_cast<double>(*v->AsInt()), 1.0, 50.0));
+        }
+        if (const auto* v = args.FindField("grid_major_cells"); v && v->AsInt()) {
+            grid_major_cells = static_cast<int>(
+                ClampDouble(static_cast<double>(*v->AsInt()), 1.0, 100.0));
+        }
+        return true;
+    }
+};
+
+// 2. 坐标轴渲染器专属配置
+struct AxesRendererConfig : public RendererConfig {
+    std::string axes_style = "rgb";   // rgb（红绿蓝） / solid（纯色） / custom（三轴独立配色）
+    std::string color_name = "cyan";  // axes_style == "solid" 时的统一纯色
+    std::string axis_x_color = "red";
+    std::string axis_y_color = "green";
+    std::string axis_z_color = "blue";
+    float axis_length = 2.5f;         // 坐标轴长度（米）
+
+    RendererKind Kind() const override { return RendererKind::Axes; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<AxesRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("axes_style", axes_style);
+        root.SetField("color_name", color_name);
+        root.SetField("axis_x_color", axis_x_color);
+        root.SetField("axis_y_color", axis_y_color);
+        root.SetField("axis_z_color", axis_z_color);
+        root.SetField("axis_length", static_cast<double>(axis_length));
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& out_error) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("axes_style"); v && v->AsString()) {
+            const std::string style = *v->AsString();
+            if (style != "rgb" && style != "solid" && style != "custom") {
+                out_error = "Invalid axes style: " + style;
+                return false;
+            }
+            axes_style = style;
+        }
+        if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
+            color_name = *v->AsString();
+        }
+        if (const auto* v = args.FindField("axis_x_color"); v && v->AsString()) {
+            axis_x_color = *v->AsString();
+        }
+        if (const auto* v = args.FindField("axis_y_color"); v && v->AsString()) {
+            axis_y_color = *v->AsString();
+        }
+        if (const auto* v = args.FindField("axis_z_color"); v && v->AsString()) {
+            axis_z_color = *v->AsString();
+        }
+        if (const auto* v = args.FindField("axis_length"); v && v->AsDouble()) {
+            axis_length = static_cast<float>(ClampDouble(*v->AsDouble(), 0.2, 50.0));
+        } else if (const auto* legacy = args.FindField("point_size"); legacy && legacy->AsDouble()) {
+            axis_length = static_cast<float>(ClampDouble(*legacy->AsDouble(), 0.2, 50.0));
+        }
+        return true;
+    }
+};
+
+// 3. 3D 点云渲染器专属配置（含点云与位姿两级同步绑定）
+struct PointCloudRendererConfig : public RendererConfig {
+    std::string topic;
+    std::string sync_pose_type;       // 为空表示不同步；否则为唯一兼容 Pose 类型（pose_2d / pose_3d）
+    std::string sync_pose_topic;      // 选中 sync_pose_type 后绑定的同步位姿 Topic
+    std::string color_name = "cyan";
+    float point_size = 3.0f;          // 点尺寸（px）
+
+    RendererKind Kind() const override { return RendererKind::PointCloud; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<PointCloudRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("topic", topic);
+        root.SetField("sync_pose_type", sync_pose_type);
+        root.SetField("sync_pose_topic", sync_pose_topic);
+        root.SetField("color_name", color_name);
+        root.SetField("point_size", static_cast<double>(point_size));
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& out_error) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            topic = (raw == "None") ? "" : raw;
+        }
+        if (const auto* v = args.FindField("sync_pose_type"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            if (raw.empty() || raw == "None") {
+                sync_pose_type.clear();
+                sync_pose_topic.clear();
+            } else {
+                DataType dt = DataType::Unknown;
+                if (!TryParseDataType(raw, dt) || !IsSyncCompatible(DataType::PointCloud3D, dt)) {
+                    out_error = "Unsupported sync pose type: " + raw;
+                    return false;
+                }
+                if (sync_pose_type != raw) {
+                    sync_pose_type = raw;
+                    // 切换位姿类型时清空旧 Topic，避免跨类型误绑（若同次调用带了 sync_pose_topic 下面会立即覆盖）
+                    sync_pose_topic.clear();
+                }
+            }
+        }
+        if (const auto* v = args.FindField("sync_pose_topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            sync_pose_topic = (raw == "None") ? "" : raw;
+        }
+        if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
+            color_name = *v->AsString();
+        }
+        if (const auto* v = args.FindField("point_size"); v && v->AsDouble()) {
+            point_size = static_cast<float>(ClampDouble(*v->AsDouble(), 0.2, 50.0));
+        }
+        return true;
+    }
+};
+
+// 4. 2D 平面位姿（Pose2D）渲染器专属配置
+struct Pose2DRendererConfig : public RendererConfig {
+    std::string topic;
+    std::string color_name = "green";
+    float arrow_scale = 1.2f;         // 平面箭头缩放比例
+
+    RendererKind Kind() const override { return RendererKind::Pose2D; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<Pose2DRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("topic", topic);
+        root.SetField("color_name", color_name);
+        root.SetField("arrow_scale", static_cast<double>(arrow_scale));
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& /*out_error*/) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            topic = (raw == "None") ? "" : raw;
+        }
+        if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
+            color_name = *v->AsString();
+        }
+        if (const auto* v = args.FindField("arrow_scale"); v && v->AsDouble()) {
+            arrow_scale = static_cast<float>(ClampDouble(*v->AsDouble(), 0.2, 50.0));
+        } else if (const auto* legacy = args.FindField("point_size"); legacy && legacy->AsDouble()) {
+            arrow_scale = static_cast<float>(ClampDouble(*legacy->AsDouble(), 0.2, 50.0));
+        }
+        return true;
+    }
+};
+
+// 5. 3D 空间位姿（Pose3D）渲染器专属配置
+struct Pose3DRendererConfig : public RendererConfig {
+    std::string topic;
+    std::string color_name = "amber";
+    float arrow_scale = 1.2f;         // 空间箭头缩放比例
+
+    RendererKind Kind() const override { return RendererKind::Pose3D; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<Pose3DRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("topic", topic);
+        root.SetField("color_name", color_name);
+        root.SetField("arrow_scale", static_cast<double>(arrow_scale));
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& /*out_error*/) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            topic = (raw == "None") ? "" : raw;
+        }
+        if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
+            color_name = *v->AsString();
+        }
+        if (const auto* v = args.FindField("arrow_scale"); v && v->AsDouble()) {
+            arrow_scale = static_cast<float>(ClampDouble(*v->AsDouble(), 0.2, 50.0));
+        } else if (const auto* legacy = args.FindField("point_size"); legacy && legacy->AsDouble()) {
+            arrow_scale = static_cast<float>(ClampDouble(*legacy->AsDouble(), 0.2, 50.0));
+        }
+        return true;
+    }
+};
+
+// 6. 文本日志视图渲染器专属配置
+struct LogViewRendererConfig : public RendererConfig {
+    std::string topic;
+    std::string tag_filter = "All";  // 日志标签过滤（"All" / "Tagged" / 具体原始大小写 tag）
+    bool rainbow_colors = true;      // 彩虹色模式（在 All 或 Tagged 模式下按不同 tag 着色）
+    bool show_tag = true;            // 是否在日志首行开头显示胶囊形状 tag 徽章
+    bool follow = true;              // 是否锁定并按最小滚动规则持续跟踪当前回放日志行
+
+    RendererKind Kind() const override { return RendererKind::LogView; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<LogViewRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("topic", topic);
+        root.SetField("tag_filter", tag_filter);
+        root.SetField("rainbow_colors", rainbow_colors);
+        root.SetField("show_tag", show_tag);
+        root.SetField("follow", follow);
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& /*out_error*/) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            const std::string next_topic = (raw == "None") ? "" : raw;
+            if (next_topic != topic) {
+                topic = next_topic;
+                // 切换日志 Topic 时自动将标签过滤器重置为 All
+                tag_filter = "All";
+            }
+        }
+        if (const auto* v = args.FindField("tag_filter"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            tag_filter = raw.empty() ? "All" : raw;
+        }
+        if (const auto* v = args.FindField("rainbow_colors"); v && v->AsBool()) {
+            rainbow_colors = *v->AsBool();
+        } else if (const auto* legacy = args.FindField("highlight_tag");
+                   legacy && legacy->AsBool()) {
+            // 兼容旧版 layout.json 中的 highlight_tag 字段
+            rainbow_colors = *legacy->AsBool();
+        }
+        if (const auto* v = args.FindField("show_tag"); v && v->AsBool()) {
+            show_tag = *v->AsBool();
+        }
+        if (const auto* v = args.FindField("follow"); v && v->AsBool()) {
+            follow = *v->AsBool();
+        }
+        return true;
+    }
+};
+
+// 工厂函数：按渲染器种类创建对应类型的默认配置实例
+inline RendererConfigPtr CreateDefaultRendererConfig(RendererKind kind) {
+    switch (kind) {
+        case RendererKind::Grid:
+            return std::make_shared<GridRendererConfig>();
+        case RendererKind::Axes:
+            return std::make_shared<AxesRendererConfig>();
+        case RendererKind::PointCloud:
+            return std::make_shared<PointCloudRendererConfig>();
+        case RendererKind::Pose2D:
+            return std::make_shared<Pose2DRendererConfig>();
+        case RendererKind::Pose3D:
+            return std::make_shared<Pose3DRendererConfig>();
+        case RendererKind::LogView:
+            return std::make_shared<LogViewRendererConfig>();
+    }
+    return std::make_shared<PointCloudRendererConfig>();
+}
+
+// 从 JSON 对象反序列化对应具体类型的渲染器配置（兼容旧版字段名）
+inline RendererConfigPtr DeserializeRendererConfig(const JsonValue& item) {
+    if (!item.IsObject()) {
+        return nullptr;
+    }
+
+    RendererKind kind = RendererKind::PointCloud;
+    if (const auto* v = item.FindField("kind"); v && v->AsString()) {
+        if (!TryParseRendererKind(*v->AsString(), kind)) {
+            return nullptr;
+        }
+    }
+
+    RendererConfigPtr cfg = CreateDefaultRendererConfig(kind);
+    if (const auto* v = item.FindField("id"); v && v->AsString()) {
+        cfg->id = *v->AsString();
+    }
+    std::string ignored_err;
+    cfg->ApplyPatch(item, ignored_err);
+    return cfg;
+}
+
+// 深拷贝渲染器配置列表，保证基线快照、当前状态与 OpenGL 渲染线程之间严格值隔离
+inline std::vector<RendererConfigPtr> CloneRendererList(
+    const std::vector<RendererConfigPtr>& source) {
+    std::vector<RendererConfigPtr> copy;
+    copy.reserve(source.size());
+    for (const auto& item : source) {
+        if (item) {
+            copy.push_back(item->Clone());
+        }
+    }
+    return copy;
+}
+
+}  // namespace robot_replay
+
+#endif  // ROBOT_REPLAY_CORE_STATE_RENDERER_CONFIG_H_

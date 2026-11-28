@@ -8,6 +8,7 @@ Rectangle {
 
     property string title: ""
     property bool closable: true
+    property string closeTooltipText: TooltipBus.text("panel.close")
     default property alias contentData: bodyContainer.data
 
     signal closeRequested()
@@ -53,28 +54,21 @@ Rectangle {
                     return closeMouse.containsMouse ? Theme.bgHover : "transparent"
                 }
 
-                // 两条交叉 45° 细线精确绘制居中“叉”号，避免字体基线偏移
-                Item {
+                // 使用统一单色 close 图标：默认清晰白/黑，悬浮与按下叠加灰阶遮罩
+                AppIcon {
                     anchors.centerIn: parent
-                    width: 8
-                    height: 8
-
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 10
-                        height: 1
-                        rotation: 45
-                        antialiasing: true
-                        color: closeMouse.containsMouse ? Theme.textPrimary : Theme.textSecondary
-                    }
-
-                    Rectangle {
-                        anchors.centerIn: parent
-                        width: 10
-                        height: 1
-                        rotation: -45
-                        antialiasing: true
-                        color: closeMouse.containsMouse ? Theme.textPrimary : Theme.textSecondary
+                    width: 10
+                    height: 10
+                    source: ":/ui_icons/close.png"
+                    color: Theme.iconDefault
+                    overlayColor: {
+                        if (closeMouse.pressed) {
+                            return Theme.iconPressedOverlay
+                        }
+                        if (closeMouse.containsMouse) {
+                            return Theme.iconHoverOverlay
+                        }
+                        return "transparent"
                     }
                 }
 
@@ -84,6 +78,10 @@ Rectangle {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
 
+                    onContainsMouseChanged: {
+                        TooltipBus.handleHover(closeButton, containsMouse, root.closeTooltipText)
+                    }
+                    onPressed: TooltipBus.hideAll()
                     onClicked: root.closeRequested()
                 }
             }

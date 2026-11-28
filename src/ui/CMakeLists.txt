@@ -5,9 +5,17 @@ set_source_files_properties(theme/Theme.qml
         QT_QML_SINGLETON_TYPE TRUE
         QT_RESOURCE_ALIAS "Theme.qml"
 )
+set_source_files_properties(theme/TooltipBus.qml
+    PROPERTIES
+        QT_QML_SINGLETON_TYPE TRUE
+        QT_RESOURCE_ALIAS "TooltipBus.qml"
+)
 
 set_source_files_properties(components/AppButton.qml
     PROPERTIES QT_RESOURCE_ALIAS "AppButton.qml"
+)
+set_source_files_properties(components/AppTextField.qml
+    PROPERTIES QT_RESOURCE_ALIAS "AppTextField.qml"
 )
 set_source_files_properties(components/AppToggle.qml
     PROPERTIES QT_RESOURCE_ALIAS "AppToggle.qml"
@@ -30,8 +38,26 @@ set_source_files_properties(components/AppStatusStrip.qml
 set_source_files_properties(components/AppPanel.qml
     PROPERTIES QT_RESOURCE_ALIAS "AppPanel.qml"
 )
+set_source_files_properties(components/UiDebugOverlay.qml
+    PROPERTIES QT_RESOURCE_ALIAS "UiDebugOverlay.qml"
+)
+set_source_files_properties(components/AppTooltipLayer.qml
+    PROPERTIES QT_RESOURCE_ALIAS "AppTooltipLayer.qml"
+)
+set_source_files_properties(components/AppTooltipArea.qml
+    PROPERTIES QT_RESOURCE_ALIAS "AppTooltipArea.qml"
+)
 set_source_files_properties(views/SettingsWindow.qml
     PROPERTIES QT_RESOURCE_ALIAS "SettingsWindow.qml"
+)
+set_source_files_properties(views/AboutWindow.qml
+    PROPERTIES QT_RESOURCE_ALIAS "AboutWindow.qml"
+)
+set_source_files_properties(views/ConfigurationWindow.qml
+    PROPERTIES QT_RESOURCE_ALIAS "ConfigurationWindow.qml"
+)
+set_source_files_properties(views/UnsavedChangesWindow.qml
+    PROPERTIES QT_RESOURCE_ALIAS "UnsavedChangesWindow.qml"
 )
 set_source_files_properties(views/Main.qml
     PROPERTIES QT_RESOURCE_ALIAS "Main.qml"
@@ -41,9 +67,14 @@ qt_add_qml_module(robot_replay_ui
     URI RobotReplay
     VERSION 1.0
     OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/RobotReplay
+    SOURCES
+        tinted_icon_item.h
+        tinted_icon_item.cc
     QML_FILES
         theme/Theme.qml
+        theme/TooltipBus.qml
         components/AppButton.qml
+        components/AppTextField.qml
         components/AppToggle.qml
         components/AppDropdown.qml
         components/AppPopupMenu.qml
@@ -51,12 +82,53 @@ qt_add_qml_module(robot_replay_ui
         components/AppTimelineSlider.qml
         components/AppStatusStrip.qml
         components/AppPanel.qml
+        components/UiDebugOverlay.qml
+        components/AppTooltipLayer.qml
+        components/AppTooltipArea.qml
+        views/AboutWindow.qml
         views/SettingsWindow.qml
+        views/ConfigurationWindow.qml
+        views/UnsavedChangesWindow.qml
         views/Main.qml
+)
+
+# 将界面单色图标打包进 UI 静态库资源，供主程序与 UI 自动化测试共享
+qt_add_resources(robot_replay_ui "ui_icons"
+    PREFIX "/ui_icons"
+    BASE "${CMAKE_SOURCE_DIR}/assets/icons"
+    FILES
+        "${CMAKE_SOURCE_DIR}/assets/icons/add_card.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/card_collapsed.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/card_expanded.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/checked.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/close.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/configuration.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/dropdown_off.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/dropdown_on.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/locate.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/max_speed.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/minus.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/next.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/pause.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/play.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/plus.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/previous.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/remove.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/robot-replay.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/stop.png"
+)
+
+# 将外部 UI Tooltip 文案配置文件打包进 UI 静态库资源（运行时允许用户配置目录同名文件覆盖）
+qt_add_resources(robot_replay_ui "ui_config"
+    PREFIX "/ui_config"
+    BASE "${CMAKE_SOURCE_DIR}/assets/config"
+    FILES
+        "${CMAKE_SOURCE_DIR}/assets/config/tooltips.json"
 )
 
 target_link_libraries(robot_replay_ui
     PUBLIC
+        Qt6::Gui
         Qt6::Qml
         Qt6::Quick
 )

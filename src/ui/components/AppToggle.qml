@@ -7,6 +7,8 @@ Item {
 
     property string label: ""
     property bool checked: false
+    property string tooltipText: ""
+    property string statusHint: ""
 
     signal toggled(bool nextChecked)
 
@@ -58,6 +60,32 @@ Item {
         hoverEnabled: true
         cursorShape: Qt.PointingHandCursor
 
+        onContainsMouseChanged: {
+            TooltipBus.handleHover(root, containsMouse, root.tooltipText)
+            TooltipBus.setStatusHint(root, containsMouse, root.statusHint)
+        }
+        onPressed: TooltipBus.hideAll()
         onClicked: root.toggled(!root.checked)
+    }
+
+    onTooltipTextChanged: {
+        if (mouseArea.containsMouse) {
+            TooltipBus.handleHover(root, true, tooltipText)
+        }
+    }
+    onStatusHintChanged: {
+        if (mouseArea.containsMouse) {
+            TooltipBus.setStatusHint(root, true, statusHint)
+        }
+    }
+    onVisibleChanged: {
+        if (!visible) {
+            TooltipBus.hideFor(root)
+            TooltipBus.clearStatusHintFor(root)
+        }
+    }
+    Component.onDestruction: {
+        TooltipBus.hideFor(root)
+        TooltipBus.clearStatusHintFor(root)
     }
 }

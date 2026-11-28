@@ -110,7 +110,7 @@ void main() {
 
 // 根据 Grid 渲染器的分辨率、大格细分数、大格总数与配色生成网格线
 void AppendGridRenderer(std::vector<ColoredVertex>& out_lines,
-                        const RendererConfig& renderer,
+                        const GridRendererConfig& renderer,
                         bool light_theme) {
     const float resolution = static_cast<float>(std::max(0.05, renderer.grid_resolution));
     const int subdivisions = std::max(1, renderer.grid_subdivisions);
@@ -139,9 +139,9 @@ void AppendGridRenderer(std::vector<ColoredVertex>& out_lines,
 
 // 根据 Axes 渲染器的风格（rgb / solid / custom）与三轴独立颜色绘制坐标轴
 void AppendAxesRenderer(std::vector<ColoredVertex>& out_lines,
-                        const RendererConfig& renderer,
+                        const AxesRendererConfig& renderer,
                         bool light_theme) {
-    const float len = std::max(0.2f, renderer.point_size);
+    const float len = std::max(0.2f, renderer.axis_length);
 
     ColorRgb cx = ResolvePresetColor("red", light_theme);
     ColorRgb cy = ResolvePresetColor("green", light_theme);
@@ -222,77 +222,76 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
     out_clouds.clear();
     out_lines.clear();
 
-    for (const auto& renderer : scene.renderers) {
-        if (!renderer.enabled) {
+    for (const auto& renderer_ptr : scene.renderers) {
+        if (!renderer_ptr || !renderer_ptr->enabled) {
             continue;
         }
 
         // 1. 网格渲染器（不依赖快照，支持任意多份不同分辨率/配色）
-        if (renderer.kind == RendererKind::Grid) {
-            AppendGridRenderer(out_lines, renderer, light_theme);
+        if (const auto* grid = dynamic_cast<const GridRendererConfig*>(renderer_ptr.get())) {
+            AppendGridRenderer(out_lines, *grid, light_theme);
             continue;
         }
 
         // 2. 坐标轴渲染器（不依赖快照，支持任意多份不同风格/长度）
-        if (renderer.kind == RendererKind::Axes) {
-            AppendAxesRenderer(out_lines, renderer, light_theme);
+        if (const auto* axes = dynamic_cast<const AxesRendererConfig*>(renderer_ptr.get())) {
+            AppendAxesRenderer(out_lines, *axes, light_theme);
             continue;
         }
 
-        // 以下渲染器依赖当前帧快照数据
-        if (!scene.snapshot.valid || renderer.topic.empty()) {
+        if (!scene.snapshot.valid) {
             continue;
         }
 
-        const TopicSlice* slice = scene.snapshot.FindTopic(renderer.topic);
-        if (slice == nullptr || slice->expired_by_decay) {
-            continue;
-        }
-        const DataRecord* latest = slice->LatestRecord();
-        if (latest == nullptr || !latest->payload) {
-            continue;
-        }
-
-        const ColorRgb color = ResolvePresetColor(renderer.color_name, light_theme);
-
-        // 3. 点云渲染器（在 map 模式下严格校验唯一的 sync_pose_type + sync_pose_topic）
-        if (renderer.kind == RendererKind::PointCloud &&
-            latest->data_type == DataType::PointCloud3D) {
+        // 3. 点云渲染器（在 map 模式下严格按 (sync_pose_type, sync_pose_topic) 唯一轨道做同步）
+        if (const auto* cloud_cfg =
+                dynamic_cast<const PointCloudRendererConfig*>(renderer_ptr.get())) {
+            if (cloud_cfg->topic.empty()) {
+                continue;
+            }
+            const TopicSlice* slice =
+                scene.snapshot.FindTopic(DataType::PointCloud3D, cloud_cfg->topic);
+            if (slice == nullptr || slice->expired_by_decay) {
+                continue;
+            }
+            const DataRecord* latest = slice->LatestRecord();
+            if (latest == nullptr || !latest->payload ||
+                latest->data_type != DataType::PointCloud3D) {
+                continue;
+            }
             const auto* cloud_payload =
                 dynamic_cast<const PointCloudPayload*>(latest->payload.get());
             if (cloud_payload == nullptr || cloud_payload->points.empty()) {
                 continue;
             }
 
-            bool apply_pose = false;
-            float tx = 0.0f;
-            float ty = 0.0f;
-            float tz = 0.0f;
+            const ColorRgb color = ResolvePresetColor(cloud_cfg->color_name, light_theme);
+            const Pose2DPayload* sync_pose_2d = nullptr;
+            const Pose3DPayload* sync_pose_3d = nullptr;
             float cos_y = 1.0f;
             float sin_y = 0.0f;
 
             if (scene.coord_frame == CoordFrame::Map &&
-                !renderer.sync_pose_type.empty() &&
-                !renderer.sync_pose_topic.empty()) {
+                !cloud_cfg->sync_pose_type.empty() &&
+                !cloud_cfg->sync_pose_topic.empty()) {
                 DataType expected_pose_type = DataType::Unknown;
-                if (TryParseDataType(renderer.sync_pose_type, expected_pose_type) &&
+                if (TryParseDataType(cloud_cfg->sync_pose_type, expected_pose_type) &&
                     IsSyncCompatible(DataType::PointCloud3D, expected_pose_type)) {
                     const TopicSlice* pose_slice =
-                        scene.snapshot.FindTopic(renderer.sync_pose_topic);
-                    // 严格类型守卫：实际收到的 Pose 类型必须与渲染器选定的唯一类型完全一致
-                    if (pose_slice != nullptr && !pose_slice->expired_by_decay &&
-                        pose_slice->data_type == expected_pose_type) {
+                        scene.snapshot.FindTopic(expected_pose_type, cloud_cfg->sync_pose_topic);
+                    if (pose_slice != nullptr && !pose_slice->expired_by_decay) {
                         const DataRecord* pose_rec = pose_slice->LatestRecord();
                         if (pose_rec != nullptr && pose_rec->payload) {
-                            const auto* pose_payload =
-                                dynamic_cast<const PosePayload*>(pose_rec->payload.get());
-                            if (pose_payload != nullptr) {
-                                apply_pose = true;
-                                tx = static_cast<float>(pose_payload->x);
-                                ty = static_cast<float>(pose_payload->y);
-                                tz = static_cast<float>(pose_payload->z);
-                                cos_y = static_cast<float>(std::cos(pose_payload->yaw_rad));
-                                sin_y = static_cast<float>(std::sin(pose_payload->yaw_rad));
+                            if (expected_pose_type == DataType::Pose2D) {
+                                sync_pose_2d =
+                                    dynamic_cast<const Pose2DPayload*>(pose_rec->payload.get());
+                                if (sync_pose_2d != nullptr) {
+                                    cos_y = static_cast<float>(std::cos(sync_pose_2d->yaw_rad));
+                                    sin_y = static_cast<float>(std::sin(sync_pose_2d->yaw_rad));
+                                }
+                            } else if (expected_pose_type == DataType::Pose3D) {
+                                sync_pose_3d =
+                                    dynamic_cast<const Pose3DPayload*>(pose_rec->payload.get());
                             }
                         }
                     }
@@ -300,17 +299,24 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
             }
 
             PointCloudDrawBatch batch;
-            batch.point_size = renderer.point_size;
+            batch.point_size = cloud_cfg->point_size;
             batch.vertices.reserve(cloud_payload->points.size());
 
             for (const auto& pt : cloud_payload->points) {
                 float wx = pt.x;
                 float wy = pt.y;
                 float wz = pt.z;
-                if (apply_pose) {
-                    wx = pt.x * cos_y - pt.y * sin_y + tx;
-                    wy = pt.x * sin_y + pt.y * cos_y + ty;
-                    wz = pt.z + tz;
+                if (sync_pose_2d != nullptr) {
+                    wx = pt.x * cos_y - pt.y * sin_y + static_cast<float>(sync_pose_2d->x);
+                    wy = pt.x * sin_y + pt.y * cos_y + static_cast<float>(sync_pose_2d->y);
+                } else if (sync_pose_3d != nullptr) {
+                    double rx = 0.0;
+                    double ry = 0.0;
+                    double rz = 0.0;
+                    sync_pose_3d->RotateVector(pt.x, pt.y, pt.z, rx, ry, rz);
+                    wx = static_cast<float>(rx + sync_pose_3d->x);
+                    wy = static_cast<float>(ry + sync_pose_3d->y);
+                    wz = static_cast<float>(rz + sync_pose_3d->z);
                 }
 
                 const float shade = 0.72f + 0.28f * std::clamp(pt.intensity, 0.0f, 1.0f);
@@ -323,35 +329,104 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
             }
 
             out_clouds.push_back(std::move(batch));
-        } else if (renderer.kind == RendererKind::Pose &&
-                   (latest->data_type == DataType::Pose2D ||
-                    latest->data_type == DataType::Pose3D)) {
-            const auto* pose_payload =
-                dynamic_cast<const PosePayload*>(latest->payload.get());
-            if (pose_payload == nullptr) {
+            continue;
+        }
+
+        // 4. 2D 平面位姿渲染器（仅订阅 DataType::Pose2D 轨道）
+        if (const auto* pose2d_cfg =
+                dynamic_cast<const Pose2DRendererConfig*>(renderer_ptr.get())) {
+            if (pose2d_cfg->topic.empty()) {
+                continue;
+            }
+            const TopicSlice* slice =
+                scene.snapshot.FindTopic(DataType::Pose2D, pose2d_cfg->topic);
+            if (slice == nullptr || slice->expired_by_decay) {
+                continue;
+            }
+            const DataRecord* latest = slice->LatestRecord();
+            if (latest == nullptr || !latest->payload || latest->data_type != DataType::Pose2D) {
+                continue;
+            }
+            const auto* pose_2d = dynamic_cast<const Pose2DPayload*>(latest->payload.get());
+            if (pose_2d == nullptr) {
                 continue;
             }
 
+            const ColorRgb color = ResolvePresetColor(pose2d_cfg->color_name, light_theme);
             if (scene.coord_frame == CoordFrame::Map) {
                 AppendPoseArrow(
                     out_lines,
-                    static_cast<float>(pose_payload->x),
-                    static_cast<float>(pose_payload->y),
-                    static_cast<float>(pose_payload->z),
-                    static_cast<float>(pose_payload->yaw_rad),
-                    renderer.point_size,
+                    static_cast<float>(pose_2d->x),
+                    static_cast<float>(pose_2d->y),
+                    0.0f,
+                    static_cast<float>(pose_2d->yaw_rad),
+                    pose2d_cfg->arrow_scale,
                     color
                 );
             } else {
                 AppendPoseArrow(
-                    out_lines,
-                    0.0f,
-                    0.0f,
-                    0.0f,
-                    0.0f,
-                    renderer.point_size,
-                    color
-                );
+                    out_lines, 0.0f, 0.0f, 0.0f, 0.0f, pose2d_cfg->arrow_scale, color);
+            }
+            continue;
+        }
+
+        // 5. 3D 空间位姿渲染器（仅订阅 DataType::Pose3D 轨道）
+        if (const auto* pose3d_cfg =
+                dynamic_cast<const Pose3DRendererConfig*>(renderer_ptr.get())) {
+            if (pose3d_cfg->topic.empty()) {
+                continue;
+            }
+            const TopicSlice* slice =
+                scene.snapshot.FindTopic(DataType::Pose3D, pose3d_cfg->topic);
+            if (slice == nullptr || slice->expired_by_decay) {
+                continue;
+            }
+            const DataRecord* latest = slice->LatestRecord();
+            if (latest == nullptr || !latest->payload || latest->data_type != DataType::Pose3D) {
+                continue;
+            }
+            const auto* pose_3d = dynamic_cast<const Pose3DPayload*>(latest->payload.get());
+            if (pose_3d == nullptr) {
+                continue;
+            }
+
+            const ColorRgb color = ResolvePresetColor(pose3d_cfg->color_name, light_theme);
+            if (scene.coord_frame == CoordFrame::Map) {
+                // 使用 3D 四元数变换局部箭头顶点，完整呈现 6-DOF 空间朝向
+                auto to_world_3d = [&](double lx, double ly, double lz) -> ColoredVertex {
+                    double rx = 0.0;
+                    double ry = 0.0;
+                    double rz = 0.0;
+                    pose_3d->RotateVector(lx, ly, lz, rx, ry, rz);
+                    return ColoredVertex{
+                        static_cast<float>(rx + pose_3d->x),
+                        static_cast<float>(ry + pose_3d->y),
+                        static_cast<float>(rz + pose_3d->z),
+                        color.r,
+                        color.g,
+                        color.b
+                    };
+                };
+                const double s = static_cast<double>(pose3d_cfg->arrow_scale);
+                const double z_lift = 0.06;
+                const ColoredVertex tail = to_world_3d(0.0, 0.0, z_lift);
+                const ColoredVertex tip = to_world_3d(s, 0.0, z_lift);
+                const ColoredVertex wing_left = to_world_3d(0.70 * s, 0.24 * s, z_lift);
+                const ColoredVertex wing_right = to_world_3d(0.70 * s, -0.24 * s, z_lift);
+                const ColoredVertex base_left = to_world_3d(0.0, 0.12 * s, z_lift);
+                const ColoredVertex base_right = to_world_3d(0.0, -0.12 * s, z_lift);
+
+                out_lines.push_back(tail);
+                out_lines.push_back(tip);
+                out_lines.push_back(tip);
+                out_lines.push_back(wing_left);
+                out_lines.push_back(tip);
+                out_lines.push_back(wing_right);
+                out_lines.push_back(base_left);
+                out_lines.push_back(base_right);
+            } else {
+                AppendPoseArrow(
+                    out_lines, 0.0f, 0.0f, 0.0f, 0.0f, pose3d_cfg->arrow_scale, color);
             }
         }
     }

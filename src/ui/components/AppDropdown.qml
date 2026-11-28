@@ -12,8 +12,13 @@ Item {
     property bool multiSelect: false
     property string emptyPlaceholder: "None"
     property bool expanded: false
+    property bool boldText: false
     // 若置于窄高度顶栏中，设为 true 并由顶层覆盖层托管弹出面板，避免越界被拦截
     property bool externalPopup: false
+    property string tooltipText: ""
+    property string statusHint: ""
+    // 当未显式设置功能性 tooltipText 时，若当前选中值文本因宽度不足被省略，悬浮自动展开完整内容
+    property bool showValueTooltipWhenTruncated: true
 
     signal optionSelected(string value)
     signal optionToggled(string value)
@@ -52,26 +57,40 @@ Item {
         border.color: root.expanded ? Theme.borderAccent : Theme.borderSubtle
 
         Text {
+            id: valueLabel
             anchors.left: parent.left
             anchors.leftMargin: Theme.spacingSm
-            anchors.right: arrowText.left
+            anchors.right: arrowIcon.left
             anchors.rightMargin: Theme.spacingXs
             anchors.verticalCenter: parent.verticalCenter
             elide: Text.ElideRight
             text: root.displayText()
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSizeSm
+            font.weight: root.boldText ? Font.Bold : Font.Normal
             color: Theme.textPrimary
         }
 
-        Text {
-            id: arrowText
+        AppIcon {
+            id: arrowIcon
             anchors.right: parent.right
             anchors.rightMargin: Theme.spacingSm
             anchors.verticalCenter: parent.verticalCenter
-            text: root.expanded ? "▲" : "▼"
-            font.pixelSize: 7
-            color: Theme.textSecondary
+            width: 11
+            height: 11
+            source: root.expanded
+                        ? ":/ui_icons/dropdown_on.png"
+                        : ":/ui_icons/dropdown_off.png"
+            color: Theme.iconDefault
+            overlayColor: {
+                if (triggerMouse.pressed) {
+                    return Theme.iconPressedOverlay
+                }
+                if (triggerMouse.containsMouse) {
+                    return Theme.iconHoverOverlay
+                }
+                return "transparent"
+            }
         }
 
         MouseArea {
@@ -80,6 +99,21 @@ Item {
             hoverEnabled: true
             cursorShape: Qt.PointingHandCursor
 
+            function resolvedTooltip() {
+                if (root.tooltipText.length > 0) {
+                    return root.tooltipText
+                }
+                if (root.showValueTooltipWhenTruncated && valueLabel.truncated) {
+                    return root.displayText()
+                }
+                return ""
+            }
+
+            onContainsMouseChanged: {
+                TooltipBus.handleHover(root, containsMouse && !root.expanded, resolvedTooltip())
+                TooltipBus.setStatusHint(root, containsMouse, root.statusHint)
+            }
+            onPressed: TooltipBus.hideAll()
             onClicked: {
                 if (root.externalPopup) {
                     root.toggleRequested()
@@ -88,6 +122,27 @@ Item {
                 }
             }
         }
+    }
+
+    onTooltipTextChanged: {
+        if (triggerMouse.containsMouse && !root.expanded) {
+            TooltipBus.handleHover(root, true, triggerMouse.resolvedTooltip())
+        }
+    }
+    onStatusHintChanged: {
+        if (triggerMouse.containsMouse) {
+            TooltipBus.setStatusHint(root, true, statusHint)
+        }
+    }
+    onVisibleChanged: {
+        if (!visible) {
+            TooltipBus.hideFor(root)
+            TooltipBus.clearStatusHintFor(root)
+        }
+    }
+    Component.onDestruction: {
+        TooltipBus.hideFor(root)
+        TooltipBus.clearStatusHintFor(root)
     }
 
     // 非托管模式下直接在触发框正下方左对齐渲染弹出列表
@@ -110,7 +165,7 @@ Item {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.margins: 2
-            spacing: 1
+            spacing: 0
 
             Repeater {
                 model: root.options
@@ -160,6 +215,8 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
 
+                        onContainsMouseChanged: TooltipBus.handleHover(parent, containsMouse, modelData)
+                        onPressed: TooltipBus.hideAll()
                         onClicked: {
                             const value = modelData
                             if (root.multiSelect) {

@@ -1,0 +1,488 @@
+import QtQuick
+import QtQuick.Window
+import RobotReplay
+import RobotReplay.App 1.0
+
+// 工作区独立参数配置模态窗口：
+// - 内容完全由当前工作区的 C++ ConfigSchema 动态驱动，config.json 仅负责保存纯数据键值；
+// - 支持 Checkbox、Dropdown（含内置顶层防裁切弹出菜单）、Radio、TextInput 四类控件及同组条件显隐；
+// - 适度加宽固定尺寸，底部内置 4 行实时状态栏展示当前悬浮参数的完整说明（无需悬浮气泡遮挡参数项）；
+// - 应用模态 + 可自由拖动 + 标题居中 + 仅保留系统关闭按钮。
+Window {
+    id: configWindow
+    objectName: "configWindow"
+
+    property bool uiDebugActive: false
+    property bool uiDebugShowLabels: true
+
+    readonly property int contentPadding: Theme.spacingMd
+    readonly property int rowWidth: 440
+    readonly property int controlColWidth: 188
+    readonly property int statusBarHeight: 76
+    readonly property int targetWidth: rowWidth + contentPadding * 2
+    readonly property int maxWindowHeight: 580
+    readonly property int targetHeight: Math.min(
+        maxWindowHeight,
+        Math.max(180, contentColumn.implicitHeight + contentPadding * 2 + statusBarHeight)
+    )
+
+    // 窗口内顶层下拉菜单托管状态，确保下拉列表不被 Flickable 裁切
+    property bool popupOpen: false
+    property string activePopupTag: ""
+    property real popupX: 0
+    property real popupY: 0
+    property real popupAnchorTopY: 0
+    property bool popupOpenUpward: false
+    property int popupWidth: 188
+    property var popupItems: []
+    property var popupSelectCallback: null
+
+    width: targetWidth
+    height: targetHeight
+    minimumWidth: targetWidth
+    minimumHeight: targetHeight
+    maximumWidth: targetWidth
+    maximumHeight: targetHeight
+
+    title: "Configuration - " + AppViewModel.activeWorkspace
+    color: Theme.bgSurface
+    modality: Qt.ApplicationModal
+    flags: Qt.Dialog | Qt.CustomizeWindowHint | Qt.WindowTitleHint | Qt.WindowCloseButtonHint
+    visible: AppViewModel.configWindowOpen
+
+    function closePopup() {
+        popupOpen = false
+        activePopupTag = ""
+        popupSelectCallback = null
+    }
+
+    function openDropdownPopup(tag, anchorItem, options, currentVal, onSelect) {
+        if (popupOpen && activePopupTag === tag) {
+            closePopup()
+            return
+        }
+
+        let items = []
+        for (let i = 0; i < options.length; ++i) {
+            const opt = options[i]
+            items.push({ id: opt, label: opt, checked: opt === currentVal })
+        }
+
+        const w = Math.max(120, Math.round(anchorItem.width))
+        const actualHeight = items.length > 0 ? Math.min(240, items.length * 24 + 4) : 4
+        const bottomPt = anchorItem.mapToItem(configPopupOverlay, 0, anchorItem.height)
+        const topPt = anchorItem.mapToItem(configPopupOverlay, 0, 0)
+
+        popupX = Math.max(2, Math.min(configPopupOverlay.width - w - 2, bottomPt.x))
+        popupAnchorTopY = topPt.y
+        if (bottomPt.y + 1 + actualHeight <= configPopupOverlay.height - 4) {
+            popupOpenUpward = false
+            popupY = bottomPt.y + 1
+        } else {
+            popupOpenUpward = true
+            popupY = Math.max(2, topPt.y - actualHeight - 1)
+        }
+
+        popupWidth = w
+        popupItems = items
+        popupSelectCallback = onSelect
+        activePopupTag = tag
+        popupOpen = true
+    }
+
+    onVisibleChanged: {
+        TooltipBus.hideAll()
+        TooltipBus.clearStatusHintForRoot(configWindow.contentItem)
+        if (visible) {
+            closePopup()
+            AppViewModel.configureWindow(configWindow, true)
+        } else {
+            closePopup()
+        }
+    }
+
+    onClosing: function(closeEvent) {
+        TooltipBus.hideAll()
+        TooltipBus.clearStatusHintForRoot(configWindow.contentItem)
+        closeEvent.accepted = false
+        closePopup()
+        AppViewModel.setConfigWindowOpen(false)
+    }
+
+    Flickable {
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: configStatusBar.top
+        anchors.margins: configWindow.contentPadding
+        contentWidth: width
+        contentHeight: contentColumn.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+
+        Column {
+            id: contentColumn
+            objectName: "configContent"
+            width: parent.width
+            spacing: Theme.spacingMd
+
+            Repeater {
+                model: AppViewModel.workspaceConfigGroups
+
+                Column {
+                    id: groupBlock
+                    required property var modelData
+                    width: parent.width
+                    spacing: Theme.spacingXs
+
+                    // 第一层分组名：加大加粗显示
+                    Text {
+                        objectName: "configGroupHeader_" + groupBlock.modelData.groupName
+                        text: groupBlock.modelData.title || groupBlock.modelData.groupName
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 15
+                        font.weight: Font.Bold
+                        color: Theme.textPrimary
+                    }
+
+                    Rectangle {
+                        width: parent.width
+                        height: 1
+                        color: Theme.borderSubtle
+                    }
+
+                    // 第二层参数条目：按 C++ Schema 的 widget 类型动态渲染对应控件
+                    Column {
+                        width: parent.width
+                        spacing: 3
+
+                        Repeater {
+                            model: groupBlock.modelData.items
+
+                            Item {
+                                id: paramRow
+                                required property var modelData
+                                readonly property string widgetKind: paramRow.modelData.widget || "checkbox"
+                                readonly property string popupTag: groupBlock.modelData.groupName + "." + paramRow.modelData.key
+                                // 参数详细说明优先读取 Schema 字段，其次从外部 tooltips.json（config.<group>.<key>）读取，实时展示在底部 4 行状态栏
+                                readonly property string resolvedHint: (paramRow.modelData.tooltip && paramRow.modelData.tooltip.length > 0)
+                                                                           ? paramRow.modelData.tooltip
+                                                                           : TooltipBus.text("config." + groupBlock.modelData.groupName + "." + paramRow.modelData.key)
+                                objectName: "configItem_" + groupBlock.modelData.groupName + "_" + paramRow.modelData.key
+                                visible: paramRow.modelData.visible !== false
+                                width: parent.width
+                                height: visible ? Theme.controlHeight : 0
+
+                                AppTooltipArea {
+                                    statusHint: paramRow.resolvedHint
+                                }
+
+                                // 1) Checkbox 布尔开关行（整行可点击，左标签、右工业风方框）
+                                Item {
+                                    anchors.fill: parent
+                                    visible: paramRow.widgetKind === "checkbox"
+
+                                    Rectangle {
+                                        anchors.fill: parent
+                                        radius: Theme.radiusSm
+                                        color: checkRowMouse.containsMouse ? Theme.bgHover : "transparent"
+                                    }
+
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: Theme.spacingXs
+                                        anchors.right: checkBoxRect.left
+                                        anchors.rightMargin: Theme.spacingSm
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        elide: Text.ElideRight
+                                        text: paramRow.modelData.label || paramRow.modelData.key
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.fontSizeSm
+                                        color: Boolean(paramRow.modelData.value)
+                                                   ? Theme.textPrimary
+                                                   : Theme.textSecondary
+                                    }
+
+                                    Rectangle {
+                                        id: checkBoxRect
+                                        objectName: "configCheckbox"
+                                        width: 12
+                                        height: 12
+                                        radius: 1
+                                        anchors.right: parent.right
+                                        anchors.rightMargin: Theme.spacingXs
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        color: Theme.bgBase
+                                        border.width: 1
+                                        border.color: Boolean(paramRow.modelData.value)
+                                                          ? Theme.borderAccent
+                                                          : Theme.borderStrong
+
+                                        Rectangle {
+                                            anchors.fill: parent
+                                            anchors.margins: 2
+                                            visible: Boolean(paramRow.modelData.value)
+                                            color: Theme.accent
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: checkRowMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onContainsMouseChanged: {
+                                            TooltipBus.setStatusHint(paramRow, containsMouse, paramRow.resolvedHint)
+                                        }
+                                        onClicked: {
+                                            AppViewModel.setWorkspaceConfigValue(
+                                                groupBlock.modelData.groupName,
+                                                paramRow.modelData.key,
+                                                !Boolean(paramRow.modelData.value)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // 2) Dropdown 下拉单选行（左标签、右 AppDropdown）
+                                Item {
+                                    anchors.fill: parent
+                                    visible: paramRow.widgetKind === "dropdown"
+
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: Theme.spacingXs
+                                        anchors.right: fieldDropdown.left
+                                        anchors.rightMargin: Theme.spacingSm
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        elide: Text.ElideRight
+                                        text: paramRow.modelData.label || paramRow.modelData.key
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.fontSizeSm
+                                        color: Theme.textPrimary
+                                    }
+
+                                    AppDropdown {
+                                        id: fieldDropdown
+                                        objectName: "configDropdown_" + groupBlock.modelData.groupName + "_" + paramRow.modelData.key
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: configWindow.controlColWidth
+                                        currentValue: paramRow.modelData.value !== undefined
+                                                          ? paramRow.modelData.value.toString()
+                                                          : ""
+                                        statusHint: paramRow.resolvedHint
+                                        externalPopup: true
+                                        expanded: configWindow.popupOpen &&
+                                                  configWindow.activePopupTag === paramRow.popupTag
+                                        onToggleRequested: {
+                                            const gName = groupBlock.modelData.groupName
+                                            const fKey = paramRow.modelData.key
+                                            const opts = paramRow.modelData.options || []
+                                            const cur = fieldDropdown.currentValue
+                                            configWindow.openDropdownPopup(
+                                                paramRow.popupTag,
+                                                fieldDropdown,
+                                                opts,
+                                                cur,
+                                                function(selected) {
+                                                    AppViewModel.setWorkspaceConfigValue(gName, fKey, selected)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // 3) Radio 单选按钮组行（左标签、右水平选项按钮组）
+                                Item {
+                                    anchors.fill: parent
+                                    visible: paramRow.widgetKind === "radio"
+
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: Theme.spacingXs
+                                        anchors.right: radioRow.left
+                                        anchors.rightMargin: Theme.spacingSm
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        elide: Text.ElideRight
+                                        text: paramRow.modelData.label || paramRow.modelData.key
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.fontSizeSm
+                                        color: Theme.textPrimary
+                                    }
+
+                                    Row {
+                                        id: radioRow
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: Theme.spacingXs
+
+                                        Repeater {
+                                            model: paramRow.modelData.options || []
+
+                                            AppButton {
+                                                required property string modelData
+                                                text: modelData
+                                                horizontalPadding: 6
+                                                statusHint: paramRow.resolvedHint
+                                                active: paramRow.modelData.value !== undefined &&
+                                                        paramRow.modelData.value.toString() === modelData
+                                                onClicked: {
+                                                    AppViewModel.setWorkspaceConfigValue(
+                                                        groupBlock.modelData.groupName,
+                                                        paramRow.modelData.key,
+                                                        modelData
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 4) TextInput 文本/数值编辑框行（左标签、右 AppTextField，提交后走 C++ 校验）
+                                Item {
+                                    anchors.fill: parent
+                                    visible: paramRow.widgetKind === "text_input"
+
+                                    Text {
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: Theme.spacingXs
+                                        anchors.right: fieldInput.left
+                                        anchors.rightMargin: Theme.spacingSm
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        elide: Text.ElideRight
+                                        text: paramRow.modelData.label || paramRow.modelData.key
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.fontSizeSm
+                                        color: Theme.textPrimary
+                                    }
+
+                                    AppTextField {
+                                        id: fieldInput
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: configWindow.controlColWidth
+                                        statusHint: paramRow.resolvedHint
+                                        text: paramRow.modelData.value !== undefined
+                                                  ? paramRow.modelData.value.toString()
+                                                  : ""
+                                        onEditingCommitted: function(nextVal) {
+                                            AppViewModel.setWorkspaceConfigValue(
+                                                groupBlock.modelData.groupName,
+                                                paramRow.modelData.key,
+                                                nextVal
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                visible: AppViewModel.workspaceConfigGroups.length === 0
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                text: "No configurable parameters for this workspace"
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSm
+                color: Theme.textMuted
+            }
+        }
+    }
+
+    // 底部 4 行实时详细说明状态栏（0ms 响应鼠标悬浮）
+    Rectangle {
+        id: configStatusBar
+        objectName: "configStatusBar"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: configWindow.statusBarHeight
+        color: Theme.bgHeader
+
+        Rectangle {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: Theme.borderSubtle
+        }
+
+        readonly property string liveHint: TooltipBus.statusHintFor(configWindow.contentItem)
+
+        Text {
+            id: configStatusText
+            objectName: "configStatusText"
+            anchors.fill: parent
+            anchors.leftMargin: Theme.spacingMd
+            anchors.rightMargin: Theme.spacingMd
+            anchors.topMargin: Theme.spacingSm
+            anchors.bottomMargin: Theme.spacingSm
+            wrapMode: Text.Wrap
+            maximumLineCount: 4
+            elide: Text.ElideRight
+            lineHeight: 1.35
+            text: configStatusBar.liveHint.length > 0
+                      ? configStatusBar.liveHint
+                      : TooltipBus.text("config.default_hint")
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSizeXs
+            color: configStatusBar.liveHint.length > 0
+                       ? Theme.textPrimary
+                       : Theme.textMuted
+        }
+    }
+
+    // 窗口内顶层下拉弹出菜单层
+    Item {
+        id: configPopupOverlay
+        anchors.fill: parent
+        visible: configWindow.popupOpen
+        z: 200
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: configWindow.closePopup()
+        }
+
+        AppPopupMenu {
+            id: configPopupMenu
+            objectName: "configPopupMenu"
+            z: 2
+            visible: configWindow.popupOpen
+            x: configWindow.popupX
+            y: configWindow.popupOpenUpward
+                   ? Math.max(2, configWindow.popupAnchorTopY - height - 1)
+                   : configWindow.popupY
+            menuWidth: configWindow.popupWidth
+            maxMenuHeight: 240
+            items: configWindow.popupItems
+            onItemTriggered: function(itemId) {
+                const cb = configWindow.popupSelectCallback
+                if (cb) {
+                    cb(itemId)
+                }
+            }
+            onCloseRequested: configWindow.closePopup()
+        }
+    }
+
+    // 独立窗口内点击穿透悬浮提示层（仅用于下拉菜单超长选项的内容展开）
+    AppTooltipLayer {
+        anchors.fill: parent
+    }
+
+    // 独立窗口内点击穿透 UI 布局调试叠加层（同步覆盖动态配置项与内置下拉菜单）
+    UiDebugOverlay {
+        id: configUiDebugOverlay
+        objectName: "configUiDebugOverlay"
+        anchors.fill: parent
+        active: configWindow.visible && configWindow.uiDebugActive
+        showLabels: configWindow.uiDebugShowLabels
+        targetRoot: contentColumn
+        extraRoots: configWindow.popupOpen ? [configPopupMenu] : []
+    }
+}

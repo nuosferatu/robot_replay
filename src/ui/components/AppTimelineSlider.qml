@@ -12,6 +12,7 @@ Item {
     property double currentTsMs: 0
     property double maxPlayedTsMs: 0
     property double loadedEndTsMs: 0
+    property string statusHint: ""
 
     signal seekRequested(double timestampMs)
 
@@ -129,6 +130,10 @@ Item {
             hoverEnabled: true
             enabled: root.hasData
             cursorShape: root.hasData ? Qt.PointingHandCursor : Qt.ArrowCursor
+
+            onContainsMouseChanged: {
+                TooltipBus.setStatusHint(root, containsMouse, root.statusHint)
+            }
 
             onEntered: function(mouse) {
                 root.hoverX = mouse.x

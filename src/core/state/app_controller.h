@@ -13,6 +13,7 @@
 #include "core/playback/playback_controller.h"
 #include "core/state/app_state.h"
 #include "core/storage/config_store.h"
+#include "core/workspace/workspace_registry.h"
 
 namespace robot_replay {
 
@@ -29,6 +30,12 @@ public:
 
     PlaybackController& Playback() { return playback_; }
     const PlaybackController& Playback() const { return playback_; }
+
+    WorkspaceRegistry& Workspaces() { return workspace_registry_; }
+    const WorkspaceRegistry& Workspaces() const { return workspace_registry_; }
+
+    // 返回当前激活工作区的 C++ 参数配置 Schema（决定 Configuration 窗口如何动态渲染与校验）
+    WorkspaceConfigSchema ActiveWorkspaceSchema() const;
 
     // 周期驱动回放时钟（由应用层定时器定期调用）
     void TickPlayback(int64_t wall_dt_ms);
@@ -54,10 +61,15 @@ public:
 private:
     void InitializeFromConfigStore();
     void ApplyWorkspaceConfig(const WorkspaceConfig& ws);
+    void LoadActiveWorkspaceParams();
+    void RefreshAvailableWorkspaces();
     WorkspaceConfig CaptureWorkspaceConfig() const;
     AppPreferences CapturePreferences() const;
     void PersistPreferences() const;
     void PersistActiveWorkspace() const;
+    void PersistActiveWorkspaceParams() const;
+    void CaptureSavedWorkspaceBaseline();
+    void RefreshWorkspaceModifiedFlag();
     std::string MakeUniqueRendererName(const std::string& base_name) const;
     void TouchRecentDirectory(const std::string& path);
 
@@ -68,9 +80,16 @@ private:
     AppState state_;
     PlaybackController playback_;
     ConfigStore config_store_;
+    WorkspaceRegistry workspace_registry_;
     CommandRegistry commands_;
     ProbeRegistry probes_;
     TraceBuffer trace_;
+
+    // 已落盘的当前工作区基线（内存比对，零磁盘 I/O，用于秒级判定未保存变更与一键撤销）
+    WorkspaceConfig saved_workspace_baseline_;
+    JsonValue saved_workspace_params_baseline_ = JsonValue::MakeObject();
+    std::string saved_workspace_layout_json_;
+    std::string saved_workspace_params_json_;
 
     uint64_t next_renderer_seq_ = 1;
     uint64_t next_listener_id_ = 1;

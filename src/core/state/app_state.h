@@ -7,6 +7,7 @@
 
 #include "core/api/json_value.h"
 #include "core/model/data_types.h"
+#include "core/state/renderer_config.h"
 
 namespace robot_replay {
 
@@ -31,8 +32,8 @@ constexpr int MAX_RIGHT_PANEL_WIDTH = 640;
 // 显示坐标系枚举
 enum class CoordFrame { BaseLink, Map };
 
-// 界面与视口主题枚举
-enum class ThemeMode { Dark, Light };
+// 界面与视口主题枚举（支持跟随系统、暗色、亮色）
+enum class ThemeMode { System, Dark, Light };
 
 // 应用图标表现形式枚举（圆角矩形底板 / 无边界悬浮）
 enum class IconStyle { Rounded, Borderless };
@@ -61,6 +62,8 @@ inline bool TryParseCoordFrame(const std::string& text, CoordFrame& out_frame) {
 
 inline std::string ThemeModeToString(ThemeMode mode) {
     switch (mode) {
+        case ThemeMode::System:
+            return "system";
         case ThemeMode::Dark:
             return "dark";
         case ThemeMode::Light:
@@ -70,6 +73,10 @@ inline std::string ThemeModeToString(ThemeMode mode) {
 }
 
 inline bool TryParseThemeMode(const std::string& text, ThemeMode& out_mode) {
+    if (text == "system") {
+        out_mode = ThemeMode::System;
+        return true;
+    }
     if (text == "dark") {
         out_mode = ThemeMode::Dark;
         return true;
@@ -168,116 +175,6 @@ struct ViewportConfig {
     }
 };
 
-// 左侧边栏统一图层渲染器种类（Grid、Axes、PointCloud、Pose、LogView 均作为可多实例添加的渲染器）
-enum class RendererKind { Grid, Axes, PointCloud, Pose, LogView };
-
-inline std::string RendererKindToString(RendererKind kind) {
-    switch (kind) {
-        case RendererKind::Grid:
-            return "grid";
-        case RendererKind::Axes:
-            return "axes";
-        case RendererKind::PointCloud:
-            return "point_cloud";
-        case RendererKind::Pose:
-            return "pose";
-        case RendererKind::LogView:
-            return "log_view";
-    }
-    return "point_cloud";
-}
-
-inline bool TryParseRendererKind(const std::string& text, RendererKind& out_kind) {
-    if (text == "grid") {
-        out_kind = RendererKind::Grid;
-        return true;
-    }
-    if (text == "axes") {
-        out_kind = RendererKind::Axes;
-        return true;
-    }
-    if (text == "point_cloud") {
-        out_kind = RendererKind::PointCloud;
-        return true;
-    }
-    if (text == "pose") {
-        out_kind = RendererKind::Pose;
-        return true;
-    }
-    if (text == "log_view") {
-        out_kind = RendererKind::LogView;
-        return true;
-    }
-    return false;
-}
-
-inline DataType ExpectedDataTypeForRenderer(RendererKind kind) {
-    switch (kind) {
-        case RendererKind::PointCloud:
-            return DataType::PointCloud3D;
-        case RendererKind::Pose:
-            return DataType::Pose3D;
-        case RendererKind::LogView:
-            return DataType::TextLog;
-        case RendererKind::Grid:
-        case RendererKind::Axes:
-            return DataType::Unknown;
-    }
-    return DataType::Unknown;
-}
-
-// 单个可视化渲染器配置（支持同类型多实例与显式 Pose 类型+Topic 严格同步绑定）
-struct RendererConfig {
-    std::string id;
-    RendererKind kind = RendererKind::PointCloud;
-    std::string name;
-    bool enabled = true;
-    bool expanded = false;
-
-    // 通用数据绑定属性（点云 / 位姿 / 日志）
-    std::string topic;
-    std::string sync_pose_type;  // 仅点云有效：为空或 "None" 表示不同步；否则必须为唯一合法 Pose
-                                 // 类型（如 pose_2d / pose_3d）
-    std::string
-        sync_pose_topic;  // 仅点云且选中 sync_pose_type 时有效：支持动态 Topic 或手动预设自定义名
-    std::string color_name = "cyan";  // 预设颜色：gray / cyan / green / amber / red / blue / white
-    float point_size = 3.0f;          // 点云为点尺寸（px），Pose 为箭头缩放，Axes 为轴长度（m）
-
-    // Grid 网格专用属性
-    double grid_resolution = 1.0;  // 最小小格子边长（米）
-    int grid_subdivisions = 5;     // 每个大格内包含的小格子数
-    int grid_major_cells = 8;      // 总共大格子数（沿 X/Y 轴总跨度，围绕原点对称分布）
-
-    // Axes 坐标轴专用属性
-    std::string axes_style =
-        "rgb";  // rgb（红绿蓝三色） / solid（纯色） / custom（三轴各自独立选色）
-    std::string axis_x_color = "red";
-    std::string axis_y_color = "green";
-    std::string axis_z_color = "blue";
-
-    JsonValue ToJson() const {
-        JsonValue root = JsonValue::MakeObject();
-        root.SetField("id", id);
-        root.SetField("kind", RendererKindToString(kind));
-        root.SetField("name", name);
-        root.SetField("enabled", enabled);
-        root.SetField("expanded", expanded);
-        root.SetField("topic", topic);
-        root.SetField("sync_pose_type", sync_pose_type);
-        root.SetField("sync_pose_topic", sync_pose_topic);
-        root.SetField("color_name", color_name);
-        root.SetField("point_size", static_cast<double>(point_size));
-        root.SetField("grid_resolution", grid_resolution);
-        root.SetField("grid_subdivisions", grid_subdivisions);
-        root.SetField("grid_major_cells", grid_major_cells);
-        root.SetField("axes_style", axes_style);
-        root.SetField("axis_x_color", axis_x_color);
-        root.SetField("axis_y_color", axis_y_color);
-        root.SetField("axis_z_color", axis_z_color);
-        return root;
-    }
-};
-
 // 应用全局核心状态（拆分为全局记忆状态 + 当前 Workspace 可视化状态）
 struct AppState {
     // 1. 全局偏好与记忆状态（独立于具体 Workspace，持久化至 preferences.json）
@@ -286,9 +183,13 @@ struct AppState {
     std::string active_workspace = "default";
     std::vector<std::string> available_workspaces = {"default"};
     std::vector<std::string> recent_log_directories;
+    bool confirm_unsaved_workspace = false;  // 切换工作区或关闭窗口前，有未保存变更时是否弹窗提示
     bool settings_window_open = false;
+    bool config_window_open = false;
 
-    // 2. 当前 Workspace 状态（类似 .rviz，持久化至 workspaces/<name>.json）
+    // 2. 当前 Workspace 状态（布局持久化至 workspaces/<name>/layout.json，参数持久化至 config.json）
+    bool workspace_modified = false;  // 当前工作区的 layout.json 或 config.json 是否存在未保存修改
+    JsonValue workspace_config = JsonValue::MakeObject();
     CameraState camera;
     CameraState default_camera;
     ViewportConfig viewport;
@@ -298,7 +199,7 @@ struct AppState {
     int right_panel_width = DEFAULT_RIGHT_PANEL_WIDTH;
     bool status_bar_visible = true;
     bool debug_panel_visible = false;
-    std::vector<RendererConfig> renderers;
+    std::vector<RendererConfigPtr> renderers;
 
     // 当前视角是否已偏离本工作区保存的默认视角
     bool IsCameraModified() const {
@@ -337,11 +238,17 @@ struct AppState {
         root.SetField("right_panel_width", right_panel_width);
         root.SetField("status_bar_visible", status_bar_visible);
         root.SetField("debug_panel_visible", debug_panel_visible);
+        root.SetField("confirm_unsaved_workspace", confirm_unsaved_workspace);
         root.SetField("settings_window_open", settings_window_open);
+        root.SetField("config_window_open", config_window_open);
+        root.SetField("workspace_modified", workspace_modified);
+        root.SetField("workspace_config", workspace_config);
 
         JsonValue renderer_list = JsonValue::MakeArray();
         for (const auto& r : renderers) {
-            renderer_list.PushBack(r.ToJson());
+            if (r) {
+                renderer_list.PushBack(r->ToJson());
+            }
         }
         root.SetField("renderers", std::move(renderer_list));
 

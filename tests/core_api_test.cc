@@ -173,6 +173,15 @@ void TestThemeAndUiLayoutCommands() {
     ExpectTrue(controller.GetState().viewport.theme == robot_replay::ThemeMode::Light,
                "viewport theme should stay in sync with Light");
 
+    // 切换到跟随系统主题，检查全局与视口主题同步更新
+    theme_args.SetField("theme", "system");
+    const auto sys_res = controller.ExecuteCommand("ui.set_theme", theme_args);
+    ExpectTrue(sys_res.ok, "ui.set_theme(system) should succeed");
+    ExpectTrue(controller.GetState().theme == robot_replay::ThemeMode::System,
+               "app theme should switch to System");
+    ExpectTrue(controller.GetState().viewport.theme == robot_replay::ThemeMode::System,
+               "viewport theme should stay in sync with System");
+
     // 非法主题名称应安全拦截
     robot_replay::JsonValue bad_theme = robot_replay::JsonValue::MakeObject();
     bad_theme.SetField("theme", "solarized");

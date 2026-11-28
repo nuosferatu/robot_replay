@@ -22,14 +22,16 @@ int64_t CountOutOfOrderTransitions(const std::vector<DataRecord>& window) {
 
 }  // namespace
 
-DualBufferLoader::DualBufferLoader(TimelineStore& store, DualBufferConfig config)
-    : store_(store), config_(config) {}
+DualBufferLoader::DualBufferLoader(OrderedStagingQueue& staging_queue, DualBufferConfig config)
+    : staging_queue_(staging_queue), config_(config) {}
 
 DualBufferLoader::~DualBufferLoader() {
     StopAndReset();
 }
 
-bool DualBufferLoader::Start(const std::filesystem::path& directory, ProgressCallback on_progress) {
+bool DualBufferLoader::Start(const std::filesystem::path& directory,
+                             JsonValue workspace_config,
+                             ProgressCallback on_progress) {
     StopAndReset();
 
     if (directory.empty() || !std::filesystem::exists(directory) ||
@@ -53,6 +55,7 @@ bool DualBufferLoader::Start(const std::filesystem::path& directory, ProgressCal
         &DualBufferLoader::WorkerLoop,
         this,
         directory,
+        std::move(workspace_config),
         std::move(on_progress)
     );
     return true;
@@ -75,8 +78,10 @@ BufferStats DualBufferLoader::GetStats() const {
     return stats_;
 }
 
-void DualBufferLoader::WorkerLoop(std::filesystem::path directory, ProgressCallback on_progress) {
-    // 1. 扫描目录并为每个匹配文件绑定一个独立解析器
+void DualBufferLoader::WorkerLoop(std::filesystem::path directory,
+                                  JsonValue workspace_config,
+                                  ProgressCallback on_progress) {
+    // 1. 扫描目录并为每个匹配文件绑定已启用的解析器；在当前工作区配置中禁用的解析器直接跳过，不执行初始化
     struct ActiveSource {
         std::unique_ptr<IFileParser> parser;
         bool eof = false;
@@ -95,6 +100,9 @@ void DualBufferLoader::WorkerLoop(std::filesystem::path directory, ProgressCallb
     for (const auto& file_path : files) {
         auto candidates = CreateBuiltinParsers();
         for (auto& parser : candidates) {
+            if (!parser || !IsParserEnabledInConfig(workspace_config, parser->Name())) {
+                continue;
+            }
             if (parser->CanParse(file_path) && parser->Open(file_path)) {
                 sources.push_back({std::move(parser), false});
                 break;
@@ -107,7 +115,7 @@ void DualBufferLoader::WorkerLoop(std::filesystem::path directory, ProgressCallb
         stats_.files_opened = static_cast<int64_t>(sources.size());
     }
 
-    // 双层 Buffer：backing_buffer 承接文件异步读入，front_window 执行滑动排序与 80% 推出
+    // 双层 Buffer：backing_buffer 承接文件异步读入，front_window 执行滑动排序与 80% 推出至待分发队列
     std::vector<DataRecord> backing_buffer;
     std::vector<DataRecord> front_window;
     const size_t capacity = std::max<size_t>(8, config_.front_window_capacity);
@@ -143,12 +151,13 @@ void DualBufferLoader::WorkerLoop(std::filesystem::path directory, ProgressCallb
         );
 
         const int64_t watermark_ts = ready_batch.back().data_ts_ms;
-        store_.AppendSortedBatch(std::move(ready_batch), watermark_ts);
+        const size_t committed_count = ready_batch.size();
+        staging_queue_.PushSortedBatch(std::move(ready_batch), watermark_ts);
 
         BufferStats snapshot_stats;
         {
             std::lock_guard<std::mutex> lock(stats_mutex_);
-            stats_.records_committed += static_cast<int64_t>(actual_count);
+            stats_.records_committed += static_cast<int64_t>(committed_count);
             stats_.reorder_flushes += 1;
             stats_.out_of_order_fixed += inversions;
             stats_.watermark_ts_ms = watermark_ts;
@@ -225,6 +234,7 @@ void DualBufferLoader::WorkerLoop(std::filesystem::path directory, ProgressCallb
                 on_progress(final_stats);
             }
         }
+        staging_queue_.MarkFinished();
         finished_.store(true);
     }
 

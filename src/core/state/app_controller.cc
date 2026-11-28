@@ -17,6 +17,12 @@ AppController::AppController(DualBufferConfig buffer_config, std::filesystem::pa
     InitializeFromConfigStore();
     RegisterBuiltinCommands();
     RegisterBuiltinProbes();
+    playback_.SetSessionFactory([this]() {
+        LoadSessionOptions session;
+        session.workspace_config = state_.workspace_config;
+        session.workspace = workspace_registry_.Create(state_.active_workspace);
+        return session;
+    });
     playback_.SetChangeCallback([this]() {
         NotifyStateChanged();
     });
@@ -25,6 +31,11 @@ AppController::AppController(DualBufferConfig buffer_config, std::filesystem::pa
 
 void AppController::TickPlayback(int64_t wall_dt_ms) {
     playback_.Tick(wall_dt_ms);
+}
+
+WorkspaceConfigSchema AppController::ActiveWorkspaceSchema() const {
+    auto ws_instance = workspace_registry_.Create(state_.active_workspace);
+    return ws_instance ? ws_instance->ConfigSchema() : BuildDefaultWorkspaceSchema();
 }
 
 void AppController::InitializeFromConfigStore() {
@@ -36,6 +47,7 @@ void AppController::InitializeFromConfigStore() {
     state_.icon_style = prefs.icon_style;
     state_.active_workspace = prefs.last_workspace.empty() ? "default" : prefs.last_workspace;
     state_.recent_log_directories = prefs.recent_log_directories;
+    state_.confirm_unsaved_workspace = prefs.confirm_unsaved_workspace;
 
     if (!prefs.last_normal_speed.empty()) {
         playback_.SetLastNormalSpeed(prefs.last_normal_speed);
@@ -56,17 +68,39 @@ void AppController::InitializeFromConfigStore() {
         config_store_.SaveWorkspace(ws);
     }
     ApplyWorkspaceConfig(ws);
-
-    state_.available_workspaces = config_store_.ListWorkspaces();
-    if (std::find(state_.available_workspaces.begin(),
-                  state_.available_workspaces.end(),
-                  state_.active_workspace) == state_.available_workspaces.end()) {
-        state_.available_workspaces.push_back(state_.active_workspace);
-    }
+    LoadActiveWorkspaceParams();
+    CaptureSavedWorkspaceBaseline();
+    RefreshAvailableWorkspaces();
 
     if (config_store_.IsEnabled() && !loaded_prefs) {
         PersistPreferences();
     }
+}
+
+void AppController::LoadActiveWorkspaceParams() {
+    auto ws_instance = workspace_registry_.Create(state_.active_workspace);
+    const JsonValue defaults = ws_instance ? ws_instance->DefaultConfig() : BuildDefaultParserConfig();
+
+    JsonValue persisted = JsonValue::MakeObject();
+    const bool loaded = config_store_.LoadWorkspaceParams(state_.active_workspace, persisted);
+    state_.workspace_config = MergeWorkspaceConfig(defaults, persisted);
+
+    if (config_store_.IsEnabled() && !loaded) {
+        PersistActiveWorkspaceParams();
+    }
+}
+
+void AppController::RefreshAvailableWorkspaces() {
+    std::vector<std::string> names = config_store_.ListWorkspaces();
+    for (const auto& reg_name : workspace_registry_.ListRegisteredNames()) {
+        names.push_back(reg_name);
+    }
+    if (!state_.active_workspace.empty()) {
+        names.push_back(state_.active_workspace);
+    }
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    state_.available_workspaces = std::move(names);
 }
 
 void AppController::ApplyWorkspaceConfig(const WorkspaceConfig& ws) {
@@ -80,14 +114,14 @@ void AppController::ApplyWorkspaceConfig(const WorkspaceConfig& ws) {
     state_.right_panel_width = ws.right_panel_width;
     state_.status_bar_visible = ws.status_bar_visible;
     state_.debug_panel_visible = ws.debug_panel_visible;
-    state_.renderers = ws.renderers;
+    state_.renderers = CloneRendererList(ws.renderers);
 
     // 同步递增渲染器 ID 序列号，避免后续新增/复制渲染器产生重名 ID
     uint64_t max_seq = 0;
     for (auto& r : state_.renderers) {
-        if (r.id.rfind("renderer_", 0) == 0) {
+        if (r && r->id.rfind("renderer_", 0) == 0) {
             try {
-                const uint64_t num = std::stoull(r.id.substr(9));
+                const uint64_t num = std::stoull(r->id.substr(9));
                 max_seq = std::max(max_seq, num);
             } catch (...) {
             }
@@ -95,8 +129,8 @@ void AppController::ApplyWorkspaceConfig(const WorkspaceConfig& ws) {
     }
     next_renderer_seq_ = std::max(next_renderer_seq_, max_seq + 1);
     for (auto& r : state_.renderers) {
-        if (r.id.empty()) {
-            r.id = "renderer_" + std::to_string(next_renderer_seq_++);
+        if (r && r->id.empty()) {
+            r->id = "renderer_" + std::to_string(next_renderer_seq_++);
         }
     }
 }
@@ -105,14 +139,14 @@ WorkspaceConfig AppController::CaptureWorkspaceConfig() const {
     WorkspaceConfig ws;
     ws.name = state_.active_workspace;
     ws.coord_frame = state_.viewport.coord_frame;
-    ws.default_camera = state_.default_camera;
+    ws.default_camera = state_.camera;
     ws.camera_expanded = state_.camera_expanded;
     ws.left_panel_visible = state_.left_panel_visible;
     ws.left_panel_width = state_.left_panel_width;
     ws.right_panel_width = state_.right_panel_width;
     ws.status_bar_visible = state_.status_bar_visible;
     ws.debug_panel_visible = state_.debug_panel_visible;
-    ws.renderers = state_.renderers;
+    ws.renderers = CloneRendererList(state_.renderers);
     return ws;
 }
 
@@ -125,6 +159,7 @@ AppPreferences AppController::CapturePreferences() const {
     prefs.last_log_directory = playback_.GetState().log_directory;
     prefs.recent_log_directories = state_.recent_log_directories;
     prefs.last_workspace = state_.active_workspace;
+    prefs.confirm_unsaved_workspace = state_.confirm_unsaved_workspace;
     return prefs;
 }
 
@@ -136,10 +171,31 @@ void AppController::PersistActiveWorkspace() const {
     config_store_.SaveWorkspace(CaptureWorkspaceConfig());
 }
 
+void AppController::PersistActiveWorkspaceParams() const {
+    config_store_.SaveWorkspaceParams(state_.active_workspace, state_.workspace_config);
+}
+
+void AppController::CaptureSavedWorkspaceBaseline() {
+    saved_workspace_baseline_ = CaptureWorkspaceConfig();
+    saved_workspace_params_baseline_ = state_.workspace_config;
+    saved_workspace_layout_json_ =
+        ConfigStore::SerializeWorkspace(saved_workspace_baseline_).ToJsonString(false);
+    saved_workspace_params_json_ = saved_workspace_params_baseline_.ToJsonString(false);
+    state_.workspace_modified = false;
+}
+
+void AppController::RefreshWorkspaceModifiedFlag() {
+    const std::string cur_layout_json =
+        ConfigStore::SerializeWorkspace(CaptureWorkspaceConfig()).ToJsonString(false);
+    const std::string cur_params_json = state_.workspace_config.ToJsonString(false);
+    state_.workspace_modified = (cur_layout_json != saved_workspace_layout_json_) ||
+                                (cur_params_json != saved_workspace_params_json_);
+}
+
 std::string AppController::MakeUniqueRendererName(const std::string& base_name) const {
     auto exists = [&](const std::string& candidate) {
         for (const auto& r : state_.renderers) {
-            if (r.name == candidate) {
+            if (r && r->name == candidate) {
                 return true;
             }
         }
@@ -178,18 +234,23 @@ CommandResult AppController::ExecuteCommand(const std::string& name, const JsonV
     const CommandResult result = commands_.Execute(name, args);
 
     if (result.ok) {
-        // 按命令类别自动落盘全局偏好记忆（preferences.json）或当前工作区（workspaces/<name>.json）
+        // 全局偏好记忆项实时落盘至 preferences.json
         if (name == "ui.set_theme" || name == "ui.set_icon_style" ||
+            name == "ui.set_confirm_unsaved_workspace" ||
             name == "playback.set_speed" || name == "data.set_directory" ||
             name == "data.remove_recent_directory" || name == "workspace.select") {
             PersistPreferences();
         }
+        // 工作区布局（layout.json，含相机视角）与参数（config.json）变更不再自动覆盖磁盘，
+        // 仅在内存更新未保存脏标记，由用户显式执行 Save Layout 或 Revert Layout Changes。
         if (name == "viewport.set_grid_visible" || name == "viewport.set_axes_visible" ||
-            name == "viewport.set_coord_frame" || name == "viewport.save_default_camera" ||
-            name.rfind("renderer.", 0) == 0 || name == "ui.set_left_panel_visible" ||
-            name == "ui.set_status_bar_visible" || name == "ui.set_debug_panel_visible" ||
-            name == "ui.set_panel_widths" || name == "ui.set_camera_expanded") {
-            PersistActiveWorkspace();
+            name == "viewport.set_coord_frame" || name == "viewport.set_camera" ||
+            name == "viewport.reset_camera" || name.rfind("renderer.", 0) == 0 ||
+            name == "ui.set_left_panel_visible" || name == "ui.set_status_bar_visible" ||
+            name == "ui.set_debug_panel_visible" || name == "ui.set_panel_widths" ||
+            name == "ui.set_camera_expanded" || name == "workspace.set_config_bool" ||
+            name == "workspace.set_config_value") {
+            RefreshWorkspaceModifiedFlag();
         }
     }
 
@@ -248,14 +309,10 @@ void AppController::RegisterBuiltinCommands() {
 
             state_.viewport.show_grid = *field->AsBool();
             for (auto& r : state_.renderers) {
-                if (r.kind == RendererKind::Grid) {
-                    r.enabled = state_.viewport.show_grid;
+                if (r && r->Kind() == RendererKind::Grid) {
+                    r->enabled = state_.viewport.show_grid;
                 }
             }
-            state_.status_message = state_.viewport.show_grid
-                                        ? "Reference grid enabled"
-                                        : "Reference grid hidden";
-            state_.status_level = "info";
             return CommandResult::Success(state_.viewport.ToJson());
         }
     );
@@ -274,14 +331,10 @@ void AppController::RegisterBuiltinCommands() {
 
             state_.viewport.show_axes = *field->AsBool();
             for (auto& r : state_.renderers) {
-                if (r.kind == RendererKind::Axes) {
-                    r.enabled = state_.viewport.show_axes;
+                if (r && r->Kind() == RendererKind::Axes) {
+                    r->enabled = state_.viewport.show_axes;
                 }
             }
-            state_.status_message = state_.viewport.show_axes
-                                        ? "Origin axes enabled"
-                                        : "Origin axes hidden";
-            state_.status_level = "info";
             return CommandResult::Success(state_.viewport.ToJson());
         }
     );
@@ -304,8 +357,6 @@ void AppController::RegisterBuiltinCommands() {
             }
 
             state_.viewport.coord_frame = parsed;
-            state_.status_message = "Coordinate frame switched to " + CoordFrameToString(parsed);
-            state_.status_level = "info";
             return CommandResult::Success(state_.viewport.ToJson());
         }
     );
@@ -357,24 +408,7 @@ void AppController::RegisterBuiltinCommands() {
         },
         [this](const JsonValue& /*args*/) -> CommandResult {
             state_.camera = state_.default_camera;
-            state_.status_message = "Viewport camera reset";
-            state_.status_level = "info";
             return CommandResult::Success(state_.camera.ToJson());
-        }
-    );
-
-    // 将当前视口相机保存为当前工作区的新默认视角，并自动落盘至工作区配置文件
-    commands_.RegisterCommand(
-        CommandDescriptor{
-            "viewport.save_default_camera",
-            "Save the current 3D viewport camera pose as the active workspace's default view.",
-            {}
-        },
-        [this](const JsonValue& /*args*/) -> CommandResult {
-            state_.default_camera = state_.camera;
-            state_.status_message = "Default view saved";
-            state_.status_level = "info";
-            return CommandResult::Success(state_.default_camera.ToJson());
         }
     );
 
@@ -440,12 +474,12 @@ void AppController::RegisterBuiltinCommands() {
         }
     );
 
-    // 切换全局与视口主题（dark / light）
+    // 切换全局与视口主题（system / dark / light）
     commands_.RegisterCommand(
         CommandDescriptor{
             "ui.set_theme",
-            "Switch UI and viewport color theme between 'dark' and 'light'.",
-            {{"theme", "string", "Target theme name: 'dark' or 'light'.", true}}
+            "Switch UI and viewport color theme between 'system', 'dark', and 'light'.",
+            {{"theme", "string", "Target theme name: 'system', 'dark', or 'light'.", true}}
         },
         [this](const JsonValue& args) -> CommandResult {
             const JsonValue* field = args.FindField("theme");
@@ -460,8 +494,6 @@ void AppController::RegisterBuiltinCommands() {
 
             state_.theme = parsed;
             state_.viewport.theme = parsed;
-            state_.status_message = "Theme switched to " + ThemeModeToString(parsed);
-            state_.status_level = "info";
 
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("theme", ThemeModeToString(parsed));
@@ -488,11 +520,29 @@ void AppController::RegisterBuiltinCommands() {
             }
 
             state_.icon_style = parsed;
-            state_.status_message = "App icon style switched to " + IconStyleToString(parsed);
-            state_.status_level = "info";
 
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("icon_style", IconStyleToString(parsed));
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // 控制存在未保存工作区修改时，切换工作区或关闭窗口是否弹窗提示（默认关闭）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_confirm_unsaved_workspace",
+            "Enable or disable confirmation prompt when switching workspaces or closing with unsaved changes.",
+            {{"enabled", "bool", "Whether to show an unsaved-changes confirmation dialog.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("enabled");
+            if (field == nullptr || !field->AsBool().has_value()) {
+                return CommandResult::Failure("Missing boolean parameter: enabled");
+            }
+
+            state_.confirm_unsaved_workspace = *field->AsBool();
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("confirm_unsaved_workspace", state_.confirm_unsaved_workspace);
             return CommandResult::Success(std::move(payload));
         }
     );
@@ -514,6 +564,27 @@ void AppController::RegisterBuiltinCommands() {
 
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("settings_window_open", state_.settings_window_open);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // 控制当前工作区参数配置模态窗口的打开或关闭
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_config_window_open",
+            "Open or close the active workspace configuration modal window.",
+            {{"open", "bool", "Whether the workspace configuration window should be open.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("open");
+            if (field == nullptr || !field->AsBool().has_value()) {
+                return CommandResult::Failure("Missing boolean parameter: open");
+            }
+
+            state_.config_window_open = *field->AsBool();
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("config_window_open", state_.config_window_open);
             return CommandResult::Success(std::move(payload));
         }
     );
@@ -579,7 +650,7 @@ void AppController::RegisterBuiltinCommands() {
             }
 
             TouchRecentDirectory(path);
-            state_.status_message = "Log directory selected";
+            state_.status_message = "Directory selected";
             state_.status_level = "info";
             return CommandResult::Success(playback_.GetState().ToJson());
         }
@@ -622,12 +693,12 @@ void AppController::RegisterBuiltinCommands() {
         }
     );
 
-    // 切换当前 Workspace（自动先保存旧 Workspace，再加载目标 Workspace）
+    // 切换当前 Workspace（不自动覆盖旧工作区未保存变更；保存或丢弃由上层显式决定）
     commands_.RegisterCommand(
         CommandDescriptor{
             "workspace.select",
-            "Switch active workspace configuration file.",
-            {{"name", "string", "Workspace name (without .json extension).", true}}
+            "Switch active workspace configuration.",
+            {{"name", "string", "Workspace name.", true}}
         },
         [this](const JsonValue& args) -> CommandResult {
             const JsonValue* field = args.FindField("name");
@@ -636,7 +707,6 @@ void AppController::RegisterBuiltinCommands() {
             }
 
             const std::string target = *field->AsString();
-            PersistActiveWorkspace();
 
             WorkspaceConfig ws;
             if (!config_store_.LoadWorkspace(target, ws)) {
@@ -645,16 +715,153 @@ void AppController::RegisterBuiltinCommands() {
                 config_store_.SaveWorkspace(ws);
             }
             ApplyWorkspaceConfig(ws);
-            state_.available_workspaces = config_store_.ListWorkspaces();
-            if (std::find(state_.available_workspaces.begin(),
-                          state_.available_workspaces.end(),
-                          state_.active_workspace) == state_.available_workspaces.end()) {
-                state_.available_workspaces.push_back(state_.active_workspace);
-            }
+            LoadActiveWorkspaceParams();
+            CaptureSavedWorkspaceBaseline();
+            RefreshAvailableWorkspaces();
 
-            state_.status_message = "Workspace switched to " + state_.active_workspace;
+            state_.status_message = "Workspace: " + state_.active_workspace;
             state_.status_level = "info";
             return CommandResult::Success(state_.ToJson());
+        }
+    );
+
+    // 显式保存当前工作区的布局文件（layout.json，含当前相机视角）与参数配置文件（config.json）并清除未保存标记
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "workspace.save_layout",
+            "Save the active workspace layout (layout.json) and configuration (config.json) to disk.",
+            {}
+        },
+        [this](const JsonValue& /*args*/) -> CommandResult {
+            state_.default_camera = state_.camera;
+            PersistActiveWorkspace();
+            PersistActiveWorkspaceParams();
+            CaptureSavedWorkspaceBaseline();
+            state_.status_message = "Layout saved";
+            state_.status_level = "info";
+            return CommandResult::Success(state_.ToJson());
+        }
+    );
+
+    // 撤销当前工作区尚未保存的全部布局与参数修改，回滚至上次保存基线
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "workspace.revert_layout",
+            "Revert unsaved layout and configuration changes for the active workspace.",
+            {}
+        },
+        [this](const JsonValue& /*args*/) -> CommandResult {
+            ApplyWorkspaceConfig(saved_workspace_baseline_);
+            state_.workspace_config = saved_workspace_params_baseline_;
+            state_.workspace_modified = false;
+            state_.status_message = "Layout reverted";
+            state_.status_level = "info";
+            return CommandResult::Success(state_.ToJson());
+        }
+    );
+
+    // 更新当前工作区独立参数配置文件（config.json）中指定分组下的布尔开关
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "workspace.set_config_bool",
+            "Update a boolean configuration parameter under a group in the active workspace config.json.",
+            {
+                {"group", "string", "Top-level configuration group name (e.g. 'parser').", true},
+                {"key", "string", "Parameter key inside the group.", true},
+                {"value", "bool", "Target boolean value.", true}
+            }
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* group_field = args.FindField("group");
+            const JsonValue* key_field = args.FindField("key");
+            const JsonValue* val_field = args.FindField("value");
+            if (group_field == nullptr || !group_field->AsString().has_value() ||
+                group_field->AsString()->empty() ||
+                key_field == nullptr || !key_field->AsString().has_value() ||
+                key_field->AsString()->empty() ||
+                val_field == nullptr || !val_field->AsBool().has_value()) {
+                return CommandResult::Failure("Missing required parameters: group, key, value");
+            }
+
+            const std::string group = *group_field->AsString();
+            const std::string key = *key_field->AsString();
+            const bool value = *val_field->AsBool();
+
+            if (!state_.workspace_config.IsObject()) {
+                state_.workspace_config = JsonValue::MakeObject();
+            }
+
+            JsonValue updated_group = JsonValue::MakeObject();
+            if (const auto* existing = state_.workspace_config.FindField(group);
+                existing != nullptr && existing->IsObject()) {
+                updated_group = *existing;
+            }
+            updated_group.SetField(key, value);
+            state_.workspace_config.SetField(group, std::move(updated_group));
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("workspace", state_.active_workspace);
+            payload.SetField("group", group);
+            payload.SetField("key", key);
+            payload.SetField("value", value);
+            payload.SetField("config", state_.workspace_config);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // 通用工作区参数修改命令（支持 bool / string / number，按当前工作区 C++ Schema 校验合法性）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "workspace.set_config_value",
+            "Update a typed configuration value under a group in the active workspace config.json.",
+            {
+                {"group", "string", "Top-level configuration group name (e.g. 'parser', 'simulation').", true},
+                {"key", "string", "Parameter key inside the group.", true},
+                {"value", "any", "Target value (bool, string, or number matching workspace schema).", true}
+            }
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* group_field = args.FindField("group");
+            const JsonValue* key_field = args.FindField("key");
+            const JsonValue* val_field = args.FindField("value");
+            if (group_field == nullptr || !group_field->AsString().has_value() ||
+                group_field->AsString()->empty() ||
+                key_field == nullptr || !key_field->AsString().has_value() ||
+                key_field->AsString()->empty() ||
+                val_field == nullptr || val_field->IsNull()) {
+                return CommandResult::Failure("Missing required parameters: group, key, value");
+            }
+
+            const std::string group = *group_field->AsString();
+            const std::string key = *key_field->AsString();
+
+            const WorkspaceConfigSchema schema = ActiveWorkspaceSchema();
+            if (const ConfigFieldSpec* spec = schema.FindField(group, key)) {
+                std::string validation_err;
+                if (!spec->ValidateValue(*val_field, validation_err)) {
+                    return CommandResult::Failure(validation_err);
+                }
+            }
+
+            if (!state_.workspace_config.IsObject()) {
+                state_.workspace_config = JsonValue::MakeObject();
+            }
+
+            JsonValue updated_group = JsonValue::MakeObject();
+            if (const auto* existing = state_.workspace_config.FindField(group);
+                existing != nullptr && existing->IsObject()) {
+                updated_group = *existing;
+            }
+            updated_group.SetField(key, *val_field);
+            state_.workspace_config.SetField(group, std::move(updated_group));
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("workspace", state_.active_workspace);
+            payload.SetField("group", group);
+            payload.SetField("key", key);
+            payload.SetField("value", *val_field);
+            payload.SetField("config", state_.workspace_config);
+            return CommandResult::Success(std::move(payload));
         }
     );
 
@@ -750,7 +957,7 @@ void AppController::RegisterBuiltinCommands() {
         },
         [this](const JsonValue& /*args*/) -> CommandResult {
             playback_.Stop();
-            state_.status_message = "Stopped (cache cleared)";
+            state_.status_message = "Stopped";
             state_.status_level = "info";
             return CommandResult::Success(playback_.GetState().ToJson());
         }
@@ -845,7 +1052,8 @@ void AppController::RegisterBuiltinCommands() {
             "Configure display decay window in milliseconds for a topic (0 = keep forever).",
             {
                 {"topic", "string", "Target topic name.", true},
-                {"decay_ms", "int", "Decay window in milliseconds.", true}
+                {"decay_ms", "int", "Decay window in milliseconds.", true},
+                {"data_type", "string", "Optional data type to disambiguate same-name topics.", false}
             }
         },
         [this](const JsonValue& args) -> CommandResult {
@@ -856,7 +1064,16 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure("Missing topic or decay_ms parameter");
             }
 
-            playback_.Store().SetTopicDecayWindow(*topic->AsString(), *decay->AsInt());
+            DataType target_type = DataType::Unknown;
+            if (const auto* dt_field = args.FindField("data_type");
+                dt_field != nullptr && dt_field->AsString().has_value() &&
+                !dt_field->AsString()->empty()) {
+                if (!TryParseDataType(*dt_field->AsString(), target_type)) {
+                    return CommandResult::Failure("Invalid data_type: " + *dt_field->AsString());
+                }
+            }
+
+            playback_.Store().SetTopicDecayWindow(target_type, *topic->AsString(), *decay->AsInt());
             return CommandResult::Success(playback_.Store().SummaryToJson());
         }
     );
@@ -886,74 +1103,18 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure("Invalid renderer kind: " + *kind_field->AsString());
             }
 
-            RendererConfig cfg;
-            cfg.id = "renderer_" + std::to_string(next_renderer_seq_++);
-            cfg.kind = kind;
-            cfg.enabled = true;
-            cfg.expanded = true;
+            RendererConfigPtr cfg = CreateDefaultRendererConfig(kind);
+            cfg->id = "renderer_" + std::to_string(next_renderer_seq_++);
+            cfg->name = MakeUniqueRendererName(DefaultDisplayNameForRenderer(kind));
+            cfg->enabled = true;
+            cfg->expanded = true;
 
-            if (kind == RendererKind::Grid) {
-                cfg.name = MakeUniqueRendererName("Grid");
-                cfg.color_name = "gray";
-                cfg.grid_resolution = 1.0;
-                cfg.grid_subdivisions = 5;
-                cfg.grid_major_cells = 8;
-            } else if (kind == RendererKind::Axes) {
-                cfg.name = MakeUniqueRendererName("Axes");
-                cfg.axes_style = "rgb";
-                cfg.color_name = "cyan";
-                cfg.axis_x_color = "red";
-                cfg.axis_y_color = "green";
-                cfg.axis_z_color = "blue";
-                cfg.point_size = 2.5f;
-            } else if (kind == RendererKind::PointCloud) {
-                // 新增点云渲染器默认 topic、pose type 与 pose topic 一律为空（即 None）
-                cfg.name = MakeUniqueRendererName("Point Cloud");
-                cfg.topic.clear();
-                cfg.sync_pose_type.clear();
-                cfg.sync_pose_topic.clear();
-                cfg.color_name = "cyan";
-                cfg.point_size = 3.0f;
-            } else if (kind == RendererKind::Pose) {
-                cfg.name = MakeUniqueRendererName("Pose");
-                cfg.topic.clear();
-                cfg.color_name = "amber";
-                cfg.point_size = 1.2f;
-            } else {
-                cfg.name = MakeUniqueRendererName("Log View");
-                cfg.topic.clear();
+            std::string patch_err;
+            if (!cfg->ApplyPatch(args, patch_err)) {
+                return CommandResult::Failure(patch_err);
             }
 
-            if (const auto* v = args.FindField("name"); v && v->AsString()) {
-                cfg.name = *v->AsString();
-            }
-            if (const auto* v = args.FindField("topic"); v && v->AsString()) {
-                const std::string raw_topic = *v->AsString();
-                cfg.topic = (raw_topic == "None") ? "" : raw_topic;
-            }
-            if (const auto* v = args.FindField("sync_pose_type"); v && v->AsString()) {
-                const std::string raw = *v->AsString();
-                if (raw.empty() || raw == "None") {
-                    cfg.sync_pose_type.clear();
-                } else {
-                    DataType dt = DataType::Unknown;
-                    if (!TryParseDataType(raw, dt) || !IsSyncCompatible(DataType::PointCloud3D, dt)) {
-                        return CommandResult::Failure("Unsupported sync pose type: " + raw);
-                    }
-                    cfg.sync_pose_type = raw;
-                }
-            }
-            if (const auto* v = args.FindField("sync_pose_topic"); v && v->AsString()) {
-                cfg.sync_pose_topic = (*v->AsString() == "None") ? "" : *v->AsString();
-            }
-            if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
-                cfg.color_name = *v->AsString();
-            }
-            if (const auto* v = args.FindField("point_size"); v && v->AsDouble()) {
-                cfg.point_size = static_cast<float>(ClampValue(*v->AsDouble(), 0.2, 50.0));
-            }
-
-            JsonValue created_json = cfg.ToJson();
+            JsonValue created_json = cfg->ToJson();
             state_.renderers.push_back(std::move(cfg));
             return CommandResult::Success(std::move(created_json));
         }
@@ -971,13 +1132,14 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure("Missing string parameter: id");
             }
 
+            const std::string target_id = *id_field->AsString();
             const auto it = std::find_if(
                 state_.renderers.begin(),
                 state_.renderers.end(),
-                [&](const RendererConfig& r) { return r.id == *id_field->AsString(); }
+                [&](const RendererConfigPtr& r) { return r && r->id == target_id; }
             );
             if (it == state_.renderers.end()) {
-                return CommandResult::Failure("Unknown renderer id: " + *id_field->AsString());
+                return CommandResult::Failure("Unknown renderer id: " + target_id);
             }
 
             state_.renderers.erase(it);
@@ -998,26 +1160,27 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure("Missing string parameter: id");
             }
 
+            const std::string source_id = *id_field->AsString();
             const auto it = std::find_if(
                 state_.renderers.begin(),
                 state_.renderers.end(),
-                [&](const RendererConfig& r) { return r.id == *id_field->AsString(); }
+                [&](const RendererConfigPtr& r) { return r && r->id == source_id; }
             );
             if (it == state_.renderers.end()) {
-                return CommandResult::Failure("Unknown renderer id: " + *id_field->AsString());
+                return CommandResult::Failure("Unknown renderer id: " + source_id);
             }
 
-            RendererConfig copy = *it;
-            copy.id = "renderer_" + std::to_string(next_renderer_seq_++);
-            copy.name = MakeUniqueRendererName(it->name);
+            RendererConfigPtr copy = (*it)->Clone();
+            copy->id = "renderer_" + std::to_string(next_renderer_seq_++);
+            copy->name = MakeUniqueRendererName((*it)->name);
 
-            JsonValue created_json = copy.ToJson();
+            JsonValue created_json = copy->ToJson();
             state_.renderers.push_back(std::move(copy));
             return CommandResult::Success(std::move(created_json));
         }
     );
 
-    // 上移/下移指定渲染器位置（自动持久化至当前工作区）
+    // 上移/下移指定渲染器位置
     commands_.RegisterCommand(
         CommandDescriptor{
             "renderer.move",
@@ -1044,7 +1207,7 @@ void AppController::RegisterBuiltinCommands() {
             const auto it = std::find_if(
                 state_.renderers.begin(),
                 state_.renderers.end(),
-                [&](const RendererConfig& r) { return r.id == target_id; }
+                [&](const RendererConfigPtr& r) { return r && r->id == target_id; }
             );
             if (it == state_.renderers.end()) {
                 return CommandResult::Failure("Unknown renderer id: " + target_id);
@@ -1070,24 +1233,30 @@ void AppController::RegisterBuiltinCommands() {
     commands_.RegisterCommand(
         CommandDescriptor{
             "renderer.update",
-            "Update properties of an existing layer renderer.",
+            "Update properties of an existing layer renderer (dispatched to its kind-specific config).",
             {
                 {"id", "string", "Renderer identifier.", true},
                 {"name", "string", "Updated display name.", false},
                 {"enabled", "bool", "Enable or disable rendering.", false},
                 {"expanded", "bool", "Expand or collapse sidebar card.", false},
-                {"topic", "string", "Bound data topic (dynamic or custom preset).", false},
-                {"sync_pose_type", "string", "Unique sync pose type: None, pose_2d, or pose_3d.", false},
-                {"sync_pose_topic", "string", "Bound sync pose topic or 'None'.", false},
-                {"color_name", "string", "Color preset name.", false},
-                {"point_size", "number", "Point size, arrow scale, or axis length.", false},
-                {"grid_resolution", "number", "Grid minor cell resolution in meters.", false},
-                {"grid_subdivisions", "int", "Minor cells per major grid cell.", false},
-                {"grid_major_cells", "int", "Total number of major grid cells along each axis.", false},
-                {"axes_style", "string", "Axes style: rgb, solid, or custom.", false},
-                {"axis_x_color", "string", "Custom X axis color preset.", false},
-                {"axis_y_color", "string", "Custom Y axis color preset.", false},
-                {"axis_z_color", "string", "Custom Z axis color preset.", false}
+                {"topic", "string", "Bound data topic (PointCloud / Pose / LogView).", false},
+                {"sync_pose_type", "string", "Unique sync pose type (PointCloud).", false},
+                {"sync_pose_topic", "string", "Bound sync pose topic (PointCloud).", false},
+                {"color_name", "string", "Color preset name (Grid / Axes / PointCloud / Pose).", false},
+                {"point_size", "number", "Point size in px (PointCloud; legacy alias for Axes/Pose).", false},
+                {"axis_length", "number", "Axis length in meters (Axes).", false},
+                {"arrow_scale", "number", "Arrow scale multiplier (Pose).", false},
+                {"grid_resolution", "number", "Grid minor cell resolution in meters (Grid).", false},
+                {"grid_subdivisions", "int", "Minor cells per major grid cell (Grid).", false},
+                {"grid_major_cells", "int", "Total number of major grid cells along each axis (Grid).", false},
+                {"axes_style", "string", "Axes style: rgb, solid, or custom (Axes).", false},
+                {"axis_x_color", "string", "Custom X axis color preset (Axes).", false},
+                {"axis_y_color", "string", "Custom Y axis color preset (Axes).", false},
+                {"axis_z_color", "string", "Custom Z axis color preset (Axes).", false},
+                {"tag_filter", "string", "Tag filter: 'All', 'Tagged', or specific original-case tag (LogView).", false},
+                {"rainbow_colors", "bool", "Colorize different tags when Tag Filter is All or Tagged (LogView).", false},
+                {"show_tag", "bool", "Show inline capsule tag badge at start of log line (LogView).", false},
+                {"follow", "bool", "Continuously follow current snapshot log slice (LogView).", false}
             }
         },
         [this](const JsonValue& args) -> CommandResult {
@@ -1096,84 +1265,22 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure("Missing string parameter: id");
             }
 
+            const std::string target_id = *id_field->AsString();
             const auto it = std::find_if(
                 state_.renderers.begin(),
                 state_.renderers.end(),
-                [&](const RendererConfig& r) { return r.id == *id_field->AsString(); }
+                [&](const RendererConfigPtr& r) { return r && r->id == target_id; }
             );
             if (it == state_.renderers.end()) {
-                return CommandResult::Failure("Unknown renderer id: " + *id_field->AsString());
+                return CommandResult::Failure("Unknown renderer id: " + target_id);
             }
 
-            if (const auto* v = args.FindField("name"); v && v->AsString()) {
-                it->name = *v->AsString();
-            }
-            if (const auto* v = args.FindField("enabled"); v && v->AsBool()) {
-                it->enabled = *v->AsBool();
-            }
-            if (const auto* v = args.FindField("expanded"); v && v->AsBool()) {
-                it->expanded = *v->AsBool();
-            }
-            if (const auto* v = args.FindField("topic"); v && v->AsString()) {
-                const std::string raw_topic = *v->AsString();
-                it->topic = (raw_topic == "None") ? "" : raw_topic;
-            }
-            if (const auto* v = args.FindField("sync_pose_type"); v && v->AsString()) {
-                const std::string raw = *v->AsString();
-                if (raw.empty() || raw == "None") {
-                    it->sync_pose_type.clear();
-                    it->sync_pose_topic.clear();
-                } else {
-                    DataType dt = DataType::Unknown;
-                    if (!TryParseDataType(raw, dt) || !IsSyncCompatible(DataType::PointCloud3D, dt)) {
-                        return CommandResult::Failure("Unsupported sync pose type: " + raw);
-                    }
-                    if (it->sync_pose_type != raw) {
-                        it->sync_pose_type = raw;
-                        // 切换 Pose 类型后，若已有 topic 与新类型不匹配可保留给用户或清空；此处默认重置为未选以便明确指定
-                        it->sync_pose_topic.clear();
-                    }
-                }
-            }
-            if (const auto* v = args.FindField("sync_pose_topic"); v && v->AsString()) {
-                it->sync_pose_topic = (*v->AsString() == "None") ? "" : *v->AsString();
-            }
-            if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
-                it->color_name = *v->AsString();
-            }
-            if (const auto* v = args.FindField("point_size"); v && v->AsDouble()) {
-                it->point_size = static_cast<float>(ClampValue(*v->AsDouble(), 0.2, 50.0));
-            }
-            if (const auto* v = args.FindField("grid_resolution"); v && v->AsDouble()) {
-                it->grid_resolution = ClampValue(*v->AsDouble(), 0.05, 100.0);
-            }
-            if (const auto* v = args.FindField("grid_subdivisions"); v && v->AsInt()) {
-                it->grid_subdivisions = static_cast<int>(
-                    ClampValue(static_cast<double>(*v->AsInt()), 1.0, 50.0));
-            }
-            if (const auto* v = args.FindField("grid_major_cells"); v && v->AsInt()) {
-                it->grid_major_cells = static_cast<int>(
-                    ClampValue(static_cast<double>(*v->AsInt()), 1.0, 100.0));
-            }
-            if (const auto* v = args.FindField("axes_style"); v && v->AsString()) {
-                const std::string style = *v->AsString();
-                if (style == "rgb" || style == "solid" || style == "custom") {
-                    it->axes_style = style;
-                } else {
-                    return CommandResult::Failure("Invalid axes style: " + style);
-                }
-            }
-            if (const auto* v = args.FindField("axis_x_color"); v && v->AsString()) {
-                it->axis_x_color = *v->AsString();
-            }
-            if (const auto* v = args.FindField("axis_y_color"); v && v->AsString()) {
-                it->axis_y_color = *v->AsString();
-            }
-            if (const auto* v = args.FindField("axis_z_color"); v && v->AsString()) {
-                it->axis_z_color = *v->AsString();
+            std::string patch_err;
+            if (!(*it)->ApplyPatch(args, patch_err)) {
+                return CommandResult::Failure(patch_err);
             }
 
-            return CommandResult::Success(it->ToJson());
+            return CommandResult::Success((*it)->ToJson());
         }
     );
 }
@@ -1295,16 +1402,41 @@ void AppController::RegisterBuiltinProbes() {
 
     probes_.RegisterProbe(
         ProbeDescriptor{
+            "storage.memory_stats",
+            "Inspect deduplicated memory footprint and per-track record counts across staging queue and snapshot store."
+        },
+        [this](const JsonValue& /*query*/) -> ProbeResult {
+            return ProbeResult::Success(playback_.GetMemoryStats().ToJson());
+        }
+    );
+
+    probes_.RegisterProbe(
+        ProbeDescriptor{
             "renderers.list",
             "Inspect all configured sidebar layer renderers and their sync bindings."
         },
         [this](const JsonValue& /*query*/) -> ProbeResult {
             JsonValue arr = JsonValue::MakeArray();
             for (const auto& r : state_.renderers) {
-                arr.PushBack(r.ToJson());
+                if (r) {
+                    arr.PushBack(r->ToJson());
+                }
             }
             JsonValue root = JsonValue::MakeObject();
             root.SetField("renderers", std::move(arr));
+            return ProbeResult::Success(std::move(root));
+        }
+    );
+
+    probes_.RegisterProbe(
+        ProbeDescriptor{
+            "workspace.config",
+            "Inspect the active workspace's independent parameter configuration (config.json)."
+        },
+        [this](const JsonValue& /*query*/) -> ProbeResult {
+            JsonValue root = JsonValue::MakeObject();
+            root.SetField("workspace", state_.active_workspace);
+            root.SetField("config", state_.workspace_config);
             return ProbeResult::Success(std::move(root));
         }
     );

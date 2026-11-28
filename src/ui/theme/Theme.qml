@@ -26,6 +26,16 @@ QtObject {
     readonly property color textMuted: isLight ? "#6B7482" : "#6E7480"
     readonly property color textOnAccent: "#FFFFFF"
 
+    // 全项目统一图标语义色与灰阶遮罩（深色默认白、浅色默认黑；禁用/悬浮/按下统一呈现不同程度灰阶）
+    readonly property color iconDefault: isLight ? "#14171C" : "#F2F4F7"
+    readonly property color iconDisabled: isLight ? "#9DA5B1" : "#565C66"
+    readonly property color iconHoverOverlay: isLight
+                                                  ? Qt.rgba(0.54, 0.57, 0.62, 0.42)
+                                                  : Qt.rgba(0.42, 0.46, 0.52, 0.42)
+    readonly property color iconPressedOverlay: isLight
+                                                    ? Qt.rgba(0.50, 0.53, 0.58, 0.62)
+                                                    : Qt.rgba(0.32, 0.36, 0.42, 0.62)
+
     // 极度克制的语义色（仅用于激活指示与真实告警级别）
     readonly property color accent: isLight ? "#245EC7" : "#4A85D8"
     readonly property color accentHover: isLight ? "#1D4FA8" : "#5A92E0"

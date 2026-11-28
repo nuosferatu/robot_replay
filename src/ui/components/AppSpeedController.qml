@@ -9,6 +9,7 @@ Item {
 
     property string targetSpeed: "1x"
     property string actualSpeedText: "0.0x"
+    property string actualSimSpeedText: "0.0x"
     property string previousSpeedBeforeMax: "1x"
 
     readonly property var speedSteps: ["0.1x", "1x", "2x", "4x", "8x", "16x", "32x", "64x", "128x"]
@@ -19,8 +20,14 @@ Item {
 
     signal speedChanged(string nextSpeed)
 
-    implicitWidth: controlsRow.implicitWidth
-    implicitHeight: mainColumn.implicitHeight
+    readonly property alias decButtonItem: decBtn
+    readonly property alias speedFieldItem: speedValueField
+    readonly property alias incButtonItem: incBtn
+    readonly property alias maxButtonItem: maxBtn
+    readonly property alias actualTextItem: speedMetricsColumn
+
+    implicitWidth: rootColumn.implicitWidth
+    implicitHeight: rootColumn.implicitHeight
 
     function currentStepIndex() {
         const idx = speedSteps.indexOf(targetSpeed)
@@ -49,68 +56,107 @@ Item {
         }
     }
 
+    // 将主控按钮行与下方两行实际速度提示包裹在同一列中，保证整个速度控制器在播放控制区内垂直居中
     Column {
-        id: mainColumn
+        id: rootColumn
         anchors.centerIn: parent
-        spacing: 3
+        spacing: 2
 
         Row {
             id: controlsRow
+            anchors.horizontalCenter: parent.horizontalCenter
             spacing: Theme.spacingXs
 
             AppButton {
+                id: decBtn
                 objectName: "speedDecButton"
-                text: "-"
-                implicitWidth: 26
-                horizontalPadding: 4
+                anchors.verticalCenter: parent.verticalCenter
+                iconSource: ":/ui_icons/minus.png"
+                iconSize: 19
+                borderless: true
                 enabledState: root.canDecrease
+                tooltipText: TooltipBus.text("playback.speed_decrease")
                 onClicked: root.decreaseSpeed()
             }
 
-            Rectangle {
-                width: 56
-                height: Theme.controlHeight
-                radius: Theme.radiusSm
-                color: Theme.bgBase
-                border.width: 1
-                border.color: Theme.borderSubtle
-
-                Text {
-                    anchors.centerIn: parent
-                    text: root.targetSpeed
-                    font.family: Theme.monoFontFamily
-                    font.pixelSize: Theme.fontSizeXs
-                    font.weight: Font.DemiBold
-                    color: root.isMax ? Theme.accent : Theme.textPrimary
-                }
+            AppTextField {
+                id: speedValueField
+                anchors.verticalCenter: parent.verticalCenter
+                width: 36
+                readOnly: true
+                showFrame: false
+                monospace: true
+                fontSize: Theme.fontSizeSm
+                fontWeight: Font.DemiBold
+                horizontalAlignment: TextInput.AlignHCenter
+                textColor: root.isMax ? Theme.accent : Theme.textPrimary
+                text: root.targetSpeed
+                tooltipText: TooltipBus.text("playback.speed_value")
             }
 
             AppButton {
+                id: incBtn
                 objectName: "speedIncButton"
-                text: "+"
-                implicitWidth: 26
-                horizontalPadding: 4
+                anchors.verticalCenter: parent.verticalCenter
+                iconSource: ":/ui_icons/plus.png"
+                iconSize: 19
+                borderless: true
                 enabledState: root.canIncrease
+                tooltipText: TooltipBus.text("playback.speed_increase")
                 onClicked: root.increaseSpeed()
             }
 
             AppButton {
+                id: maxBtn
                 objectName: "speedMaxButton"
-                text: "Max"
-                implicitWidth: 42
-                horizontalPadding: 6
+                anchors.verticalCenter: parent.verticalCenter
+                iconSource: ":/ui_icons/max_speed.png"
+                iconSize: 19
+                borderless: true
                 active: root.isMax
+                activeForegroundColor: "#FFD15B"
+                tooltipText: TooltipBus.text("playback.speed_max")
+                statusHint: TooltipBus.text("status.speed_max")
                 onClicked: root.toggleMaxMode()
             }
         }
 
-        // 下方灰色小字显示绑定自外部播放控制器的实际运行速度
-        Text {
+        // 下方两行灰色小字分别展示实际回放速度（Playback）与实际模拟下发速度（Simulation）
+        Item {
+            id: speedMetricsWrapper
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "Actual: " + root.actualSpeedText
-            font.family: Theme.monoFontFamily
-            font.pixelSize: 10
-            color: Theme.textMuted
+            implicitWidth: speedMetricsColumn.implicitWidth
+            implicitHeight: speedMetricsColumn.implicitHeight
+            width: implicitWidth
+            height: implicitHeight
+
+            Column {
+                id: speedMetricsColumn
+                anchors.centerIn: parent
+                spacing: 1
+
+                Text {
+                    id: actualSpeedLabel
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Playback: " + root.actualSpeedText
+                    font.family: Theme.monoFontFamily
+                    font.pixelSize: 10
+                    color: Theme.textMuted
+                }
+
+                Text {
+                    id: simSpeedLabel
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Simulation: " + root.actualSimSpeedText
+                    font.family: Theme.monoFontFamily
+                    font.pixelSize: 10
+                    color: Theme.textMuted
+                }
+            }
+
+            AppTooltipArea {
+                tooltipText: TooltipBus.text("playback.speed_metrics")
+            }
         }
     }
 }

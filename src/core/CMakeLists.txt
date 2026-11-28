@@ -14,12 +14,20 @@ add_library(robot_replay_core STATIC
     parsers/builtin_parsers.cc
     storage/timeline_store.h
     storage/timeline_store.cc
+    storage/staging_queue.h
     storage/dual_buffer_loader.h
     storage/dual_buffer_loader.cc
     storage/config_store.h
     storage/config_store.cc
     playback/playback_controller.h
     playback/playback_controller.cc
+    workspace/workspace_config_schema.h
+    workspace/simulation_workspace.h
+    workspace/default_workspace.h
+    workspace/default_workspace.cc
+    workspace/workspace_registry.h
+    workspace/workspace_registry.cc
+    state/renderer_config.h
     state/app_state.h
     state/app_controller.h
     state/app_controller.cc

@@ -11,14 +11,16 @@ namespace {
 
 constexpr int64_t ACTUAL_SPEED_UPDATE_INTERVAL_MS = 300;
 constexpr int64_t MAX_MODE_STEP_BUDGET_EVENTS = 2;
+constexpr double MAX_DISPLAY_SPEED_MULTIPLIER = 1000.0;
 
 }  // namespace
 
 PlaybackController::PlaybackController(DualBufferConfig buffer_config)
-    : loader_(store_, buffer_config) {}
+    : loader_(staging_queue_, buffer_config) {}
 
 PlaybackController::~PlaybackController() {
     loader_.StopAndReset();
+    TeardownWorkspaceSession();
 }
 
 bool PlaybackController::SetDirectory(const std::string& directory) {
@@ -59,32 +61,91 @@ bool PlaybackController::Play() {
     }
 
     if (state_.status == PlaybackStatus::Stopped) {
-        // 首次播放或 Stop 后重新播放：从绝对洁净状态启动后台异步加载
+        // 首次播放或 Stop 后重新播放：从绝对洁净状态初始化会话级 Workspace 并拉起后台全速加载
+        TeardownWorkspaceSession();
+        staging_queue_.Clear();
         store_.Clear();
         current_snapshot_ = WorldSnapshot{};
+
         state_.has_data = false;
         state_.start_ts_ms = 0;
         state_.current_ts_ms = 0;
+        state_.max_viewed_ts_ms = 0;
         state_.max_played_ts_ms = 0;
+        state_.sim_cursor_ts_ms = 0;
         state_.loaded_end_ts_ms = 0;
         state_.ready_until_ts_ms = 0;
+        state_.staging_queue_records = 0;
+        state_.approx_memory_bytes = 0;
+
+        sim_cursor_ts_ms_ = 0;
+        fractional_sim_ms_ = 0.0;
         fractional_data_ms_ = 0.0;
         speed_window_wall_ms_ = 0;
         speed_window_data_ms_ = 0;
+        sim_speed_window_wall_ms_ = 0;
+        sim_speed_window_data_ms_ = 0;
+        last_seen_async_seq_ = 0;
+        async_publish_seq_.store(0);
         state_.actual_speed = 0.0;
         state_.actual_speed_text = "0.0x";
+        state_.actual_sim_speed = 0.0;
+        state_.actual_sim_speed_text = "0.0x";
 
-        if (!loader_.Start(state_.log_directory)) {
+        LoadSessionOptions session = session_factory_ ? session_factory_() : LoadSessionOptions{};
+
+        // 从当前工作区 config.json 解析投喂模式与固定模拟倍速
+        const std::string mode_str = GetFeedModeFromConfig(session.workspace_config);
+        const std::string sim_speed_str = GetFixedSimSpeedFromConfig(session.workspace_config);
+        feed_mode_ = (mode_str == FEED_MODE_FIXED_SPEED)
+                         ? FeedMode::FixedSpeed
+                         : FeedMode::FollowPlayback;
+        state_.feed_mode = (feed_mode_ == FeedMode::FixedSpeed)
+                               ? FEED_MODE_FIXED_SPEED
+                               : FEED_MODE_FOLLOW_PLAYBACK;
+
+        double parsed_sim_mult = 1.0;
+        bool parsed_sim_max = false;
+        if (!ParseSpeedLabel(sim_speed_str, parsed_sim_mult, parsed_sim_max)) {
+            parsed_sim_mult = 1.0;
+            parsed_sim_max = false;
+            state_.sim_speed = "1x";
+        } else {
+            state_.sim_speed = parsed_sim_max ? "MAX" : sim_speed_str;
+        }
+        fixed_sim_multiplier_ = parsed_sim_mult;
+        fixed_sim_is_max_ = parsed_sim_max;
+
+        // 构造线程安全的会话级 SimulationContext，允许异步算法线程在 Play -> Stop 全程随时 Publish
+        active_sim_ctx_ = std::make_unique<SimulationContext>(
+            session.workspace_config,
+            [this](DataRecord published) {
+                if (!session_active_.load()) {
+                    return;
+                }
+                store_.AppendRecord(std::move(published));
+                async_publish_seq_.fetch_add(1);
+            }
+        );
+        active_workspace_ = std::move(session.workspace);
+        session_active_.store(true);
+        if (active_workspace_) {
+            active_workspace_->OnStart(*active_sim_ctx_);
+        }
+
+        if (!loader_.Start(state_.log_directory, session.workspace_config)) {
+            TeardownWorkspaceSession();
             return false;
         }
     } else if (state_.status == PlaybackStatus::Paused && state_.has_data &&
-               state_.loading_finished && state_.current_ts_ms >= state_.loaded_end_ts_ms) {
+               state_.loading_finished && staging_queue_.Empty() &&
+               state_.current_ts_ms >= state_.loaded_end_ts_ms) {
         // 已播至末尾后再次点 Play，从头重看已记录快照
         RefreshSnapshotAt(state_.start_ts_ms);
     }
 
     state_.status = PlaybackStatus::Playing;
-    SyncBoundsFromStore();
+    SyncBoundsFromPipeline();
 
     if (on_changed_) {
         on_changed_();
@@ -110,6 +171,8 @@ void PlaybackController::Pause() {
 
 void PlaybackController::Stop() {
     loader_.StopAndReset();
+    TeardownWorkspaceSession();
+    staging_queue_.Clear();
     store_.Clear();
     current_snapshot_ = WorldSnapshot{};
 
@@ -125,9 +188,15 @@ void PlaybackController::Stop() {
     state_.step_filter = saved_filter;
     state_.status = PlaybackStatus::Stopped;
 
+    sim_cursor_ts_ms_ = 0;
+    fractional_sim_ms_ = 0.0;
     fractional_data_ms_ = 0.0;
     speed_window_wall_ms_ = 0;
     speed_window_data_ms_ = 0;
+    sim_speed_window_wall_ms_ = 0;
+    sim_speed_window_data_ms_ = 0;
+    last_seen_async_seq_ = 0;
+    async_publish_seq_.store(0);
 
     if (on_changed_) {
         on_changed_();
@@ -135,12 +204,12 @@ void PlaybackController::Stop() {
 }
 
 bool PlaybackController::Seek(int64_t target_ts_ms) {
-    SyncBoundsFromStore();
+    SyncBoundsFromPipeline();
     if (!state_.has_data) {
         return false;
     }
 
-    // 仅允许在已播放并生成快照的区间 [start_ts_ms, max_played_ts_ms] 内自由跳转回看
+    // 仅允许在已通过闸门生成快照的区间 [start_ts_ms, max_played_ts_ms] 内自由跳转回看
     const int64_t upper_bound = std::max(state_.start_ts_ms, state_.max_played_ts_ms);
     const int64_t clamped = std::clamp(target_ts_ms, state_.start_ts_ms, upper_bound);
     RefreshSnapshotAt(clamped);
@@ -152,7 +221,7 @@ bool PlaybackController::Seek(int64_t target_ts_ms) {
 }
 
 bool PlaybackController::StepNext() {
-    SyncBoundsFromStore();
+    SyncBoundsFromPipeline();
     if (!state_.has_data) {
         return false;
     }
@@ -164,7 +233,21 @@ bool PlaybackController::StepNext() {
         state_.actual_speed_text = "0.0x";
     }
 
-    const auto next_ts = store_.FindNextTimestamp(state_.current_ts_ms, state_.step_filter);
+    // 优先在已生成快照中向后单步
+    auto next_ts = store_.FindNextTimestamp(state_.current_ts_ms, state_.step_filter);
+
+    // 跟随回放模式下，若已到达当前已放行前沿，单步向前允许推进分发闸门至下一条匹配数据
+    if (!next_ts.has_value() && feed_mode_ == FeedMode::FollowPlayback) {
+        const auto staged_next =
+            staging_queue_.PeekNextMatchingTimestamp(state_.current_ts_ms, state_.step_filter);
+        if (staged_next.has_value()) {
+            sim_cursor_ts_ms_ = std::max(sim_cursor_ts_ms_, *staged_next);
+            EmitThroughGateUpTo(sim_cursor_ts_ms_);
+            SyncBoundsFromPipeline();
+            next_ts = *staged_next;
+        }
+    }
+
     if (!next_ts.has_value()) {
         return false;
     }
@@ -181,7 +264,7 @@ bool PlaybackController::StepNext() {
 }
 
 bool PlaybackController::StepPrev() {
-    SyncBoundsFromStore();
+    SyncBoundsFromPipeline();
     if (!state_.has_data) {
         return false;
     }
@@ -250,13 +333,17 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
     const bool had_data_before = state_.has_data;
     const int64_t prev_loaded_end = state_.loaded_end_ts_ms;
     const bool prev_finished = state_.loading_finished;
-    const int64_t prev_ts = state_.current_ts_ms;
+    const int64_t prev_sim_cursor = state_.sim_cursor_ts_ms;
+    const int64_t prev_staging_count = state_.staging_queue_records;
+    const uint64_t prev_mem_bytes = state_.approx_memory_bytes;
 
-    SyncBoundsFromStore();
+    SyncBoundsFromPipeline();
 
     bool changed = (had_data_before != state_.has_data) ||
                    (prev_loaded_end != state_.loaded_end_ts_ms) ||
-                   (prev_finished != state_.loading_finished);
+                   (prev_finished != state_.loading_finished) ||
+                   (prev_staging_count != state_.staging_queue_records) ||
+                   (prev_mem_bytes != state_.approx_memory_bytes);
 
     if (!state_.has_data) {
         if (changed && on_changed_) {
@@ -265,22 +352,57 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
         return;
     }
 
-    // 首次拿到可播数据时，立刻定位到起始帧并产出首帧快照
+    // 首帧引导：一旦阶段一队列出现首条记录，立即放行起始毫秒数据进入快照与 Workspace
     if (!had_data_before) {
+        sim_cursor_ts_ms_ = state_.start_ts_ms;
+        EmitThroughGateUpTo(sim_cursor_ts_ms_);
         state_.current_ts_ms = state_.start_ts_ms;
-        state_.max_played_ts_ms = state_.start_ts_ms;
+        state_.max_played_ts_ms = std::max(state_.max_played_ts_ms, sim_cursor_ts_ms_);
         RefreshSnapshotAt(state_.start_ts_ms);
         changed = true;
     }
 
+    const int64_t loader_watermark = staging_queue_.ReadyUntilTsMs();
+
+    // 阶段二模式 2（独立固定模拟倍速）：无论回放处于播放、暂停还是回看历史，后台模拟闸门始终按固定速率稳步推进
+    if (feed_mode_ == FeedMode::FixedSpeed && wall_dt_ms > 0 && !staging_queue_.Empty()) {
+        int64_t next_sim_ts = sim_cursor_ts_ms_;
+        if (fixed_sim_is_max_) {
+            next_sim_ts = loader_watermark;
+        } else {
+            fractional_sim_ms_ += static_cast<double>(wall_dt_ms) * fixed_sim_multiplier_;
+            const int64_t sim_delta = static_cast<int64_t>(std::floor(fractional_sim_ms_));
+            if (sim_delta > 0) {
+                fractional_sim_ms_ -= static_cast<double>(sim_delta);
+                next_sim_ts = std::min(sim_cursor_ts_ms_ + sim_delta, loader_watermark);
+            }
+        }
+        if (next_sim_ts > sim_cursor_ts_ms_ || fixed_sim_is_max_) {
+            sim_cursor_ts_ms_ = std::max(sim_cursor_ts_ms_, next_sim_ts);
+            if (EmitThroughGateUpTo(sim_cursor_ts_ms_)) {
+                changed = true;
+            }
+        }
+    }
+
+    // 阶段三：回放推进（始终受限于允许的快照上限）
     if (state_.status == PlaybackStatus::Playing && wall_dt_ms > 0) {
-        int64_t next_ts = state_.current_ts_ms;
+        // 使用首帧引导后的有效回放时间戳作为增量基线，避免首帧将 start_ts_ms - 0 误计入瞬时速度
+        const int64_t play_base_ts = state_.current_ts_ms;
+        // 跟随回放模式下播放上限为阶段一加载水位线；独立模拟模式下播放上限严格不超过当前模拟闸门进度
+        const int64_t playback_ceiling = (feed_mode_ == FeedMode::FollowPlayback)
+                                             ? std::max(sim_cursor_ts_ms_, loader_watermark)
+                                             : sim_cursor_ts_ms_;
+        int64_t next_ts = play_base_ts;
 
         if (is_max_speed_) {
-            // 极速模式：跳过墙钟等待，每个周期连续向前跨步直到追上当前安全水位线
+            // 极速模式：跳过墙钟等待，每周期向前跨步（跟随回放模式下同步推进分发闸门）
             for (int64_t step = 0; step < MAX_MODE_STEP_BUDGET_EVENTS; ++step) {
-                const auto candidate = store_.FindNextTimestamp(next_ts, "any");
-                if (!candidate.has_value()) {
+                auto candidate = store_.FindNextTimestamp(next_ts, "any");
+                if (!candidate.has_value() && feed_mode_ == FeedMode::FollowPlayback) {
+                    candidate = staging_queue_.PeekNextMatchingTimestamp(next_ts, "any");
+                }
+                if (!candidate.has_value() || *candidate > playback_ceiling) {
                     break;
                 }
                 next_ts = *candidate;
@@ -290,11 +412,19 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
             const int64_t delta_ms = static_cast<int64_t>(std::floor(fractional_data_ms_));
             if (delta_ms > 0) {
                 fractional_data_ms_ -= static_cast<double>(delta_ms);
-                next_ts = std::min(state_.current_ts_ms + delta_ms, state_.ready_until_ts_ms);
+                next_ts = std::min(play_base_ts + delta_ms, playback_ceiling);
             }
         }
 
-        const int64_t advanced_ms = std::max<int64_t>(0, next_ts - prev_ts);
+        // 跟随回放模式下：仅当播放游标推进超过当前已放行前沿时，同步放行阶段二闸门（往回看历史绝不重复投喂）
+        if (feed_mode_ == FeedMode::FollowPlayback && next_ts > sim_cursor_ts_ms_) {
+            sim_cursor_ts_ms_ = next_ts;
+            if (EmitThroughGateUpTo(sim_cursor_ts_ms_)) {
+                changed = true;
+            }
+        }
+
+        const int64_t advanced_ms = std::max<int64_t>(0, next_ts - play_base_ts);
         if (next_ts != state_.current_ts_ms) {
             RefreshSnapshotAt(next_ts);
             if (state_.current_ts_ms > state_.max_played_ts_ms) {
@@ -305,8 +435,9 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
 
         UpdateActualSpeedMetrics(wall_dt_ms, advanced_ms);
 
-        // 后台加载完毕且播放游标已抵达末尾时自动暂停，保留完整快照区间供回看
-        if (state_.loading_finished && state_.current_ts_ms >= state_.loaded_end_ts_ms) {
+        // 后台加载完毕、待分发队列排空且播放游标已抵达末尾时自动暂停（保持会话存活至 Stop 以便接收异步尾帧）
+        if (state_.loading_finished && staging_queue_.Empty() &&
+            state_.current_ts_ms >= state_.loaded_end_ts_ms) {
             state_.status = PlaybackStatus::Paused;
             state_.actual_speed = 0.0;
             state_.actual_speed_text = "0.0x";
@@ -314,34 +445,162 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
         }
     }
 
+    // 统计实际模拟投喂速率（待分发队列真正经由闸门下发给 Workspace 的数据时间推进速度）
+    if (wall_dt_ms > 0) {
+        const std::string prev_sim_speed_text = state_.actual_sim_speed_text;
+        if (state_.loading_finished && staging_queue_.Empty()) {
+            state_.actual_sim_speed = 0.0;
+            state_.actual_sim_speed_text = "0.0x";
+            sim_speed_window_wall_ms_ = 0;
+            sim_speed_window_data_ms_ = 0;
+        } else {
+            const int64_t sim_advanced_ms =
+                had_data_before ? std::max<int64_t>(0, sim_cursor_ts_ms_ - prev_sim_cursor) : 0;
+            UpdateActualSimSpeedMetrics(wall_dt_ms, sim_advanced_ms);
+        }
+        if (state_.actual_sim_speed_text != prev_sim_speed_text) {
+            changed = true;
+        }
+    }
+
+    // 若后台异步算法线程新发布了输出到快照仓库，立即重算当前快照刷新视口与日志面板
+    const uint64_t current_async_seq = async_publish_seq_.load();
+    if (current_async_seq != last_seen_async_seq_) {
+        last_seen_async_seq_ = current_async_seq;
+        RefreshSnapshotAt(state_.current_ts_ms);
+        changed = true;
+    }
+
+    SyncBoundsFromPipeline();
+    if (prev_sim_cursor != state_.sim_cursor_ts_ms) {
+        changed = true;
+    }
+
     if (changed && on_changed_) {
         on_changed_();
     }
+}
+
+CombinedMemoryStats PlaybackController::GetMemoryStats() const {
+    CombinedMemoryStats stats;
+    std::unordered_set<const DataPayload*> seen_payloads;
+    uint64_t dedup_bytes = 0;
+    int64_t total_refs = 0;
+
+    staging_queue_.CollectMemoryStats(stats.staging_queue, seen_payloads, dedup_bytes, total_refs);
+    store_.CollectMemoryStats(stats.snapshot_store, seen_payloads, dedup_bytes, total_refs);
+
+    stats.deduplicated_payload_bytes = dedup_bytes;
+    stats.total_record_overhead_bytes =
+        stats.staging_queue.record_overhead_bytes + stats.snapshot_store.record_overhead_bytes;
+    stats.total_estimated_bytes =
+        stats.deduplicated_payload_bytes + stats.total_record_overhead_bytes;
+    stats.unique_payload_count = static_cast<int64_t>(seen_payloads.size());
+    stats.total_payload_refs = total_refs;
+    return stats;
 }
 
 std::vector<std::string> PlaybackController::ListStepOptions() const {
     std::vector<std::string> options;
     options.push_back("any");
 
-    for (const auto& [topic_name, slice] : current_snapshot_.topics) {
-        options.push_back(topic_name);
+    // 从时间轴仓库枚举全部已发现轨道；若不同数据类型重名 Topic，自动补全 "type:topic" 消除歧义
+    const auto descriptors = store_.ListTopics();
+    std::map<std::string, int> name_counts;
+    for (const auto& desc : descriptors) {
+        ++name_counts[desc.topic];
+    }
+
+    for (const auto& desc : descriptors) {
+        if (name_counts[desc.topic] > 1) {
+            options.push_back(DataTypeToString(desc.data_type) + ":" + desc.topic);
+        } else {
+            options.push_back(desc.topic);
+        }
     }
 
     return options;
 }
 
-void PlaybackController::SyncBoundsFromStore() {
-    const TimelineBounds bounds = store_.GetBounds();
-    state_.has_data = bounds.has_data;
-    state_.start_ts_ms = bounds.start_ts_ms;
-    state_.loaded_end_ts_ms = bounds.loaded_end_ts_ms;
-    state_.ready_until_ts_ms = bounds.ready_until_ts_ms;
+void PlaybackController::SyncBoundsFromPipeline() {
+    const TimelineBounds store_bounds = store_.GetBounds();
+    const auto queue_first = staging_queue_.FirstTsMs();
+    const bool has_any = store_bounds.has_data || queue_first.has_value();
+
+    state_.has_data = has_any;
+    if (has_any) {
+        if (store_bounds.has_data && queue_first.has_value()) {
+            state_.start_ts_ms = std::min(store_bounds.start_ts_ms, *queue_first);
+        } else if (store_bounds.has_data) {
+            state_.start_ts_ms = store_bounds.start_ts_ms;
+        } else {
+            state_.start_ts_ms = *queue_first;
+        }
+        state_.loaded_end_ts_ms =
+            std::max(store_bounds.loaded_end_ts_ms, staging_queue_.LoadedEndTsMs());
+        state_.ready_until_ts_ms =
+            std::max(store_bounds.ready_until_ts_ms, staging_queue_.ReadyUntilTsMs());
+    } else {
+        state_.start_ts_ms = 0;
+        state_.loaded_end_ts_ms = 0;
+        state_.ready_until_ts_ms = 0;
+    }
+
+    state_.sim_cursor_ts_ms = sim_cursor_ts_ms_;
+    if (has_any && sim_cursor_ts_ms_ > state_.max_played_ts_ms) {
+        state_.max_played_ts_ms = sim_cursor_ts_ms_;
+    }
+
     state_.loading = loader_.IsRunning();
     state_.loading_finished = loader_.IsFinished();
+    state_.staging_queue_records = static_cast<int64_t>(staging_queue_.Size());
+    state_.approx_memory_bytes = staging_queue_.ApproxMemoryBytes() + store_.ApproxMemoryBytes();
+}
+
+bool PlaybackController::EmitThroughGateUpTo(int64_t target_ts_ms) {
+    std::vector<DataRecord> ready_batch = staging_queue_.PopUpTo(target_ts_ms);
+    if (ready_batch.empty()) {
+        return false;
+    }
+
+    const int64_t batch_end_ts = ready_batch.back().data_ts_ms;
+    const bool need_dispatch = active_sim_ctx_ && active_sim_ctx_->HasSubscribers();
+
+    // 统一分发闸门：同一时刻将默认 /input/... 写入快照中心，并同步/非阻塞投喂给当前仿真实例
+    std::vector<DataRecord> dispatch_copy;
+    if (need_dispatch) {
+        dispatch_copy = ready_batch;
+    }
+    store_.AppendSortedBatch(std::move(ready_batch), batch_end_ts);
+
+    if (need_dispatch) {
+        for (const auto& raw_rec : dispatch_copy) {
+            active_sim_ctx_->DispatchInput(raw_rec);
+        }
+    }
+
+    sim_cursor_ts_ms_ = std::max(sim_cursor_ts_ms_, batch_end_ts);
+    state_.sim_cursor_ts_ms = sim_cursor_ts_ms_;
+    if (sim_cursor_ts_ms_ > state_.max_played_ts_ms) {
+        state_.max_played_ts_ms = sim_cursor_ts_ms_;
+    }
+    return true;
+}
+
+void PlaybackController::TeardownWorkspaceSession() {
+    session_active_.store(false);
+    if (active_workspace_) {
+        active_workspace_->OnStop();
+        active_workspace_.reset();
+    }
+    active_sim_ctx_.reset();
 }
 
 void PlaybackController::RefreshSnapshotAt(int64_t ts_ms) {
     state_.current_ts_ms = ts_ms;
+    if (state_.has_data && ts_ms > state_.max_viewed_ts_ms) {
+        state_.max_viewed_ts_ms = ts_ms;
+    }
     current_snapshot_ = store_.BuildSnapshot(ts_ms);
 }
 
@@ -357,6 +616,21 @@ void PlaybackController::UpdateActualSpeedMetrics(int64_t wall_dt_ms, int64_t ad
 
         speed_window_wall_ms_ = 0;
         speed_window_data_ms_ = 0;
+    }
+}
+
+void PlaybackController::UpdateActualSimSpeedMetrics(int64_t wall_dt_ms, int64_t advanced_sim_ms) {
+    sim_speed_window_wall_ms_ += wall_dt_ms;
+    sim_speed_window_data_ms_ += advanced_sim_ms;
+
+    if (sim_speed_window_wall_ms_ >= ACTUAL_SPEED_UPDATE_INTERVAL_MS) {
+        const double measured = static_cast<double>(sim_speed_window_data_ms_) /
+                                static_cast<double>(sim_speed_window_wall_ms_);
+        state_.actual_sim_speed = measured;
+        state_.actual_sim_speed_text = FormatSpeedText(measured);
+
+        sim_speed_window_wall_ms_ = 0;
+        sim_speed_window_data_ms_ = 0;
     }
 }
 
@@ -387,6 +661,10 @@ bool PlaybackController::ParseSpeedLabel(const std::string& label,
 }
 
 std::string PlaybackController::FormatSpeedText(double speed) {
+    // 保留底层 actual_speed / actual_sim_speed 原始浮点数不变，仅对展示字符串封顶：超过 1000.0x 显示无穷大符号 ∞
+    if (!std::isfinite(speed) || speed > MAX_DISPLAY_SPEED_MULTIPLIER) {
+        return "\xE2\x88\x9E";
+    }
     std::ostringstream oss;
     oss << std::fixed << std::setprecision(1) << std::max(0.0, speed) << 'x';
     return oss.str();

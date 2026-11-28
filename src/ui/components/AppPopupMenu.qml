@@ -1,147 +1,176 @@
 import QtQuick
 
-// 紧凑工业风通用下拉/弹出列表：支持单选、复选以及条目右侧独立删除按钮（如历史路径列表）。
+// 紧凑工业风通用下拉/弹出列表：支持单选、复选、多行换行显示以及条目右侧独立删除按钮（如历史路径列表）。
 // - 选中项左侧统一显示实心蓝色小方块标记，文字严格对齐；
 // - 单选模式下点击后发出 closeRequested 立即收起，复选模式下保持展开供连续勾选/取消；
-// - 开启 deletable 后，每条可删项右侧渲染带悬浮/按下反馈的删除按钮（×），点击不关闭列表。
+// - 开启 deletable 后，每条可删项右侧渲染删除按钮（始终垂直居中），鼠标悬浮在删除按钮上时整行仍保持高亮。
 Rectangle {
     id: root
 
     property var items: []
     property int menuWidth: 160
+    property int maxMenuHeight: 360
     property bool multiSelect: false
     property bool deletable: false
+    property bool multiline: false
 
     signal itemTriggered(string itemId)
     signal itemDeleteRequested(string itemId)
     signal closeRequested()
 
+    readonly property alias menuColumnItem: menuColumn
+
+    onVisibleChanged: {
+        if (!visible) {
+            TooltipBus.hideAll()
+        }
+    }
+
     width: menuWidth
-    height: menuColumn.implicitHeight + 4
+    height: Math.min(maxMenuHeight, menuColumn.implicitHeight) + 4
     radius: Theme.radiusSm
     color: Theme.bgElevated
     border.width: 1
     border.color: Theme.borderStrong
 
-    Column {
-        id: menuColumn
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
+    Flickable {
+        id: menuFlick
+        anchors.fill: parent
         anchors.margins: 2
-        spacing: 1
+        contentWidth: width
+        contentHeight: menuColumn.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
 
-        Repeater {
-            model: root.items
+        Column {
+            id: menuColumn
+            width: menuFlick.width
+            spacing: 0
 
-            Rectangle {
-                id: itemRow
-                required property var modelData
-                readonly property bool isEnabled: modelData.enabled !== false
-                readonly property bool showDelete: root.deletable && (modelData.deletable !== false)
+            Repeater {
+                model: root.items
 
-                width: menuColumn.width
-                height: 24
-                color: (itemRow.isEnabled && rowMouse.containsMouse) ? Theme.bgHover : "transparent"
-
-                // 整行点击热区（置于右侧删除按钮之下，确保点击删除按钮时互不干扰）
-                MouseArea {
-                    id: rowMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: itemRow.isEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-
-                    onClicked: {
-                        if (!itemRow.isEnabled) {
-                            return
-                        }
-                        // 先将外层菜单对象与参数缓存到局部变量，防止 itemTriggered 重建列表代理后丢失上下文
-                        const menu = root
-                        const itemId = modelData.id
-                        const shouldClose = !menu.multiSelect
-                        menu.itemTriggered(itemId)
-                        if (shouldClose) {
-                            menu.closeRequested()
-                        }
-                    }
-                }
-
-                // 左侧固定宽度选中标记槽位（选中条目显示实心蓝色小方块）
-                Item {
-                    id: checkSlot
-                    anchors.left: parent.left
-                    anchors.leftMargin: Theme.spacingSm
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 12
-                    height: parent.height
-
-                    Rectangle {
-                        anchors.centerIn: parent
-                        visible: Boolean(modelData.checked)
-                        width: 6
-                        height: 6
-                        radius: 1
-                        color: Theme.accent
-                    }
-                }
-
-                // 中间条目文本（路径类可删列表使用中间省略，普通选项使用末尾省略）
-                Text {
-                    anchors.left: checkSlot.right
-                    anchors.leftMargin: Theme.spacingXs
-                    anchors.right: itemRow.showDelete ? deleteBtn.left : parent.right
-                    anchors.rightMargin: Theme.spacingSm
-                    anchors.verticalCenter: parent.verticalCenter
-                    elide: root.deletable ? Text.ElideMiddle : Text.ElideRight
-                    text: modelData.label
-                    font.family: root.deletable ? Theme.monoFontFamily : Theme.fontFamily
-                    font.pixelSize: root.deletable ? Theme.fontSizeXs : Theme.fontSizeSm
-                    font.weight: Boolean(modelData.checked) ? Font.DemiBold : Font.Normal
-                    color: itemRow.isEnabled ? Theme.textPrimary : Theme.textMuted
-                }
-
-                // 右侧历史条目删除按钮（×），带独立悬浮与按下态
                 Rectangle {
-                    id: deleteBtn
-                    objectName: "popupDeleteButton"
-                    visible: itemRow.showDelete
-                    anchors.right: parent.right
-                    anchors.rightMargin: 4
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 18
-                    height: 18
-                    radius: Theme.radiusSm
-                    color: {
-                        if (deleteMouse.pressed) {
-                            return Theme.bgPressed
-                        }
-                        if (deleteMouse.containsMouse) {
-                            return Theme.bgSurface
-                        }
-                        return "transparent"
-                    }
+                    id: itemRow
+                    objectName: "popupMenuItemRow"
+                    required property var modelData
+                    readonly property alias deleteButtonItem: deleteBtn
+                    readonly property string itemLabel: modelData.label || ""
+                    readonly property bool isEnabled: modelData.enabled !== false
+                    readonly property bool showDelete: root.deletable && (modelData.deletable !== false)
+                    // 删除按钮位于条目内部，鼠标悬浮在删除按钮上时仍视为悬浮在该条目范围内，保持整行高亮
+                    readonly property bool isHovered: rowMouse.containsMouse ||
+                                                      (itemRow.showDelete && deleteMouse.containsMouse)
 
-                    Text {
-                        anchors.centerIn: parent
-                        text: "×"
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 13
-                        font.weight: Font.DemiBold
-                        color: deleteMouse.containsMouse || deleteMouse.pressed
-                                   ? Theme.statusError
-                                   : Theme.textMuted
-                    }
+                    width: menuColumn.width
+                    height: root.multiline
+                                ? Math.max(24, Math.ceil(itemText.implicitHeight) + 8)
+                                : 24
+                    color: (itemRow.isEnabled && itemRow.isHovered) ? Theme.bgHover : "transparent"
 
+                    // 整行点击热区（置于右侧删除按钮之下，确保点击删除按钮时互不干扰；悬浮时完整展示条目原文）
                     MouseArea {
-                        id: deleteMouse
+                        id: rowMouse
                         anchors.fill: parent
                         hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
+                        cursorShape: itemRow.isEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
 
+                        onContainsMouseChanged: {
+                            const tip = modelData.tooltip || modelData.label || ""
+                            TooltipBus.handleHover(itemRow, containsMouse, tip)
+                        }
+                        onPressed: TooltipBus.hideAll()
                         onClicked: {
+                            if (!itemRow.isEnabled) {
+                                return
+                            }
+                            // 先将外层菜单对象与参数缓存到局部变量，防止 itemTriggered 重建列表代理后丢失上下文
                             const menu = root
                             const itemId = modelData.id
-                            menu.itemDeleteRequested(itemId)
+                            const shouldClose = !menu.multiSelect
+                            menu.itemTriggered(itemId)
+                            if (shouldClose) {
+                                menu.closeRequested()
+                            }
+                        }
+                    }
+
+                    // 左侧固定宽度选中标记槽位（多行时始终在条目中垂直居中）
+                    Item {
+                        id: checkSlot
+                        anchors.left: parent.left
+                        anchors.leftMargin: Theme.spacingSm
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 12
+                        height: 16
+
+                        Rectangle {
+                            anchors.centerIn: parent
+                            visible: Boolean(modelData.checked)
+                            width: 6
+                            height: 6
+                            radius: 1
+                            color: Theme.accent
+                        }
+                    }
+
+                    // 中间条目文本（多行模式允许长路径自动换行显示，普通下拉保持单行省略）
+                    Text {
+                        id: itemText
+                        anchors.left: checkSlot.right
+                        anchors.leftMargin: Theme.spacingXs
+                        anchors.right: itemRow.showDelete ? deleteBtn.left : parent.right
+                        anchors.rightMargin: Theme.spacingSm
+                        anchors.verticalCenter: parent.verticalCenter
+                        wrapMode: root.multiline ? Text.WrapAnywhere : Text.NoWrap
+                        elide: root.multiline ? Text.ElideNone : Text.ElideRight
+                        lineHeight: root.multiline ? 1.25 : 1.0
+                        text: modelData.label
+                        font.family: root.deletable ? Theme.monoFontFamily : Theme.fontFamily
+                        font.pixelSize: root.deletable ? Theme.fontSizeXs : Theme.fontSizeSm
+                        font.weight: Boolean(modelData.checked) ? Font.DemiBold : Font.Normal
+                        color: itemRow.isEnabled ? Theme.textPrimary : Theme.textMuted
+                    }
+
+                    // 右侧历史条目删除按钮（多行显示时依然严格在条目中垂直居中）
+                    Item {
+                        id: deleteBtn
+                        objectName: "popupDeleteButton"
+                        visible: itemRow.showDelete
+                        anchors.right: parent.right
+                        anchors.rightMargin: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 18
+                        height: 18
+
+                        AppIcon {
+                            anchors.centerIn: parent
+                            width: 13
+                            height: 13
+                            source: ":/ui_icons/remove.png"
+                            color: (deleteMouse.containsMouse || deleteMouse.pressed)
+                                       ? Theme.statusError
+                                       : Theme.iconDefault
+                            overlayColor: deleteMouse.pressed
+                                              ? Theme.iconPressedOverlay
+                                              : "transparent"
+                        }
+
+                        MouseArea {
+                            id: deleteMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+
+                            onContainsMouseChanged: {
+                                TooltipBus.handleHover(deleteBtn, containsMouse, TooltipBus.text("popup.delete_item"))
+                            }
+                            onPressed: TooltipBus.hideAll()
+                            onClicked: {
+                                const menu = root
+                                const itemId = modelData.id
+                                menu.itemDeleteRequested(itemId)
+                            }
                         }
                     }
                 }

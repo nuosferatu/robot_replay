@@ -6,6 +6,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "core/api/json_value.h"
@@ -13,6 +14,70 @@
 #include "core/model/snapshot.h"
 
 namespace robot_replay {
+
+// 单条轨道（按 DataType + topic 区分）的消息计数与载荷内存占用统计
+struct TrackMemoryStat {
+    DataType data_type = DataType::Unknown;
+    std::string topic;
+    int64_t record_count = 0;
+    uint64_t payload_bytes = 0;
+
+    JsonValue ToJson() const {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("data_type", DataTypeToString(data_type));
+        root.SetField("topic", topic);
+        root.SetField("record_count", record_count);
+        root.SetField("payload_bytes", static_cast<int64_t>(payload_bytes));
+        return root;
+    }
+};
+
+// 单个存储区（待分发缓冲队列 或 快照仓库）的统计明细
+struct StorageAreaStats {
+    int64_t total_records = 0;
+    uint64_t payload_bytes = 0;
+    uint64_t record_overhead_bytes = 0;
+    std::vector<TrackMemoryStat> tracks;
+
+    JsonValue ToJson() const {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("total_records", total_records);
+        root.SetField("payload_bytes", static_cast<int64_t>(payload_bytes));
+        root.SetField("record_overhead_bytes", static_cast<int64_t>(record_overhead_bytes));
+
+        JsonValue arr = JsonValue::MakeArray();
+        for (const auto& t : tracks) {
+            arr.PushBack(t.ToJson());
+        }
+        root.SetField("tracks", std::move(arr));
+        return root;
+    }
+};
+
+// 待分发队列 + 快照仓库联合去重内存统计快照（共用 payload 指针只计一次物理内存）
+struct CombinedMemoryStats {
+    StorageAreaStats staging_queue;
+    StorageAreaStats snapshot_store;
+    uint64_t deduplicated_payload_bytes = 0;
+    uint64_t total_record_overhead_bytes = 0;
+    uint64_t total_estimated_bytes = 0;
+    int64_t unique_payload_count = 0;
+    int64_t total_payload_refs = 0;
+
+    JsonValue ToJson() const {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("staging_queue", staging_queue.ToJson());
+        root.SetField("snapshot_store", snapshot_store.ToJson());
+        root.SetField("deduplicated_payload_bytes",
+                      static_cast<int64_t>(deduplicated_payload_bytes));
+        root.SetField("total_record_overhead_bytes",
+                      static_cast<int64_t>(total_record_overhead_bytes));
+        root.SetField("total_estimated_bytes", static_cast<int64_t>(total_estimated_bytes));
+        root.SetField("unique_payload_count", unique_payload_count);
+        root.SetField("total_payload_refs", total_payload_refs);
+        return root;
+    }
+};
 
 // 时间轴范围与加载进度摘要
 struct TimelineBounds {
@@ -41,19 +106,30 @@ public:
     // 批量写入已排序记录，并更新安全可播放水位线
     void AppendSortedBatch(std::vector<DataRecord> batch, int64_t ready_until_ts_ms);
 
+    // 线程安全单条写入接口：供仿真工作区（含异步算法后台线程）随时向快照中心发布派生数据
+    void AppendRecord(DataRecord record);
+
     // 清空所有数据与索引（停止播放时必须彻底释放缓存，保证二次播放一致性）
     void Clear();
 
-    // 设置指定 Topic 的 Decay 过期时间窗口（毫秒；0 表示永不过期）
-    void SetTopicDecayWindow(const std::string& topic, int64_t decay_window_ms);
+    // 设置指定轨道 (data_type, topic) 的 Decay 过期时间窗口（毫秒；0 表示永不过期；
+    // 若 data_type 为 Unknown 则匹配该 topic 下的所有数据类型）
+    void SetTopicDecayWindow(DataType data_type,
+                             const std::string& topic,
+                             int64_t decay_window_ms);
 
     // 按需组装给定时刻 t 的轻量世界快照（零数据拷贝）
     WorldSnapshot BuildSnapshot(int64_t timestamp_ms) const;
 
-    // 查询截至 timestamp_ms 的最新 N 条文本日志（用于右侧 LOGS 面板展示）
+    // 查询截至 timestamp_ms 的最新 N 条文本日志（支持 "All" / "Tagged" / 具体原始 tag，零拷贝复用载荷）
     std::vector<DataRecord> QueryLogsUpTo(const std::string& topic,
                                           int64_t timestamp_ms,
-                                          size_t max_count) const;
+                                          size_t max_count,
+                                          const std::string& tag_filter = "") const;
+
+    // 列出指定日志 Topic 在 <= timestamp_ms 范围内已出现过的所有原始 tag（保留原始大小写、去重有序）
+    std::vector<std::string> ListLogTagsUpTo(const std::string& topic,
+                                             int64_t timestamp_ms) const;
 
     // 单步定位：查询严格大于 timestamp_ms 的下一毫秒（type_filter 为空或 "any" 表示全局单步）
     std::optional<int64_t> FindNextTimestamp(int64_t timestamp_ms,
@@ -70,22 +146,40 @@ public:
 
     JsonValue SummaryToJson() const;
 
+    // 快速估算当前仓库总内存（O(1)，供状态栏低开销读取）
+    uint64_t ApproxMemoryBytes() const;
+
+    // 精确采集仓库明细并将 payload 指针并入全局去重集合（用于 Debug Memory 标签页与探针）
+    void CollectMemoryStats(StorageAreaStats& out_area,
+                            std::unordered_set<const DataPayload*>& seen_payloads,
+                            uint64_t& out_dedup_payload_bytes,
+                            int64_t& out_total_payload_refs) const;
+
 private:
     struct TopicBucket {
         TopicDescriptor desc;
-        std::vector<DataRecord> records;    // 按 data_ts_ms 升序存储（允许同毫秒多条）
+        std::vector<DataRecord> records;    // 按 data_ts_ms 升序存储（允许同毫秒多条；全库唯一载荷存储）
+        // 仅用于 TextLog 轨道的轻量下标索引（只存主数组下标，不复制任何日志载荷）：
+        // - tagged_indices 记录全部带非空 tag 的日志下标（供 "Tagged" 过滤器零拷贝二分查询）
+        // - tag_indices 按原始 tag 分组记录下标（供单 tag 过滤器零拷贝二分查询）
+        std::vector<size_t> tagged_indices;
+        std::map<std::string, std::vector<size_t>> tag_indices;
+        uint64_t payload_bytes = 0;
     };
 
+    void InsertRecordLocked(DataRecord record);
     bool MatchesFilter(const TopicBucket& bucket, const std::string& filter) const;
 
     mutable std::mutex mutex_;
-    std::map<std::string, TopicBucket> buckets_;
-    std::map<std::string, int64_t> decay_overrides_;
+    std::map<TopicKey, TopicBucket> buckets_;
+    std::map<TopicKey, int64_t> decay_overrides_;
+    std::map<std::string, int64_t> topic_only_decay_overrides_;
     bool has_data_ = false;
     int64_t start_ts_ms_ = 0;
     int64_t loaded_end_ts_ms_ = 0;
     int64_t ready_until_ts_ms_ = 0;
     int64_t total_records_ = 0;
+    uint64_t approx_payload_bytes_ = 0;
 };
 
 }  // namespace robot_replay

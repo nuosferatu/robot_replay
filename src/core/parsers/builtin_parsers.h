@@ -27,7 +27,8 @@ public:
 
 private:
     std::ifstream file_;
-    std::string topic_ = "/lidar/front_ground";
+    // 约定：内置解析器默认发布到 /input/ 前缀下，便于与仿真实例二次发布数据区分
+    std::string topic_ = "/input/lidar/front_ground";
 };
 
 // 2. 位姿文本文件解析器（解析 pose.txt）
@@ -41,7 +42,7 @@ public:
 
 private:
     std::ifstream file_;
-    std::string topic_ = "/localization/pose";
+    std::string topic_ = "/input/localization/pose";
 };
 
 // 3. 文本运行日志解析器（解析 runtime.log）
@@ -55,18 +56,11 @@ public:
 
 private:
     std::ifstream file_;
-    std::string topic_ = "/system/log";
-    uint64_t line_seq_ = 0;
+    std::string topic_ = "/input/system/log";
 };
 
 // 工厂函数：创建所有内置文件解析器实例
 std::vector<std::unique_ptr<IFileParser>> CreateBuiltinParsers();
-
-// 模拟数据生成器：在目标目录生成一套包含局部轻微乱序、地面扇形抖动点云、
-// 运动位姿轨迹与分发/调试/报错日志的标准测试数据集
-bool GenerateSampleLogDirectory(const std::filesystem::path& target_dir,
-                                int frame_count = 120,
-                                int64_t start_ts_ms = 1700000000000LL);
 
 }  // namespace robot_replay
 
