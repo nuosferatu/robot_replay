@@ -1,9 +1,16 @@
 #include "app/platform_window.h"
 
+#include <unordered_map>
+
 #include <QGuiApplication>
 #include <QStyleHints>
+#include <QWindow>
 
 namespace robot_replay {
+
+namespace {
+std::unordered_map<QWindow*, std::function<void()>> g_stub_floating_titlebar_callbacks;
+}  // namespace
 
 void ConfigurePlatformEnglishLocale() {}
 
@@ -18,7 +25,112 @@ void UnbindMainWindowCloseToQuit() {}
 
 void WakePlatformEventLoop() {}
 
+void SyncNativeViewLogSubmenus(const std::vector<ViewLogSubmenuCheckState>& /*states*/) {}
+
+void SyncNativeWindowMenuActiveTitle(const QString& /*active_title*/) {}
+
 void ConfigureNativeWindow(QWindow* /*window*/, bool /*only_close_button*/) {}
+
+void RegisterFloatingWindowTitlebarMenu(QWindow* window, std::function<void()> on_dock_window) {
+    if (window == nullptr) {
+        return;
+    }
+    g_stub_floating_titlebar_callbacks[window] = std::move(on_dock_window);
+}
+
+void UnregisterFloatingWindowTitlebarMenu(QWindow* window) {
+    if (window == nullptr) {
+        return;
+    }
+    g_stub_floating_titlebar_callbacks.erase(window);
+}
+
+QStringList GetFloatingWindowTitlebarMenuItems(QWindow* window) {
+    if (window == nullptr ||
+        g_stub_floating_titlebar_callbacks.find(window) == g_stub_floating_titlebar_callbacks.end()) {
+        return {};
+    }
+    return {
+        QStringLiteral("Minimize"),
+        QStringLiteral("Maximize"),
+        QStringLiteral("Close"),
+        QStringLiteral("Dock Window")
+    };
+}
+
+bool TriggerFloatingWindowTitlebarDockAction(QWindow* window) {
+    if (window == nullptr) {
+        return false;
+    }
+    const auto it = g_stub_floating_titlebar_callbacks.find(window);
+    if (it == g_stub_floating_titlebar_callbacks.end() || !it->second) {
+        return false;
+    }
+    auto cb = it->second;
+    cb();
+    return true;
+}
+
+void BringAllWindowsToFront(QWindow* main_window) {
+    if (main_window != nullptr) {
+        if (main_window->windowState() & Qt::WindowMinimized) {
+            main_window->showNormal();
+        }
+        main_window->raise();
+        main_window->requestActivate();
+    }
+    if (qGuiApp != nullptr) {
+        for (QWindow* win : qGuiApp->topLevelWindows()) {
+            if (win == nullptr || win == main_window || !win->isVisible()) {
+                continue;
+            }
+            if (win->windowState() & Qt::WindowMinimized) {
+                win->showNormal();
+            }
+            win->raise();
+            win->requestActivate();
+        }
+    }
+}
+
+void ActivateNativeWindow(QWindow* window) {
+    if (window == nullptr) {
+        return;
+    }
+    if (window->windowState() & Qt::WindowMinimized) {
+        window->showNormal();
+    }
+    window->raise();
+    window->requestActivate();
+}
+
+void MinimizeNativeWindow(QWindow* window) {
+    if (window != nullptr) {
+        window->showMinimized();
+    }
+}
+
+void ToggleZoomNativeWindow(QWindow* window) {
+    if (window == nullptr) {
+        return;
+    }
+    if (window->visibility() == QWindow::Maximized) {
+        window->showNormal();
+    } else {
+        window->showMaximized();
+    }
+}
+
+void ToggleFullScreenNativeWindow(QWindow* window) {
+    if (window == nullptr) {
+        return;
+    }
+    if (window->visibility() == QWindow::FullScreen) {
+        window->showNormal();
+    } else {
+        window->showFullScreen();
+    }
+}
 
 void ApplyApplicationIconStyle(const QString& /*icon_resource_path*/, bool /*rounded_rect*/) {}
 

@@ -226,6 +226,8 @@ bool ConfigStore::LoadWorkspace(const std::string& name, WorkspaceConfig& out_ws
         if (const auto* v = cam->FindField("fov_deg"); v && v->AsDouble()) {
             out_ws.default_camera.fov_deg = *v->AsDouble();
         }
+        // 启动/加载工作区时始终保持默认透视投影，不从布局恢复俯视或侧视正交模式
+        out_ws.default_camera.view_mode = CameraViewMode::Perspective;
     }
 
     if (const auto* v = parsed->FindField("camera_expanded"); v && v->AsBool()) {
@@ -339,12 +341,16 @@ WorkspaceConfig ConfigStore::CreateDefaultWorkspaceConfig() {
     axes->name = "Axes";
     axes->enabled = true;
     axes->expanded = false;
+    axes->shape_style = "flat";
     axes->axes_style = "rgb";
     axes->color_name = "cyan";
     axes->axis_x_color = "red";
     axes->axis_y_color = "green";
     axes->axis_z_color = "blue";
     axes->axis_length = 2.5f;
+    axes->line_radius = 0.03f;
+    axes->head_ratio = 0.2f;
+    axes->head_radius = 0.08f;
     ws.renderers.push_back(std::move(axes));
 
     auto cloud = std::make_shared<PointCloudRendererConfig>();
@@ -355,7 +361,12 @@ WorkspaceConfig ConfigStore::CreateDefaultWorkspaceConfig() {
     cloud->topic = "/input/lidar/front_ground";
     cloud->sync_pose_type = "pose_3d";
     cloud->sync_pose_topic = "/input/localization/pose";
+    cloud->color_mode = "solid";
     cloud->color_name = "cyan";
+    cloud->color_channel = "intensity";
+    cloud->colormap = "jet";
+    cloud->min_value = 0.0f;
+    cloud->max_value = 1.0f;
     cloud->point_size = 3.0f;
     ws.renderers.push_back(std::move(cloud));
 
@@ -365,8 +376,13 @@ WorkspaceConfig ConfigStore::CreateDefaultWorkspaceConfig() {
     pose->enabled = true;
     pose->expanded = false;
     pose->topic = "/input/localization/pose";
+    pose->pose_style = "arrow";
     pose->color_name = "amber";
-    pose->arrow_scale = 1.2f;
+    pose->length = 1.2f;
+    pose->line_radius = 0.04f;
+    pose->head_ratio = 0.25f;
+    pose->head_radius = 0.12f;
+    pose->origin_radius = 0.12f;
     ws.renderers.push_back(std::move(pose));
 
     auto log_view = std::make_shared<LogViewRendererConfig>();

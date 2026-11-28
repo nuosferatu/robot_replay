@@ -6,7 +6,7 @@ import RobotReplay.App 1.0
 // 工作区独立参数配置模态窗口：
 // - 内容完全由当前工作区的 C++ ConfigSchema 动态驱动，config.json 仅负责保存纯数据键值；
 // - 支持 Checkbox、Dropdown（含内置顶层防裁切弹出菜单）、Radio、TextInput 四类控件及同组条件显隐；
-// - 适度加宽固定尺寸，底部内置 4 行实时状态栏展示当前悬浮参数的完整说明（无需悬浮气泡遮挡参数项）；
+// - 适度加宽固定尺寸，底部内置 3 行实时状态栏展示当前悬浮参数的完整说明（无需悬浮气泡遮挡参数项）；
 // - 应用模态 + 可自由拖动 + 标题居中 + 仅保留系统关闭按钮。
 Window {
     id: configWindow
@@ -18,7 +18,7 @@ Window {
     readonly property int contentPadding: Theme.spacingMd
     readonly property int rowWidth: 440
     readonly property int controlColWidth: 188
-    readonly property int statusBarHeight: 76
+    readonly property int statusBarHeight: 60
     readonly property int targetWidth: rowWidth + contentPadding * 2
     readonly property int maxWindowHeight: 580
     readonly property int targetHeight: Math.min(
@@ -422,7 +422,7 @@ Window {
             anchors.topMargin: Theme.spacingSm
             anchors.bottomMargin: Theme.spacingSm
             wrapMode: Text.Wrap
-            maximumLineCount: 4
+            maximumLineCount: 3
             elide: Text.ElideRight
             lineHeight: 1.35
             text: configStatusBar.liveHint.length > 0

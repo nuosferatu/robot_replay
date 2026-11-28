@@ -1,6 +1,8 @@
 {
   "panel": {
-    "close": "Close panel"
+    "close": "Close panel",
+    "float": "Float Window",
+    "dock": "Dock Window"
   },
   "popup": {
     "delete_item": "Remove from history"
@@ -13,20 +15,34 @@
     "workspace_config_button": "Workspace configuration"
   },
   "layers": {
-    "panel_close": "Hide Layers panel",
+    "panel_close": "Hide Displays panel",
     "frame_label": "3D reference coordinate frame ('map' world frame or 'base_link' robot frame).",
     "renderers_header": "Active 3D and log renderers in this workspace.",
     "add_renderer_button": "Add renderer",
     "renderer_enable_checkbox": "Toggle renderer",
-    "name_label": "Display name of this renderer in the Layers list.",
+    "renderer_type_label": "Built-in renderer type (read-only).",
+    "name_label": "Display name of this renderer in the Displays list.",
     "topic_label": "Timeline data topic subscribed by this renderer.",
     "grid_resolution_label": "Spacing in meters between adjacent minor grid lines.",
     "grid_subdivisions_label": "Number of minor cells inside each major grid square.",
     "grid_major_cells_label": "Total number of major grid squares along each axis.",
+    "axes_shape_label": "Axes geometric style: flat cylinders or 3D arrows with conical heads.",
     "axes_style_label": "Axis coloring mode: RGB, single solid color, or custom per-axis.",
     "axes_x_color_label": "Color of the X axis in Custom style.",
     "axes_y_color_label": "Color of the Y axis in Custom style.",
     "axes_z_color_label": "Color of the Z axis in Custom style.",
+    "line_radius_label": "Radius (thickness) in meters of the shaft or ray line.",
+    "head_ratio_label": "Fraction of total length occupied by the arrowhead (0 to 1).",
+    "head_radius_label": "Base radius (half-width in 2D) in meters of the arrowhead.",
+    "origin_circle_radius_label": "Radius in meters of the 2D circle marking the pose position.",
+    "origin_sphere_radius_label": "Radius in meters of the 3D sphere marking the pose position.",
+    "pc_color_mode_label": "Point cloud coloring mode: single solid color or attribute colormap.",
+    "pc_channel_label": "Point attribute used to drive colormap colors.",
+    "pc_colormap_label": "Color palette mapped across the selected Min to Max range.",
+    "pc_min_value_label": "Lower bound of the attribute value mapped to the start of the colormap.",
+    "pc_max_value_label": "Upper bound of the attribute value mapped to the end of the colormap.",
+    "pose_style_label": "Pose visual representation: Arrow, Ray, or Robot.",
+    "pose_length_label": "Physical length in meters of the rendered pose indicator.",
     "sync_pose_type_label": "Pose data type (Pose2D or Pose3D) used to transform into the 'map' frame.",
     "sync_pose_topic_label": "Pose topic synchronized with this point cloud in the 'map' frame.",
     "color_label": "Primary rendering color preset for this layer.",
@@ -35,7 +51,10 @@
     "pose_scale_label": "Visual scale multiplier for the rendered pose arrow."
   },
   "viewport": {
-    "reset_view_button": "Reset 3D camera"
+    "reset_view_button": "Reset 3D camera",
+    "persp_view_button": "Perspective 3D projection",
+    "top_view_button": "Top-down orthographic view",
+    "side_view_button": "Side orthographic view"
   },
   "logs": {
     "panel_close": "Hide Logs panel",
@@ -46,7 +65,7 @@
     "rainbow_toggle": "Colorize logs by tag"
   },
   "debug": {
-    "panel_close": "Close Debug panel",
+    "panel_close": "Hide Debug panel",
     "tab_state": "Application state probe",
     "tab_snap": "World snapshot probe",
     "tab_buf": "Loader buffer stats",
@@ -92,6 +111,9 @@
     "name_input": "Type a new display name and press Enter to apply.",
     "viewport_3d": "Left-drag to orbit; Shift+left-drag, middle-drag, or right-drag to pan; scroll to zoom.",
     "reset_view_button": "Click to restore the workspace's saved default 3D camera view.",
+    "persp_view_button": "Click to restore normal 3D perspective projection.",
+    "top_view_button": "Click to switch to top-down orthographic projection (drag rotates around Z).",
+    "side_view_button": "Click to switch to side orthographic projection (drag rotates around Z).",
     "panel_resize": "Drag horizontally to resize the sidebar.",
     "log_row": "Click to copy the full log line to clipboard; hover to view complete text.",
     "log_locate_button": "Click to scroll to the current playback log (available when Follow is off).",

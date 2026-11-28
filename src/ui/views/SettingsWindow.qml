@@ -4,7 +4,7 @@ import RobotReplay
 import RobotReplay.App 1.0
 
 // 工业风模态偏好设置窗口：
-// - 适度加宽固定尺寸，底部内置 4 行实时状态栏展示当前悬浮设置项的完整说明（无需悬浮气泡遮挡选项）；
+// - 适度加宽固定尺寸，底部内置 3 行实时状态栏展示当前悬浮设置项的完整说明（无需悬浮气泡遮挡选项）；
 // - 每行设置项名称在左、可选项目在右；
 // - 应用模态 + 标题居中 + 禁用最大化与最小化（仅关闭按钮可用）。
 Window {
@@ -18,7 +18,7 @@ Window {
     readonly property int rowWidth: 420
     readonly property int themeOptionWidth: 74
     readonly property int iconOptionWidth: 113
-    readonly property int statusBarHeight: 76
+    readonly property int statusBarHeight: 60
     readonly property int targetWidth: rowWidth + contentPadding * 2
     readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2 + statusBarHeight
 
@@ -226,7 +226,7 @@ Window {
             anchors.topMargin: Theme.spacingSm
             anchors.bottomMargin: Theme.spacingSm
             wrapMode: Text.Wrap
-            maximumLineCount: 4
+            maximumLineCount: 3
             elide: Text.ElideRight
             lineHeight: 1.35
             text: settingsStatusBar.liveHint.length > 0

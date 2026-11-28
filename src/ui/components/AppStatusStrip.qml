@@ -78,29 +78,10 @@ Item {
             anchors.leftMargin: Theme.spacingSm
             anchors.rightMargin: Theme.spacingSm
 
-            Rectangle {
-                id: statusDot
-                width: 6
-                height: 6
-                radius: 1
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                color: {
-                    if (root.level === "error") {
-                        return Theme.statusError
-                    }
-                    if (root.level === "warn") {
-                        return Theme.statusWarn
-                    }
-                    return Theme.statusInfo
-                }
-            }
-
             Text {
                 id: statusMsgLabel
                 objectName: "statusMessageText"
-                anchors.left: statusDot.right
-                anchors.leftMargin: Theme.spacingXs
+                anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight
@@ -128,7 +109,7 @@ Item {
             anchors.rightMargin: Theme.spacingSm
             anchors.verticalCenter: parent.verticalCenter
             text: root.rightInfo
-            font.family: Theme.monoFontFamily
+            font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSizeXs
             color: Theme.textSecondary
         }

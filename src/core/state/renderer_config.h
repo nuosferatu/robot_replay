@@ -183,12 +183,16 @@ struct GridRendererConfig : public RendererConfig {
 
 // 2. 坐标轴渲染器专属配置
 struct AxesRendererConfig : public RendererConfig {
-    std::string axes_style = "rgb";   // rgb（红绿蓝） / solid（纯色） / custom（三轴独立配色）
-    std::string color_name = "cyan";  // axes_style == "solid" 时的统一纯色
+    std::string shape_style = "flat";  // 几何样式：flat（扁平柱体） / arrow（圆柱 + 圆锥箭头）
+    std::string axes_style = "rgb";    // 颜色模式：rgb（红绿蓝） / solid（纯色） / custom（三轴独立配色）
+    std::string color_name = "cyan";   // axes_style == "solid" 时的统一纯色
     std::string axis_x_color = "red";
     std::string axis_y_color = "green";
     std::string axis_z_color = "blue";
-    float axis_length = 2.5f;         // 坐标轴长度（米）
+    float axis_length = 2.5f;          // 坐标轴总长度（米）
+    float line_radius = 0.03f;         // 轴线粗细/半径（米）
+    float head_ratio = 0.2f;           // 箭头（圆锥）占整条坐标轴长度的比例（0~1）
+    float head_radius = 0.08f;         // 箭头圆锥底面半径（米）
 
     RendererKind Kind() const override { return RendererKind::Axes; }
 
@@ -199,21 +203,40 @@ struct AxesRendererConfig : public RendererConfig {
     JsonValue ToJson() const override {
         JsonValue root = JsonValue::MakeObject();
         FillBaseJson(root);
+        root.SetField("shape_style", shape_style);
         root.SetField("axes_style", axes_style);
         root.SetField("color_name", color_name);
         root.SetField("axis_x_color", axis_x_color);
         root.SetField("axis_y_color", axis_y_color);
         root.SetField("axis_z_color", axis_z_color);
         root.SetField("axis_length", static_cast<double>(axis_length));
+        root.SetField("line_radius", static_cast<double>(line_radius));
+        root.SetField("head_ratio", static_cast<double>(head_ratio));
+        root.SetField("head_radius", static_cast<double>(head_radius));
         return root;
     }
 
     bool ApplyPatch(const JsonValue& args, std::string& out_error) override {
         ApplyBasePatch(args);
+        if (const auto* v = args.FindField("shape_style"); v && v->AsString()) {
+            const std::string shape = *v->AsString();
+            if (shape != "flat" && shape != "arrow") {
+                out_error = "Invalid axes shape_style: " + shape;
+                return false;
+            }
+            shape_style = shape;
+        }
         if (const auto* v = args.FindField("axes_style"); v && v->AsString()) {
             const std::string style = *v->AsString();
             if (style != "rgb" && style != "solid" && style != "custom") {
                 out_error = "Invalid axes style: " + style;
+                return false;
+            }
+            axes_style = style;
+        } else if (const auto* cm = args.FindField("color_mode"); cm && cm->AsString()) {
+            const std::string style = *cm->AsString();
+            if (style != "rgb" && style != "solid" && style != "custom") {
+                out_error = "Invalid axes color_mode: " + style;
                 return false;
             }
             axes_style = style;
@@ -231,20 +254,34 @@ struct AxesRendererConfig : public RendererConfig {
             axis_z_color = *v->AsString();
         }
         if (const auto* v = args.FindField("axis_length"); v && v->AsDouble()) {
-            axis_length = static_cast<float>(ClampDouble(*v->AsDouble(), 0.2, 50.0));
+            axis_length = static_cast<float>(ClampDouble(*v->AsDouble(), 0.05, 100.0));
         } else if (const auto* legacy = args.FindField("point_size"); legacy && legacy->AsDouble()) {
-            axis_length = static_cast<float>(ClampDouble(*legacy->AsDouble(), 0.2, 50.0));
+            axis_length = static_cast<float>(ClampDouble(*legacy->AsDouble(), 0.05, 100.0));
+        }
+        if (const auto* v = args.FindField("line_radius"); v && v->AsDouble()) {
+            line_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 5.0));
+        }
+        if (const auto* v = args.FindField("head_ratio"); v && v->AsDouble()) {
+            head_ratio = static_cast<float>(ClampDouble(*v->AsDouble(), 0.0, 1.0));
+        }
+        if (const auto* v = args.FindField("head_radius"); v && v->AsDouble()) {
+            head_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 10.0));
         }
         return true;
     }
 };
 
-// 3. 3D 点云渲染器专属配置（含点云与位姿两级同步绑定）
+// 3. 3D 点云渲染器专属配置（含点云与位姿两级同步绑定及纯色/色彩映射模式）
 struct PointCloudRendererConfig : public RendererConfig {
     std::string topic;
     std::string sync_pose_type;       // 为空表示不同步；否则为唯一兼容 Pose 类型（pose_2d / pose_3d）
     std::string sync_pose_topic;      // 选中 sync_pose_type 后绑定的同步位姿 Topic
-    std::string color_name = "cyan";
+    std::string color_mode = "solid"; // 着色模式：solid（纯色） / colormap（色彩映射）
+    std::string color_name = "cyan";  // color_mode == "solid" 时的纯色预设
+    std::string color_channel = "intensity";  // color_mode == "colormap" 时的映射通道（当前仅支持 intensity）
+    std::string colormap = "jet";     // 色彩映射方案：jet / turbo / viridis / plasma / rainbow / grayscale
+    float min_value = 0.0f;           // 色彩映射下界
+    float max_value = 1.0f;           // 色彩映射上界
     float point_size = 3.0f;          // 点尺寸（px）
 
     RendererKind Kind() const override { return RendererKind::PointCloud; }
@@ -259,7 +296,12 @@ struct PointCloudRendererConfig : public RendererConfig {
         root.SetField("topic", topic);
         root.SetField("sync_pose_type", sync_pose_type);
         root.SetField("sync_pose_topic", sync_pose_topic);
+        root.SetField("color_mode", color_mode);
         root.SetField("color_name", color_name);
+        root.SetField("color_channel", color_channel);
+        root.SetField("colormap", colormap);
+        root.SetField("min_value", static_cast<double>(min_value));
+        root.SetField("max_value", static_cast<double>(max_value));
         root.SetField("point_size", static_cast<double>(point_size));
         return root;
     }
@@ -292,8 +334,39 @@ struct PointCloudRendererConfig : public RendererConfig {
             const std::string raw = *v->AsString();
             sync_pose_topic = (raw == "None") ? "" : raw;
         }
+        if (const auto* v = args.FindField("color_mode"); v && v->AsString()) {
+            const std::string mode = *v->AsString();
+            if (mode != "solid" && mode != "colormap") {
+                out_error = "Invalid point cloud color_mode: " + mode;
+                return false;
+            }
+            color_mode = mode;
+        }
         if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
             color_name = *v->AsString();
+        }
+        if (const auto* v = args.FindField("color_channel"); v && v->AsString()) {
+            const std::string ch = *v->AsString();
+            if (ch != "intensity") {
+                out_error = "Unsupported point cloud color_channel: " + ch;
+                return false;
+            }
+            color_channel = ch;
+        }
+        if (const auto* v = args.FindField("colormap"); v && v->AsString()) {
+            const std::string cm = *v->AsString();
+            if (cm != "jet" && cm != "turbo" && cm != "viridis" &&
+                cm != "plasma" && cm != "rainbow" && cm != "grayscale") {
+                out_error = "Invalid point cloud colormap: " + cm;
+                return false;
+            }
+            colormap = cm;
+        }
+        if (const auto* v = args.FindField("min_value"); v && v->AsDouble()) {
+            min_value = static_cast<float>(ClampDouble(*v->AsDouble(), -1e6, 1e6));
+        }
+        if (const auto* v = args.FindField("max_value"); v && v->AsDouble()) {
+            max_value = static_cast<float>(ClampDouble(*v->AsDouble(), -1e6, 1e6));
         }
         if (const auto* v = args.FindField("point_size"); v && v->AsDouble()) {
             point_size = static_cast<float>(ClampDouble(*v->AsDouble(), 0.2, 50.0));
@@ -305,8 +378,13 @@ struct PointCloudRendererConfig : public RendererConfig {
 // 4. 2D 平面位姿（Pose2D）渲染器专属配置
 struct Pose2DRendererConfig : public RendererConfig {
     std::string topic;
+    std::string pose_style = "arrow";  // 样式：arrow（2D 线条+三角箭头） / ray（圆+线） / robot（2D 机器人轮廓）
     std::string color_name = "green";
-    float arrow_scale = 1.2f;         // 平面箭头缩放比例
+    float length = 1.2f;               // 长度（米）
+    float line_radius = 0.04f;         // 线半径/半宽（米）
+    float head_ratio = 0.25f;          // 箭头占比（0~1）
+    float head_radius = 0.12f;         // 箭头半宽/半径（米）
+    float origin_radius = 0.12f;       // 射线模式原点圆半径（米）
 
     RendererKind Kind() const override { return RendererKind::Pose2D; }
 
@@ -318,24 +396,52 @@ struct Pose2DRendererConfig : public RendererConfig {
         JsonValue root = JsonValue::MakeObject();
         FillBaseJson(root);
         root.SetField("topic", topic);
+        root.SetField("pose_style", pose_style);
         root.SetField("color_name", color_name);
-        root.SetField("arrow_scale", static_cast<double>(arrow_scale));
+        root.SetField("length", static_cast<double>(length));
+        root.SetField("line_radius", static_cast<double>(line_radius));
+        root.SetField("head_ratio", static_cast<double>(head_ratio));
+        root.SetField("head_radius", static_cast<double>(head_radius));
+        root.SetField("origin_radius", static_cast<double>(origin_radius));
         return root;
     }
 
-    bool ApplyPatch(const JsonValue& args, std::string& /*out_error*/) override {
+    bool ApplyPatch(const JsonValue& args, std::string& out_error) override {
         ApplyBasePatch(args);
         if (const auto* v = args.FindField("topic"); v && v->AsString()) {
             const std::string raw = *v->AsString();
             topic = (raw == "None") ? "" : raw;
         }
+        if (const auto* v = args.FindField("pose_style"); v && v->AsString()) {
+            const std::string st = *v->AsString();
+            if (st != "arrow" && st != "ray" && st != "robot") {
+                out_error = "Invalid pose_2d pose_style: " + st;
+                return false;
+            }
+            pose_style = st;
+        }
         if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
             color_name = *v->AsString();
         }
-        if (const auto* v = args.FindField("arrow_scale"); v && v->AsDouble()) {
-            arrow_scale = static_cast<float>(ClampDouble(*v->AsDouble(), 0.2, 50.0));
+        if (const auto* v = args.FindField("length"); v && v->AsDouble()) {
+            length = static_cast<float>(ClampDouble(*v->AsDouble(), 0.05, 100.0));
+        } else if (const auto* legacy_scale = args.FindField("arrow_scale");
+                   legacy_scale && legacy_scale->AsDouble()) {
+            length = static_cast<float>(ClampDouble(*legacy_scale->AsDouble(), 0.05, 100.0));
         } else if (const auto* legacy = args.FindField("point_size"); legacy && legacy->AsDouble()) {
-            arrow_scale = static_cast<float>(ClampDouble(*legacy->AsDouble(), 0.2, 50.0));
+            length = static_cast<float>(ClampDouble(*legacy->AsDouble(), 0.05, 100.0));
+        }
+        if (const auto* v = args.FindField("line_radius"); v && v->AsDouble()) {
+            line_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 5.0));
+        }
+        if (const auto* v = args.FindField("head_ratio"); v && v->AsDouble()) {
+            head_ratio = static_cast<float>(ClampDouble(*v->AsDouble(), 0.0, 1.0));
+        }
+        if (const auto* v = args.FindField("head_radius"); v && v->AsDouble()) {
+            head_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 10.0));
+        }
+        if (const auto* v = args.FindField("origin_radius"); v && v->AsDouble()) {
+            origin_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 10.0));
         }
         return true;
     }
@@ -344,8 +450,13 @@ struct Pose2DRendererConfig : public RendererConfig {
 // 5. 3D 空间位姿（Pose3D）渲染器专属配置
 struct Pose3DRendererConfig : public RendererConfig {
     std::string topic;
+    std::string pose_style = "arrow";  // 样式：arrow（圆柱+圆锥） / ray（球+圆柱线） / robot（3D 机器人模型）
     std::string color_name = "amber";
-    float arrow_scale = 1.2f;         // 空间箭头缩放比例
+    float length = 1.2f;               // 长度（米）
+    float line_radius = 0.04f;         // 线/圆柱半径（米）
+    float head_ratio = 0.25f;          // 箭头占比（0~1）
+    float head_radius = 0.12f;         // 箭头圆锥底面半径（米）
+    float origin_radius = 0.12f;       // 射线模式原点球半径（米）
 
     RendererKind Kind() const override { return RendererKind::Pose3D; }
 
@@ -357,24 +468,52 @@ struct Pose3DRendererConfig : public RendererConfig {
         JsonValue root = JsonValue::MakeObject();
         FillBaseJson(root);
         root.SetField("topic", topic);
+        root.SetField("pose_style", pose_style);
         root.SetField("color_name", color_name);
-        root.SetField("arrow_scale", static_cast<double>(arrow_scale));
+        root.SetField("length", static_cast<double>(length));
+        root.SetField("line_radius", static_cast<double>(line_radius));
+        root.SetField("head_ratio", static_cast<double>(head_ratio));
+        root.SetField("head_radius", static_cast<double>(head_radius));
+        root.SetField("origin_radius", static_cast<double>(origin_radius));
         return root;
     }
 
-    bool ApplyPatch(const JsonValue& args, std::string& /*out_error*/) override {
+    bool ApplyPatch(const JsonValue& args, std::string& out_error) override {
         ApplyBasePatch(args);
         if (const auto* v = args.FindField("topic"); v && v->AsString()) {
             const std::string raw = *v->AsString();
             topic = (raw == "None") ? "" : raw;
         }
+        if (const auto* v = args.FindField("pose_style"); v && v->AsString()) {
+            const std::string st = *v->AsString();
+            if (st != "arrow" && st != "ray" && st != "robot") {
+                out_error = "Invalid pose_3d pose_style: " + st;
+                return false;
+            }
+            pose_style = st;
+        }
         if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
             color_name = *v->AsString();
         }
-        if (const auto* v = args.FindField("arrow_scale"); v && v->AsDouble()) {
-            arrow_scale = static_cast<float>(ClampDouble(*v->AsDouble(), 0.2, 50.0));
+        if (const auto* v = args.FindField("length"); v && v->AsDouble()) {
+            length = static_cast<float>(ClampDouble(*v->AsDouble(), 0.05, 100.0));
+        } else if (const auto* legacy_scale = args.FindField("arrow_scale");
+                   legacy_scale && legacy_scale->AsDouble()) {
+            length = static_cast<float>(ClampDouble(*legacy_scale->AsDouble(), 0.05, 100.0));
         } else if (const auto* legacy = args.FindField("point_size"); legacy && legacy->AsDouble()) {
-            arrow_scale = static_cast<float>(ClampDouble(*legacy->AsDouble(), 0.2, 50.0));
+            length = static_cast<float>(ClampDouble(*legacy->AsDouble(), 0.05, 100.0));
+        }
+        if (const auto* v = args.FindField("line_radius"); v && v->AsDouble()) {
+            line_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 5.0));
+        }
+        if (const auto* v = args.FindField("head_ratio"); v && v->AsDouble()) {
+            head_ratio = static_cast<float>(ClampDouble(*v->AsDouble(), 0.0, 1.0));
+        }
+        if (const auto* v = args.FindField("head_radius"); v && v->AsDouble()) {
+            head_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 10.0));
+        }
+        if (const auto* v = args.FindField("origin_radius"); v && v->AsDouble()) {
+            origin_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 10.0));
         }
         return true;
     }

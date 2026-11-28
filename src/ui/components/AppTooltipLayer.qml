@@ -72,17 +72,24 @@ Item {
             TooltipBus.activeMaxHeight,
             Math.max(40, overlayRoot.height - 24)
         )
-        readonly property int padH: isNotice ? 9 : 8
-        readonly property int padV: isNotice ? 5 : 6
+        readonly property int pad: isNotice ? 6 : 7
         readonly property int scrollbarReserve: isInteractive ? 8 : 0
+        readonly property bool isSingleLine: !isInteractive &&
+                                             TooltipBus.activeText.indexOf("\n") < 0 &&
+                                             Math.ceil(tipMeasure.implicitWidth) <= (maxTipWidth - pad * 2)
+        // Qt Quick 多行文本在 lineHeight > 1.0 时会在末行底部附加额外行距，扣除末行尾距以保证四边视觉留白严格等宽
+        readonly property int multilineTrailingLead: isSingleLine ? 0 : Math.round(tipMeasure.implicitHeight * 0.25)
 
         width: isNotice
-                   ? Math.min(maxTipWidth, Math.ceil(noticeRow.implicitWidth) + padH * 2)
-                   : Math.min(maxTipWidth, Math.ceil(tipMeasure.implicitWidth) + padH * 2 + scrollbarReserve)
+                   ? Math.min(maxTipWidth, Math.ceil(noticeRow.implicitWidth) + pad * 2)
+                   : Math.min(maxTipWidth, Math.ceil(tipMeasure.implicitWidth) + pad * 2 + scrollbarReserve)
         height: isNotice
-                    ? Math.max(24, Math.ceil(noticeRow.implicitHeight) + padV * 2)
-                    : Math.min(maxTipHeight, Math.ceil(tipLabel.implicitHeight) + padV * 2)
-        radius: Theme.radiusSm
+                    ? Math.ceil(noticeRow.implicitHeight) + pad * 2
+                    : Math.min(
+                          maxTipHeight,
+                          Math.max(16, Math.ceil(tipLabel.implicitHeight) - multilineTrailingLead) + pad * 2
+                      )
+        radius: 6
         color: Theme.bgElevated
         border.width: 1
         border.color: isNotice ? Theme.borderAccent : Theme.borderStrong
@@ -136,7 +143,7 @@ Item {
             font.pixelSize: Theme.fontSizeXs
         }
 
-        // 瞬时反馈内容行（左侧 check 图标 + 文字，如 "Copied"）
+        // 瞬时反馈内容行（左侧图标 + 文字，如 "Copied"）
         Row {
             id: noticeRow
             visible: tipBox.isNotice
@@ -151,7 +158,7 @@ Item {
                 width: 12
                 height: 12
                 source: TooltipBus.activeIconSource
-                color: Theme.statusInfo
+                color: Theme.iconDefault
             }
 
             Text {
@@ -166,18 +173,18 @@ Item {
             }
         }
 
-        // 普通 / 交互式长文本内容区（带可滚动 Flickable）
+        // 普通 / 交互式长文本内容区（带可滚动 Flickable，四边内边距严格等宽）
         Flickable {
             id: tipScrollView
             objectName: "appTooltipScrollView"
             visible: !tipBox.isNotice
             anchors.fill: parent
-            anchors.leftMargin: tipBox.padH
-            anchors.rightMargin: tipBox.padH + tipBox.scrollbarReserve
-            anchors.topMargin: tipBox.padV
-            anchors.bottomMargin: tipBox.padV
+            anchors.leftMargin: tipBox.pad
+            anchors.rightMargin: tipBox.pad + tipBox.scrollbarReserve
+            anchors.topMargin: tipBox.pad
+            anchors.bottomMargin: tipBox.pad
             contentWidth: width
-            contentHeight: tipLabel.implicitHeight
+            contentHeight: Math.max(0, Math.ceil(tipLabel.implicitHeight) - tipBox.multilineTrailingLead)
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             interactive: tipBox.isInteractive && (contentHeight > height)
@@ -187,7 +194,7 @@ Item {
                 objectName: "appTooltipText"
                 width: tipScrollView.width
                 wrapMode: TooltipBus.activeMonospace ? Text.WrapAnywhere : Text.Wrap
-                lineHeight: 1.32
+                lineHeight: tipBox.isSingleLine ? 1.0 : 1.25
                 text: TooltipBus.activeText
                 font.family: TooltipBus.activeMonospace ? Theme.monoFontFamily : Theme.fontFamily
                 font.pixelSize: Theme.fontSizeXs

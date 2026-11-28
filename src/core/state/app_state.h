@@ -38,6 +38,37 @@ enum class ThemeMode { System, Dark, Light };
 // 应用图标表现形式枚举（圆角矩形底板 / 无边界悬浮）
 enum class IconStyle { Rounded, Borderless };
 
+// 3D 视口投影与视图模式枚举（常规透视 / 俯视正交 / 侧视正交）
+enum class CameraViewMode { Perspective, TopOrtho, SideOrtho };
+
+inline std::string CameraViewModeToString(CameraViewMode mode) {
+    switch (mode) {
+        case CameraViewMode::Perspective:
+            return "perspective";
+        case CameraViewMode::TopOrtho:
+            return "top_ortho";
+        case CameraViewMode::SideOrtho:
+            return "side_ortho";
+    }
+    return "perspective";
+}
+
+inline bool TryParseCameraViewMode(const std::string& text, CameraViewMode& out_mode) {
+    if (text == "perspective") {
+        out_mode = CameraViewMode::Perspective;
+        return true;
+    }
+    if (text == "top_ortho") {
+        out_mode = CameraViewMode::TopOrtho;
+        return true;
+    }
+    if (text == "side_ortho") {
+        out_mode = CameraViewMode::SideOrtho;
+        return true;
+    }
+    return false;
+}
+
 inline std::string CoordFrameToString(CoordFrame frame) {
     switch (frame) {
         case CoordFrame::BaseLink:
@@ -110,7 +141,7 @@ inline bool TryParseIconStyle(const std::string& text, IconStyle& out_style) {
     return false;
 }
 
-// 3D 轨道相机状态
+// 3D 轨道相机状态（透视、俯视正交、侧视正交共享同一套焦点、方位角与缩放距离）
 struct CameraState {
     double target_x = 0.0;
     double target_y = 0.0;
@@ -119,8 +150,9 @@ struct CameraState {
     double pitch_deg = DEFAULT_CAMERA_PITCH_DEG;
     double distance = DEFAULT_CAMERA_DISTANCE;
     double fov_deg = DEFAULT_CAMERA_FOV_DEG;
+    CameraViewMode view_mode = CameraViewMode::Perspective;
 
-    // 判断两个相机视角是否一致（忽略微小浮点误差）
+    // 判断两个相机视角是否一致（忽略微小浮点误差；投影浏览模式 view_mode 不视为视角变化）
     bool Equals(const CameraState& other) const {
         constexpr double EPS = 1e-4;
         return std::abs(target_x - other.target_x) < EPS &&
@@ -149,6 +181,7 @@ struct CameraState {
         root.SetField("pitch_deg", pitch_deg);
         root.SetField("distance", distance);
         root.SetField("fov_deg", fov_deg);
+        root.SetField("view_mode", CameraViewModeToString(view_mode));
         root.SetField("is_default", IsDefault());
         return root;
     }

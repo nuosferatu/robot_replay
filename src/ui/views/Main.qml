@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Window
+import QtQml
 import Qt.labs.platform as Platform
 import RobotReplay
 import RobotReplay.App 1.0
@@ -38,6 +39,12 @@ Window {
     property var popupItems: []
     property var popupSelectCallback: null
     property var popupDeleteCallback: null
+    property var activePopupHostWindow: null
+    readonly property bool anyPopupOpen: popupOpen ||
+                                         (activePopupHostWindow ? activePopupHostWindow.popupOpen : false)
+    readonly property string anyActivePopupTag: popupOpen
+                                                    ? activePopupTag
+                                                    : (activePopupHostWindow ? activePopupHostWindow.activePopupTag : "")
 
     // 手动输入自定义 Topic 弹窗状态
     property bool customTopicModalOpen: false
@@ -75,224 +82,300 @@ Window {
         id: uiDebugListModel
     }
 
-    // 持久化日志列表模型：原地增量追加与更新 isCurrent 高亮，彻底避免刷新时重置滚动条位置
+    // 持久化多 LogView 列表模型：原地增量同步各 LogView 渲染器，确保切换焦点、改名或回放刷新时不重建独立窗口与滚动位置
     ListModel {
-        id: logListModel
+        id: logViewsListModel
     }
-    property int activeLogFirstIndex: -1
-    property int activeLogLastIndex: -1
-    property int prevActiveLogFirstIndex: -1
-    property bool lastLogShowTag: true
+    property var logViewAvailableTagsMap: ({})
+    property int logPanelLayoutRevision: 0
+    property string lastNativeLogMenuSig: ""
+    property string lastNativeWindowMenuTitle: ""
 
-    // 测量日志等宽字体的单空格像素宽度，用于纯文本模式下精准计算首行胶囊缩进空格数
-    // （避免 RichText 无法使用 maximumLineCount / elide 省略超长 10 行日志）
-    TextMetrics {
-        id: logCharMetrics
-        font.family: Theme.monoFontFamily
-        font.pixelSize: 10
-        text: " "
+    // 当前打开的独立窗口列表模型（供顶部 Window 菜单动态列出并支持点击置前与对勾高亮）
+    ListModel {
+        id: openDetachedWindowsModel
     }
+    property var detachedWindowRefMap: ({})
 
     readonly property var colorPresets: ["gray", "cyan", "green", "amber", "red", "blue", "white"]
+    readonly property var colormapPresets: ["jet", "turbo", "viridis", "plasma", "rainbow", "grayscale"]
     readonly property string customSentinel: "__custom_topic__"
+
+    function fmtNum(val) {
+        const n = Number(val)
+        if (isNaN(n)) {
+            return "0"
+        }
+        return Number(n.toFixed(4)).toString()
+    }
+
+    function resolveDetachedHost(item) {
+        let cur = item
+        while (cur) {
+            if (cur.hostedWindowRef) {
+                return cur.hostedWindowRef
+            }
+            cur = cur.parent
+        }
+        return null
+    }
+
+    function isPopupActive(tag) {
+        return anyPopupOpen && anyActivePopupTag === tag
+    }
+
+    function findLogPanelView(rendererId) {
+        for (let i = 0; i < logPanelsRepeater.count; ++i) {
+            const item = logPanelsRepeater.itemAt(i)
+            if (item && item.rendererId === rendererId) {
+                return item
+            }
+        }
+        return null
+    }
+
+    function isLogViewDetached(rendererId) {
+        void logPanelLayoutRevision
+        const item = findLogPanelView(rendererId)
+        return item ? Boolean(item.detached) : false
+    }
+
+    function isLogViewStatusBarVisible(rendererId) {
+        void logPanelLayoutRevision
+        const item = findLogPanelView(rendererId)
+        return item ? Boolean(item.statusBarVisible) : true
+    }
+
+    function setDisplaysMode(mode) {
+        if (mode === "hide") {
+            leftPanel.dockToSidebar()
+            AppViewModel.setLeftPanelVisible(false)
+        } else if (mode === "dock") {
+            leftPanel.dockToSidebar()
+            AppViewModel.setLeftPanelVisible(true)
+        } else if (mode === "float") {
+            AppViewModel.setLeftPanelVisible(true)
+            leftPanel.floatToWindow()
+        }
+        syncOpenDetachedWindowsModel()
+    }
+
+    function setDebugMode(mode) {
+        if (mode === "hide") {
+            probeDrawer.dockToSidebar()
+            AppViewModel.setDebugPanelVisible(false)
+        } else if (mode === "dock") {
+            probeDrawer.dockToSidebar()
+            AppViewModel.setDebugPanelVisible(true)
+        } else if (mode === "float") {
+            AppViewModel.setDebugPanelVisible(true)
+            probeDrawer.floatToWindow()
+        }
+        syncOpenDetachedWindowsModel()
+    }
+
+    function syncNativeMenuCheckStates(force) {
+        let states = []
+        let sigParts = []
+        for (let i = 0; i < logViewsListModel.count; ++i) {
+            const entry = logViewsListModel.get(i)
+            const enabled = Boolean(entry.logEnabled)
+            const view = findLogPanelView(entry.rendererId)
+            const detached = view ? Boolean(view.detached) : false
+            const statusBar = view ? Boolean(view.statusBarVisible) : true
+            const hideVal = !enabled
+            const dockVal = enabled && !detached
+            const floatVal = enabled && detached
+            const title = "Logs - " + entry.logName
+            states.push({
+                title: title,
+                hide: hideVal,
+                dock: dockVal,
+                float: floatVal,
+                statusBar: statusBar
+            })
+            sigParts.push(title + ":" + (hideVal ? 1 : 0) + (dockVal ? 1 : 0) +
+                          (floatVal ? 1 : 0) + (statusBar ? 1 : 0))
+        }
+        const sig = sigParts.join("|")
+        if (force || sig !== lastNativeLogMenuSig) {
+            lastNativeLogMenuSig = sig
+            AppViewModel.syncNativeViewLogMenus(states)
+        }
+
+        const actWin = AppViewModel.activeAppWindow
+        const activeTitle = (actWin && actWin.title && actWin.title.length > 0)
+                                ? actWin.title
+                                : mainWindow.title
+        if (force || activeTitle !== lastNativeWindowMenuTitle) {
+            lastNativeWindowMenuTitle = activeTitle
+            AppViewModel.syncNativeWindowMenuCheck(activeTitle)
+        }
+    }
+
+    function setLogViewMode(rendererId, mode) {
+        const view = findLogPanelView(rendererId)
+        if (mode === "hide") {
+            if (view) {
+                view.dockToSidebar()
+            }
+            AppViewModel.setRendererEnabled(rendererId, false)
+        } else if (mode === "dock") {
+            if (view) {
+                view.dockToSidebar()
+            }
+            AppViewModel.setRendererEnabled(rendererId, true)
+        } else if (mode === "float") {
+            AppViewModel.setRendererEnabled(rendererId, true)
+            if (view) {
+                view.floatToWindow()
+            }
+        }
+        logPanelLayoutRevision++
+        syncOpenDetachedWindowsModel()
+        syncNativeMenuCheckStates(true)
+    }
+
+    function toggleLogViewStatusBar(rendererId) {
+        const view = findLogPanelView(rendererId)
+        if (view) {
+            view.statusBarVisible = !view.statusBarVisible
+            logPanelLayoutRevision++
+            syncNativeMenuCheckStates(true)
+        }
+    }
+
+    function isWindowActive(win) {
+        if (!win) {
+            return false
+        }
+        const act = AppViewModel.activeAppWindow
+        if (act) {
+            return act === win
+        }
+        return win === mainWindow
+    }
+
+    function syncLogViewsModel() {
+        const src = AppViewModel.logViewsModel || []
+        let tagsMap = {}
+        let srcIdSet = {}
+        for (let i = 0; i < src.length; ++i) {
+            const entry = src[i]
+            tagsMap[entry.rendererId] = entry.availableTags || ["All", "Tagged"]
+            srcIdSet[entry.rendererId] = true
+        }
+        logViewAvailableTagsMap = tagsMap
+
+        // 1. 删除已移除的 LogView 渲染器条目
+        for (let i = logViewsListModel.count - 1; i >= 0; --i) {
+            const rid = logViewsListModel.get(i).rendererId
+            if (!srcIdSet[rid]) {
+                logViewsListModel.remove(i)
+            }
+        }
+
+        // 2. 按源顺序原地新增、重排或更新属性（绝不销毁未删除的独立窗口实例）
+        for (let i = 0; i < src.length; ++i) {
+            const entry = src[i]
+            let foundIdx = -1
+            for (let j = i; j < logViewsListModel.count; ++j) {
+                if (logViewsListModel.get(j).rendererId === entry.rendererId) {
+                    foundIdx = j
+                    break
+                }
+            }
+            if (foundIdx < 0) {
+                logViewsListModel.insert(i, {
+                    rendererId: entry.rendererId,
+                    logName: entry.name,
+                    windowTitle: entry.windowTitle,
+                    logEnabled: Boolean(entry.enabled),
+                    tagFilter: entry.tagFilter,
+                    rainbowColors: Boolean(entry.rainbowColors),
+                    showTag: Boolean(entry.showTag),
+                    follow: Boolean(entry.follow)
+                })
+            } else {
+                if (foundIdx !== i) {
+                    logViewsListModel.move(foundIdx, i, 1)
+                }
+                const cur = logViewsListModel.get(i)
+                if (cur.logName !== entry.name) logViewsListModel.setProperty(i, "logName", entry.name)
+                if (cur.windowTitle !== entry.windowTitle) logViewsListModel.setProperty(i, "windowTitle", entry.windowTitle)
+                if (cur.logEnabled !== Boolean(entry.enabled)) logViewsListModel.setProperty(i, "logEnabled", Boolean(entry.enabled))
+                if (cur.tagFilter !== entry.tagFilter) logViewsListModel.setProperty(i, "tagFilter", entry.tagFilter)
+                if (cur.rainbowColors !== Boolean(entry.rainbowColors)) logViewsListModel.setProperty(i, "rainbowColors", Boolean(entry.rainbowColors))
+                if (cur.showTag !== Boolean(entry.showTag)) logViewsListModel.setProperty(i, "showTag", Boolean(entry.showTag))
+                if (cur.follow !== Boolean(entry.follow)) logViewsListModel.setProperty(i, "follow", Boolean(entry.follow))
+            }
+        }
+
+        logPanelLayoutRevision++
+        syncOpenDetachedWindowsModel()
+        syncNativeMenuCheckStates(false)
+    }
+
+    function syncOpenDetachedWindowsModel() {
+        let desired = []
+        let refMap = {}
+
+        if (leftPanel && leftPanel.panelVisible && leftPanel.detached && leftPanel.detachedWindowItem) {
+            desired.push({ winKey: "displays", winTitle: leftPanel.windowTitle })
+            refMap["displays"] = leftPanel.detachedWindowItem
+        }
+
+        for (let i = 0; i < logPanelsRepeater.count; ++i) {
+            const view = logPanelsRepeater.itemAt(i)
+            if (view && view.panelEnabled && view.detached && view.detachedWindowItem) {
+                const k = "log_" + view.rendererId
+                desired.push({ winKey: k, winTitle: "Logs - " + view.rendererName })
+                refMap[k] = view.detachedWindowItem
+            }
+        }
+
+        if (probeDrawer && probeDrawer.panelVisible && probeDrawer.detached && probeDrawer.detachedWindowItem) {
+            desired.push({ winKey: "debug", winTitle: probeDrawer.windowTitle })
+            refMap["debug"] = probeDrawer.detachedWindowItem
+        }
+
+        if (settingsWindow && settingsWindow.visible) {
+            desired.push({ winKey: "preferences", winTitle: settingsWindow.title })
+            refMap["preferences"] = settingsWindow
+        }
+
+        if (configWindow && configWindow.visible) {
+            desired.push({ winKey: "configuration", winTitle: configWindow.title })
+            refMap["configuration"] = configWindow
+        }
+
+        detachedWindowRefMap = refMap
+
+        let same = (openDetachedWindowsModel.count === desired.length)
+        if (same) {
+            for (let i = 0; i < desired.length; ++i) {
+                const cur = openDetachedWindowsModel.get(i)
+                if (cur.winKey !== desired[i].winKey || cur.winTitle !== desired[i].winTitle) {
+                    same = false
+                    break
+                }
+            }
+        }
+        if (same) {
+            return
+        }
+
+        openDetachedWindowsModel.clear()
+        for (let i = 0; i < desired.length; ++i) {
+            openDetachedWindowsModel.append(desired[i])
+        }
+    }
 
     Component.onCompleted: {
         leftPanelWidth = AppViewModel.leftPanelWidth
         rightPanelWidth = AppViewModel.rightPanelWidth
+        syncLogViewsModel()
         refreshUiDebugFrames()
-        syncLogListModel()
-    }
-
-    // 按标签语义映射高亮颜色（大小写不敏感匹配颜色，展示文本始终保持日志原始大小写不变）
-    function resolveLogTagColor(tagText) {
-        const upper = (tagText || "").toUpperCase()
-        if (upper === "ERROR" || upper === "FATAL" || upper === "ERR") {
-            return Theme.statusError
-        }
-        if (upper === "WARN" || upper === "WARNING") {
-            return Theme.statusWarn
-        }
-        if (upper === "DISPATCH") {
-            return Theme.accent
-        }
-        if (upper === "INFO") {
-            return Theme.statusInfo
-        }
-        if (upper === "DEBUG" || upper === "TRACE") {
-            return Theme.textSecondary
-        }
-        return Theme.accent
-    }
-
-    // 最小滚动重新定位当前高亮日志行（Keep-in-View）：
-    // - 先通过 positionViewAtIndex + forceLayout 实例化并测量变高多行代理的真实坐标，
-    //   再按实测 item.y / item.height 精确贴紧顶边或底边（0 像素偏差，彻底消除多行变高估算漂移）：
-    //   1) 高亮行已完整在可视区域内：保持滚动位置不动；
-    //   2) 高亮行超出可视区域下方（Below）：向下滚最小距离贴紧最底部；
-    //   3) 高亮行超出可视区域上方（Above）：向上滚最小距离贴紧最顶部。
-    function repositionActiveLog() {
-        if (!AppViewModel.logPanelVisible ||
-            logListModel.count === 0 || activeLogFirstIndex < 0 || activeLogLastIndex < 0) {
-            return
-        }
-
-        const movingUp = (prevActiveLogFirstIndex >= 0 &&
-                          activeLogFirstIndex < prevActiveLogFirstIndex)
-        const secondaryIdx = movingUp ? activeLogLastIndex : activeLogFirstIndex
-        const primaryIdx = movingUp ? activeLogFirstIndex : activeLogLastIndex
-
-        logListView.forceLayout()
-        if (secondaryIdx !== primaryIdx) {
-            logListView.positionViewAtIndex(secondaryIdx, ListView.Contain)
-        }
-        logListView.positionViewAtIndex(primaryIdx, ListView.Contain)
-        logListView.forceLayout()
-
-        const item = logListView.itemAtIndex(primaryIdx)
-        if (!item) {
-            return
-        }
-
-        const viewTop = logListView.contentY
-        const viewBottom = viewTop + logListView.height
-        const itemTop = item.y
-        const itemBottom = item.y + item.height
-        // Qt Quick ListView 在变高行场景下 originY 可能非 0，合法滚动区间为 [originY, originY + contentHeight - height]
-        const minY = logListView.originY
-        const maxY = Math.max(minY, logListView.originY + logListView.contentHeight - logListView.height)
-
-        if (itemBottom > viewBottom) {
-            logListView.contentY = Math.max(minY, Math.min(maxY, itemBottom - logListView.height))
-        } else if (itemTop < viewTop) {
-            logListView.contentY = Math.max(minY, Math.min(maxY, itemTop))
-        }
-    }
-
-    function applyLogFollowScroll() {
-        if (!AppViewModel.logViewFollow) {
-            return
-        }
-        repositionActiveLog()
-    }
-
-    // 非 Follow 模式下点击 Locate 按钮：立即滚动定位到当前回放位置对应的日志行
-    // - 若当前存在高亮日志行，直接将其居中定位到视野中；
-    // - 若在过滤视图下当前时刻无高亮行，则定位到 <= currentTsMs 的最近一条已刷出日志。
-    function locateActiveLog() {
-        if (!AppViewModel.logPanelVisible || logListModel.count === 0) {
-            return
-        }
-
-        let targetIdx = activeLogFirstIndex
-        if (targetIdx < 0) {
-            const curTs = AppViewModel.currentTsMs
-            for (let i = logListModel.count - 1; i >= 0; --i) {
-                if (logListModel.get(i).tsMs <= curTs) {
-                    targetIdx = i
-                    break
-                }
-            }
-            if (targetIdx < 0) {
-                targetIdx = 0
-            }
-        }
-
-        logListView.forceLayout()
-        logListView.positionViewAtIndex(targetIdx, ListView.Center)
-        logListView.forceLayout()
-    }
-
-    // 原地同步右侧 LOGS 面板日志列表：
-    // - 日志数据严格按回放游标到过的最远进度递增追加，往前回放不删已刷出的日志；
-    // - Follow 开启：严格执行最小滚动对齐并禁用一切手动滚动；
-    // - Follow 关闭：自由浏览不自动滚动；但切换 Show Tag 引起行高变化时，若有高亮行则重新定位确保不跟丢。
-    function syncLogListModel() {
-        if (!AppViewModel.logPanelVisible) {
-            return
-        }
-
-        const logs = AppViewModel.visibleLogsModel
-        const prevCount = logListModel.count
-
-        // 判断新列表是否为现有列表的前缀扩展（绝大多数播放推进场景），若是则原地增量更新
-        let canIncremental = (logs.length >= prevCount && prevCount > 0)
-        if (canIncremental) {
-            const firstOld = logListModel.get(0)
-            const lastOld = logListModel.get(prevCount - 1)
-            if (firstOld.tsMs !== logs[0].tsMs ||
-                firstOld.content !== logs[0].content ||
-                lastOld.tsMs !== logs[prevCount - 1].tsMs ||
-                lastOld.content !== logs[prevCount - 1].content) {
-                canIncremental = false
-            }
-        }
-
-        let firstMatched = -1
-        let lastMatched = -1
-        if (canIncremental) {
-            for (let i = 0; i < prevCount; ++i) {
-                const nextCur = Boolean(logs[i].isCurrent)
-                if (logListModel.get(i).isCurrent !== nextCur) {
-                    logListModel.setProperty(i, "isCurrent", nextCur)
-                }
-                if (nextCur) {
-                    if (firstMatched < 0) {
-                        firstMatched = i
-                    }
-                    lastMatched = i
-                }
-            }
-            for (let j = prevCount; j < logs.length; ++j) {
-                const row = logs[j]
-                const isCur = Boolean(row.isCurrent)
-                logListModel.append({
-                    tsMs: row.tsMs,
-                    tag: row.tag,
-                    content: row.content,
-                    isCurrent: isCur
-                })
-                if (isCur) {
-                    if (firstMatched < 0) {
-                        firstMatched = j
-                    }
-                    lastMatched = j
-                }
-            }
-        } else {
-            logListModel.clear()
-            for (let k = 0; k < logs.length; ++k) {
-                const row = logs[k]
-                const isCur = Boolean(row.isCurrent)
-                logListModel.append({
-                    tsMs: row.tsMs,
-                    tag: row.tag,
-                    content: row.content,
-                    isCurrent: isCur
-                })
-                if (isCur) {
-                    if (firstMatched < 0) {
-                        firstMatched = k
-                    }
-                    lastMatched = k
-                }
-            }
-        }
-
-        prevActiveLogFirstIndex = activeLogFirstIndex
-        activeLogFirstIndex = firstMatched
-        activeLogLastIndex = lastMatched
-
-        const showTagChanged = (lastLogShowTag !== AppViewModel.logViewShowTag)
-        lastLogShowTag = AppViewModel.logViewShowTag
-
-        if (AppViewModel.logViewFollow) {
-            applyLogFollowScroll()
-            if (showTagChanged) {
-                Qt.callLater(applyLogFollowScroll)
-            }
-        } else if (showTagChanged && activeLogFirstIndex >= 0) {
-            Qt.callLater(repositionActiveLog)
-        }
     }
 
     // 仅当 Preferences 开启“未保存提示”且当前工作区存在未保存修改时，拦截关闭并弹窗确认；
@@ -307,6 +390,14 @@ Window {
         }
         aboutWindowOpen = false
         unsavedModalOpen = false
+        leftPanel.detached = false
+        for (let i = 0; i < logPanelsRepeater.count; ++i) {
+            const v = logPanelsRepeater.itemAt(i)
+            if (v) {
+                v.detached = false
+            }
+        }
+        probeDrawer.detached = false
         AppViewModel.requestApplicationExit()
     }
 
@@ -380,7 +471,7 @@ Window {
             { id: "browseButton", label: "Browse Button", item: browseButton },
             { id: "workspaceDropdown", label: "Workspace Dropdown", item: workspaceDropdown },
             { id: "workspaceConfigButton", label: "Workspace Config Button", item: workspaceConfigButton },
-            { id: "leftPanel", label: "Left Panel (LAYERS)", item: leftPanel },
+            { id: "leftPanel", label: "Left Panel (DISPLAYS)", item: leftPanel },
             { id: "frameRow", label: "Frame Row", item: frameRow },
             { id: "frameDropdown", label: "Frame Dropdown", item: frameDropdown },
             { id: "cameraCard", label: "Camera Card", item: cameraCard },
@@ -404,11 +495,22 @@ Window {
         specs.push(
             { id: "viewportContainer", label: "Viewport Container", item: viewportContainer },
             { id: "timestampHud", label: "Timestamp HUD", item: timestampHud },
-            { id: "viewButtonsRow", label: "View Action Buttons", item: viewButtonsRow },
-            { id: "logPanel", label: "Logs Panel", item: logPanel },
-            { id: "logToolbar", label: "Logs Toolbar", item: logToolbar },
-            { id: "logTagFilterDrop", label: "Log Tag Filter", item: logTagFilterDrop },
-            { id: "logLocateBtn", label: "Log Locate Button", item: logLocateBtn },
+            { id: "viewButtonsRow", label: "View Mode Buttons", item: viewButtonsColumn },
+            { id: "resetViewButton", label: "Reset View Button", item: resetViewButton }
+        )
+
+        for (let i = 0; i < logPanelsRepeater.count; ++i) {
+            const lv = logPanelsRepeater.itemAt(i)
+            if (lv) {
+                specs.push({
+                    id: "logPanel_" + lv.rendererId,
+                    label: "Logs: " + lv.rendererName,
+                    item: lv.panelItem
+                })
+            }
+        }
+
+        specs.push(
             { id: "playbackBar", label: "Playback Bar", item: playbackBar },
             { id: "timelineSlider", label: "Timeline Slider", item: timelineSlider },
             { id: "playbackControlRow", label: "Playback Controls Row", item: playbackControlRow },
@@ -634,12 +736,34 @@ Window {
             if (!rightResizeMouse.pressed) {
                 mainWindow.rightPanelWidth = AppViewModel.rightPanelWidth
             }
-            mainWindow.syncLogListModel()
+            mainWindow.syncLogViewsModel()
+        }
+        function onActiveAppWindowChanged() {
+            mainWindow.syncNativeMenuCheckStates(true)
         }
     }
 
-    // 按锚点控件打开左对齐下拉菜单（下方空间不足时自动向上展开，可选支持条目右侧删除）
+    // 按锚点控件打开左对齐下拉菜单（自动路由至主窗口或独立弹出面板窗口，下方空间不足时自动向上展开）
     function openPopup(tag, anchorItem, items, callback, multiSelect, minWidth, deletable, deleteCallback) {
+        const hostWin = resolveDetachedHost(anchorItem)
+        if (hostWin) {
+            if (popupOpen) {
+                popupOpen = false
+                activePopupTag = ""
+            }
+            if (activePopupHostWindow && activePopupHostWindow !== hostWin) {
+                activePopupHostWindow.closeHostedPopup()
+            }
+            activePopupHostWindow = hostWin
+            hostWin.openHostedPopup(tag, anchorItem, items, callback, multiSelect, minWidth, deletable, deleteCallback)
+            return
+        }
+
+        if (activePopupHostWindow) {
+            activePopupHostWindow.closeHostedPopup()
+            activePopupHostWindow = null
+        }
+
         if (popupOpen && activePopupTag === tag) {
             closePopup()
             return
@@ -675,13 +799,33 @@ Window {
         }
     }
 
-    // 在指定窗口坐标处打开右键上下文菜单
-    function openContextMenu(tag, sceneX, sceneY, items, callback, menuWidth) {
+    // 在指定锚点控件局部坐标处打开右键上下文菜单（自动路由至主窗口或独立弹出面板窗口）
+    function openContextMenu(tag, anchorItem, localX, localY, items, callback, menuWidth) {
+        const hostWin = resolveDetachedHost(anchorItem)
+        if (hostWin) {
+            if (popupOpen) {
+                popupOpen = false
+                activePopupTag = ""
+            }
+            if (activePopupHostWindow && activePopupHostWindow !== hostWin) {
+                activePopupHostWindow.closeHostedPopup()
+            }
+            activePopupHostWindow = hostWin
+            hostWin.openHostedContextMenu(tag, anchorItem, localX, localY, items, callback, menuWidth)
+            return
+        }
+
+        if (activePopupHostWindow) {
+            activePopupHostWindow.closeHostedPopup()
+            activePopupHostWindow = null
+        }
+
+        const pt = anchorItem.mapToItem(popupOverlay, localX, localY)
         const w = menuWidth || 136
         const actualHeight = items.length > 0 ? (items.length * 24 + 4) : 4
-        popupX = Math.max(2, Math.min(popupOverlay.width - w - 2, sceneX))
+        popupX = Math.max(2, Math.min(popupOverlay.width - w - 2, pt.x))
         popupOpenUpward = false
-        popupY = Math.max(2, Math.min(popupOverlay.height - actualHeight - 2, sceneY))
+        popupY = Math.max(2, Math.min(popupOverlay.height - actualHeight - 2, pt.y))
         popupWidth = w
         popupMultiSelect = false
         popupDeletable = false
@@ -701,6 +845,10 @@ Window {
         popupDeletable = false
         popupSelectCallback = null
         popupDeleteCallback = null
+        if (activePopupHostWindow) {
+            activePopupHostWindow.closeHostedPopup()
+            activePopupHostWindow = null
+        }
         if (AppViewModel.debugPanelVisible) {
             Qt.callLater(refreshUiDebugFrames)
         }
@@ -786,7 +934,7 @@ Window {
 
             Platform.MenuItem {
                 objectName: "menuAbout"
-                text: "About Robot Replay"
+                text: "About"
                 role: Platform.MenuItem.AboutRole
                 onTriggered: mainWindow.aboutWindowOpen = true
             }
@@ -805,7 +953,7 @@ Window {
 
             Platform.MenuItem {
                 objectName: "menuQuit"
-                text: "Quit Robot Replay"
+                text: "Quit"
                 role: Platform.MenuItem.QuitRole
                 shortcut: StandardKey.Quit
                 onTriggered: mainWindow.requestApplicationQuit()
@@ -846,49 +994,255 @@ Window {
             id: viewMenu
             title: "View"
 
-            Platform.MenuItem {
-                id: sidebarMenuItem
-                objectName: "menuToggleSidebar"
-                text: "Left Sidebar"
-                checkable: true
-                onTriggered: AppViewModel.setLeftPanelVisible(!AppViewModel.leftPanelVisible)
+            Platform.Menu {
+                id: displaysSubMenu
+                objectName: "menuViewDisplays"
+                title: "Displays"
+
+                Platform.MenuItem {
+                    id: displaysHideItem
+                    objectName: "menuDisplaysHide"
+                    text: "Hide"
+                    checkable: true
+                    onTriggered: mainWindow.setDisplaysMode("hide")
+                }
+
+                Platform.MenuItem {
+                    id: displaysSidebarItem
+                    objectName: "menuDisplaysSidebar"
+                    text: "Dock Window"
+                    checkable: true
+                    onTriggered: mainWindow.setDisplaysMode("dock")
+                }
+
+                Platform.MenuItem {
+                    id: displaysWindowItem
+                    objectName: "menuDisplaysWindow"
+                    text: "Float Window"
+                    checkable: true
+                    onTriggered: mainWindow.setDisplaysMode("float")
+                }
+
+                Platform.MenuSeparator {}
+
+                Platform.MenuItem {
+                    id: displaysStatusBarItem
+                    objectName: "menuDisplaysStatusBar"
+                    text: "Status Bar"
+                    checkable: true
+                    onTriggered: leftPanel.statusBarVisible = !leftPanel.statusBarVisible
+                }
             }
+
+            // 动态 Logs - <name> 二级菜单由下方 logViewMenusInstantiator 按渲染器数量实时插入于 Displays 与 Debug 之间
+
+            Platform.Menu {
+                id: debugSubMenu
+                objectName: "menuViewDebug"
+                title: "Debug"
+
+                Platform.MenuItem {
+                    id: debugHideItem
+                    objectName: "menuDebugHide"
+                    text: "Hide"
+                    checkable: true
+                    onTriggered: mainWindow.setDebugMode("hide")
+                }
+
+                Platform.MenuItem {
+                    id: debugSidebarItem
+                    objectName: "menuDebugSidebar"
+                    text: "Dock Window"
+                    checkable: true
+                    onTriggered: mainWindow.setDebugMode("dock")
+                }
+
+                Platform.MenuItem {
+                    id: debugWindowItem
+                    objectName: "menuDebugWindow"
+                    text: "Float Window"
+                    checkable: true
+                    onTriggered: mainWindow.setDebugMode("float")
+                }
+
+                Platform.MenuSeparator {}
+
+                Platform.MenuItem {
+                    id: debugStatusBarItem
+                    objectName: "menuDebugStatusBar"
+                    text: "Status Bar"
+                    checkable: true
+                    onTriggered: probeDrawer.statusBarVisible = !probeDrawer.statusBarVisible
+                }
+            }
+
+            Platform.MenuSeparator {}
 
             Platform.MenuItem {
                 id: statusBarMenuItem
                 objectName: "menuToggleStatusBar"
-                text: "Status Bar"
+                text: "Main Status Bar"
                 checkable: true
                 onTriggered: AppViewModel.setStatusBarVisible(!AppViewModel.statusBarVisible)
             }
+        }
+
+        Platform.Menu {
+            id: windowMenu
+            objectName: "windowMenu"
+            title: "Window"
 
             Platform.MenuItem {
-                id: debugPanelMenuItem
-                objectName: "menuToggleDebugPanel"
-                text: "Debug & Probe Panel"
+                objectName: "menuWindowMinimize"
+                text: "Minimize"
+                shortcut: "Ctrl+M"
+                onTriggered: AppViewModel.minimizeActiveWindow(mainWindow)
+            }
+
+            Platform.MenuItem {
+                objectName: "menuWindowZoom"
+                text: "Zoom"
+                onTriggered: AppViewModel.toggleZoomActiveWindow(mainWindow)
+            }
+
+            Platform.MenuItem {
+                objectName: "menuWindowFullScreen"
+                text: "Enter Full Screen"
+                onTriggered: AppViewModel.toggleFullScreenActiveWindow(mainWindow)
+            }
+
+            Platform.MenuSeparator {}
+
+            Platform.MenuItem {
+                objectName: "menuWindowBringAllToFront"
+                text: "Bring All to Front"
+                onTriggered: AppViewModel.bringAllWindowsToFront(mainWindow)
+            }
+
+            Platform.MenuSeparator {}
+
+            Platform.MenuItem {
+                id: mainWindowMenuItem
+                objectName: "menuWindowItemMain"
+                text: "Robot Replay"
                 checkable: true
-                onTriggered: AppViewModel.setDebugPanelVisible(!AppViewModel.debugPanelVisible)
+                onTriggered: AppViewModel.activateWindow(mainWindow)
             }
         }
     }
 
-    Binding {
-        target: sidebarMenuItem
-        property: "checked"
-        value: AppViewModel.leftPanelVisible
+    // 动态维护 View 菜单中的各 "Logs - <名称>" 二级菜单（无 LogView 渲染器时不显示）
+    Instantiator {
+        id: logViewMenusInstantiator
+        model: logViewsListModel
+
+        delegate: Platform.Menu {
+            id: dynamicLogSubMenu
+            required property string rendererId
+            required property string logName
+            required property bool logEnabled
+            objectName: "menuViewLog_" + rendererId
+            title: "Logs - " + logName
+
+            readonly property bool isDetached: mainWindow.isLogViewDetached(rendererId)
+            readonly property bool hasStatusBar: mainWindow.isLogViewStatusBarVisible(rendererId)
+
+            Platform.MenuItem {
+                id: dynLogHide
+                objectName: "menuLogHide_" + dynamicLogSubMenu.rendererId
+                text: "Hide"
+                checkable: true
+                onTriggered: mainWindow.setLogViewMode(dynamicLogSubMenu.rendererId, "hide")
+            }
+
+            Platform.MenuItem {
+                id: dynLogSidebar
+                objectName: "menuLogSidebar_" + dynamicLogSubMenu.rendererId
+                text: "Dock Window"
+                checkable: true
+                onTriggered: mainWindow.setLogViewMode(dynamicLogSubMenu.rendererId, "dock")
+            }
+
+            Platform.MenuItem {
+                id: dynLogWindow
+                objectName: "menuLogWindow_" + dynamicLogSubMenu.rendererId
+                text: "Float Window"
+                checkable: true
+                onTriggered: mainWindow.setLogViewMode(dynamicLogSubMenu.rendererId, "float")
+            }
+
+            Platform.MenuSeparator {}
+
+            Platform.MenuItem {
+                id: dynLogStatusBar
+                objectName: "menuLogStatusBar_" + dynamicLogSubMenu.rendererId
+                text: "Status Bar"
+                checkable: true
+                onTriggered: mainWindow.toggleLogViewStatusBar(dynamicLogSubMenu.rendererId)
+            }
+
+            property Binding _bHide: Binding { target: dynLogHide; property: "checked"; value: !dynamicLogSubMenu.logEnabled }
+            property Binding _bSidebar: Binding { target: dynLogSidebar; property: "checked"; value: dynamicLogSubMenu.logEnabled && !dynamicLogSubMenu.isDetached }
+            property Binding _bWindow: Binding { target: dynLogWindow; property: "checked"; value: dynamicLogSubMenu.logEnabled && dynamicLogSubMenu.isDetached }
+            property Binding _bStatus: Binding { target: dynLogStatusBar; property: "checked"; value: dynamicLogSubMenu.hasStatusBar }
+        }
+
+        onObjectAdded: function(index, object) {
+            viewMenu.insertMenu(1 + index, object)
+            Qt.callLater(function() { mainWindow.syncNativeMenuCheckStates(true) })
+        }
+        onObjectRemoved: function(index, object) {
+            viewMenu.removeMenu(object)
+            Qt.callLater(function() { mainWindow.syncNativeMenuCheckStates(true) })
+        }
     }
 
-    Binding {
-        target: statusBarMenuItem
-        property: "checked"
-        value: AppViewModel.statusBarVisible
+    // 动态维护 Window 菜单底部已打开的所有独立窗口列表（点击置前，当前活动窗口前显示对勾）
+    Instantiator {
+        id: openWindowsMenuInstantiator
+        model: openDetachedWindowsModel
+
+        delegate: Platform.MenuItem {
+            id: dynWinItem
+            required property string winKey
+            required property string winTitle
+            objectName: "menuWindowItem_" + winKey
+            text: winTitle
+            checkable: true
+            onTriggered: {
+                const win = mainWindow.detachedWindowRefMap[winKey]
+                if (win) {
+                    AppViewModel.activateWindow(win)
+                }
+            }
+
+            property Binding _bChecked: Binding {
+                target: dynWinItem
+                property: "checked"
+                value: mainWindow.isWindowActive(mainWindow.detachedWindowRefMap[dynWinItem.winKey])
+            }
+        }
+
+        onObjectAdded: function(index, object) {
+            windowMenu.addItem(object)
+        }
+        onObjectRemoved: function(index, object) {
+            windowMenu.removeItem(object)
+        }
     }
 
-    Binding {
-        target: debugPanelMenuItem
-        property: "checked"
-        value: AppViewModel.debugPanelVisible
-    }
+    Binding { target: displaysHideItem; property: "checked"; value: !AppViewModel.leftPanelVisible }
+    Binding { target: displaysSidebarItem; property: "checked"; value: AppViewModel.leftPanelVisible && !leftPanel.detached }
+    Binding { target: displaysWindowItem; property: "checked"; value: AppViewModel.leftPanelVisible && leftPanel.detached }
+    Binding { target: displaysStatusBarItem; property: "checked"; value: leftPanel.statusBarVisible }
+
+    Binding { target: debugHideItem; property: "checked"; value: !AppViewModel.debugPanelVisible }
+    Binding { target: debugSidebarItem; property: "checked"; value: AppViewModel.debugPanelVisible && !probeDrawer.detached }
+    Binding { target: debugWindowItem; property: "checked"; value: AppViewModel.debugPanelVisible && probeDrawer.detached }
+    Binding { target: debugStatusBarItem; property: "checked"; value: probeDrawer.statusBarVisible }
+
+    Binding { target: statusBarMenuItem; property: "checked"; value: AppViewModel.statusBarVisible }
+    Binding { target: mainWindowMenuItem; property: "checked"; value: mainWindow.isWindowActive(mainWindow) }
 
     // 系统原生目录选择器（选定目录后只显示路径，绝不在点击 Play 前预加载）
     Platform.FolderDialog {
@@ -913,6 +1267,7 @@ Window {
         transientParent: mainWindow
         uiDebugActive: mainWindow.uiDebugSecondaryActive
         uiDebugShowLabels: mainWindow.uiDebugShowLabels
+        onVisibleChanged: mainWindow.syncOpenDetachedWindowsModel()
     }
 
     ConfigurationWindow {
@@ -920,6 +1275,7 @@ Window {
         transientParent: mainWindow
         uiDebugActive: mainWindow.uiDebugSecondaryActive
         uiDebugShowLabels: mainWindow.uiDebugShowLabels
+        onVisibleChanged: mainWindow.syncOpenDetachedWindowsModel()
     }
 
     UnsavedChangesWindow {
@@ -1289,7 +1645,7 @@ Window {
                 text: AppViewModel.logDirectory.length > 0
                           ? AppViewModel.logDirectory
                           : "No log directory selected"
-                font.family: Theme.monoFontFamily
+                font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeXs
                 color: AppViewModel.logDirectory.length > 0
                            ? Theme.textPrimary
@@ -1358,7 +1714,7 @@ Window {
                                 logDirDropdown,
                                 true,
                                 AppViewModel.logDirectory,
-                                { monospace: true, maxWidth: 520 }
+                                { monospace: false, maxWidth: 520 }
                             )
                         } else {
                             TooltipBus.hideFor(logDirDropdown)
@@ -1414,17 +1770,25 @@ Window {
         anchors.left: parent.left
         anchors.right: parent.right
 
-        // 左侧可调宽图层边栏
+        // 左侧可调宽显示边栏（DISPLAYS）
         AppPanel {
             id: leftPanel
             objectName: "leftPanel"
-            visible: AppViewModel.leftPanelVisible
+            panelVisible: AppViewModel.leftPanelVisible
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.left: parent.left
             width: mainWindow.leftPanelWidth
-            title: "LAYERS"
+            title: "DISPLAYS"
+            windowTitle: "Displays"
+            detachedDefaultWidth: Math.max(300, mainWindow.leftPanelWidth)
+            detachedDefaultHeight: 620
+            uiDebugActive: mainWindow.uiDebugSecondaryActive
+            uiDebugShowLabels: mainWindow.uiDebugShowLabels
             closeTooltipText: TooltipBus.text("layers.panel_close")
+            onDetachRequested: mainWindow.closePopup()
+            onDetachedChanged: mainWindow.syncOpenDetachedWindowsModel()
+            onPanelVisibleChanged: mainWindow.syncOpenDetachedWindowsModel()
             onCloseRequested: AppViewModel.setLeftPanelVisible(false)
 
             Flickable {
@@ -1471,7 +1835,7 @@ Window {
                             currentValue: AppViewModel.coordFrame
                             statusHint: TooltipBus.text("status.frame_dropdown")
                             externalPopup: true
-                            expanded: mainWindow.popupOpen && mainWindow.activePopupTag === "frame"
+                            expanded: mainWindow.isPopupActive("frame")
                             onToggleRequested: {
                                 mainWindow.openPopup(
                                     "frame",
@@ -1556,7 +1920,12 @@ Window {
                                     font.pixelSize: Theme.fontSizeXs
                                     color: Theme.textSecondary
                                     lineHeight: 1.45
-                                    text: "Yaw   " + AppViewModel.cameraYawDeg.toFixed(1) + "\n"
+                                    text: "Mode  " + (AppViewModel.cameraViewMode === "top_ortho"
+                                                          ? "Top (Ortho)"
+                                                          : (AppViewModel.cameraViewMode === "side_ortho"
+                                                                 ? "Side (Ortho)"
+                                                                 : "Perspective")) + "\n"
+                                        + "Yaw   " + AppViewModel.cameraYawDeg.toFixed(1) + "\n"
                                         + "Pitch " + AppViewModel.cameraPitchDeg.toFixed(1) + "\n"
                                         + "Dist  " + AppViewModel.cameraDistance.toFixed(2) + "\n"
                                         + "Focus "
@@ -1566,12 +1935,6 @@ Window {
                                 }
                             }
                         }
-                    }
-
-                    Rectangle {
-                        width: parent.width
-                        height: 1
-                        color: Theme.borderSubtle
                     }
 
                     // 统一渲染器列表标题行与 + Add（支持 Grid / Axes / Point Cloud / Pose / Log View）
@@ -1605,7 +1968,7 @@ Window {
                             implicitWidth: Theme.controlHeight
                             tooltipText: TooltipBus.text("layers.add_renderer_button")
                             statusHint: TooltipBus.text("status.add_renderer_button")
-                            active: mainWindow.popupOpen && mainWindow.activePopupTag === "add_renderer"
+                            active: mainWindow.isPopupActive("add_renderer")
                             onClicked: {
                                 mainWindow.openPopup(
                                     "add_renderer",
@@ -1679,13 +2042,13 @@ Window {
                                                     AppViewModel.setRendererExpanded(rid, !isExp)
                                                     return
                                                 }
-                                                const pt = headerBar.mapToItem(popupOverlay, mouse.x, mouse.y)
                                                 const canUp = Boolean(modelData.canMoveUp)
                                                 const canDown = Boolean(modelData.canMoveDown)
                                                 mainWindow.openContextMenu(
                                                     "ctx_" + rid,
-                                                    pt.x,
-                                                    pt.y,
+                                                    headerBar,
+                                                    mouse.x,
+                                                    mouse.y,
                                                     [
                                                         {
                                                             id: "toggle_expand",
@@ -1818,6 +2181,37 @@ Window {
                                         readonly property int propRowWidth: parent.width - Theme.spacingSm * 2
                                         readonly property int labelColWidth: 78
 
+                                        // 通用只读属性：Renderer 类型（改名后仍可直观辨识该卡片所属渲染器类型）
+                                        Item {
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Renderer"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.renderer_type_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                objectName: "rendererTypeField"
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                readOnly: true
+                                                showFrame: false
+                                                fontSize: Theme.fontSizeXs
+                                                textColor: Theme.textMuted
+                                                text: modelData.typeName
+                                            }
+                                        }
+
                                         // 通用属性：Name
                                         Item {
                                             width: parent.propRowWidth
@@ -1899,8 +2293,7 @@ Window {
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.gridResolution.toString() + " m"
                                                 externalPopup: true
-                                                expanded: mainWindow.popupOpen &&
-                                                          mainWindow.activePopupTag === ("gres_" + modelData.id)
+                                                expanded: mainWindow.isPopupActive("gres_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
                                                     const opts = ["0.25 m", "0.5 m", "1 m", "2 m"]
@@ -1943,8 +2336,7 @@ Window {
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.gridSubdivisions.toString()
                                                 externalPopup: true
-                                                expanded: mainWindow.popupOpen &&
-                                                          mainWindow.activePopupTag === ("gsub_" + modelData.id)
+                                                expanded: mainWindow.isPopupActive("gsub_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
                                                     const opts = ["2", "4", "5", "10"]
@@ -1987,8 +2379,7 @@ Window {
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.gridMajorCells.toString()
                                                 externalPopup: true
-                                                expanded: mainWindow.popupOpen &&
-                                                          mainWindow.activePopupTag === ("gmaj_" + modelData.id)
+                                                expanded: mainWindow.isPopupActive("gmaj_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
                                                     const opts = ["4", "8", "12", "20"]
@@ -2006,7 +2397,7 @@ Window {
                                             }
                                         }
 
-                                        // ---------- Axes 专用属性 ----------
+                                        // ---------- Axes 专用属性（几何样式 flat/arrow -> 颜色模式 rgb/solid/custom -> 长度/线半径/箭头参数） ----------
                                         Item {
                                             visible: modelData.kind === "axes"
                                             width: parent.propRowWidth
@@ -2016,6 +2407,47 @@ Window {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 text: "Style"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.axes_shape_label")
+                                                }
+                                            }
+
+                                            AppDropdown {
+                                                id: axesShapeDrop
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                currentValue: modelData.shapeStyle
+                                                externalPopup: true
+                                                expanded: mainWindow.isPopupActive("ashape_" + modelData.id)
+                                                onToggleRequested: {
+                                                    const rid = modelData.id
+                                                    const opts = ["flat", "arrow"]
+                                                    mainWindow.openPopup(
+                                                        "ashape_" + rid,
+                                                        axesShapeDrop,
+                                                        mainWindow.buildCheckItems(opts, modelData.shapeStyle, false),
+                                                        function(val) { AppViewModel.setRendererAxesShapeStyle(rid, val) },
+                                                        false,
+                                                        axesShapeDrop.width
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "axes"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Color"
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -2032,8 +2464,7 @@ Window {
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.axesStyle
                                                 externalPopup: true
-                                                expanded: mainWindow.popupOpen &&
-                                                          mainWindow.activePopupTag === ("astyle_" + modelData.id)
+                                                expanded: mainWindow.isPopupActive("astyle_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
                                                     const opts = ["rgb", "solid", "custom"]
@@ -2049,7 +2480,7 @@ Window {
                                             }
                                         }
 
-                                        // Axes 逐轴独立选色（仅 custom 风格显示）
+                                        // Axes 逐轴独立选色（仅 custom 颜色模式显示）
                                         Item {
                                             visible: modelData.kind === "axes" && modelData.axesStyle === "custom"
                                             width: parent.propRowWidth
@@ -2075,8 +2506,7 @@ Window {
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.axisXColor
                                                 externalPopup: true
-                                                expanded: mainWindow.popupOpen &&
-                                                          mainWindow.activePopupTag === ("ax_" + modelData.id)
+                                                expanded: mainWindow.isPopupActive("ax_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
                                                     mainWindow.openPopup(
@@ -2116,8 +2546,7 @@ Window {
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.axisYColor
                                                 externalPopup: true
-                                                expanded: mainWindow.popupOpen &&
-                                                          mainWindow.activePopupTag === ("ay_" + modelData.id)
+                                                expanded: mainWindow.isPopupActive("ay_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
                                                     mainWindow.openPopup(
@@ -2157,8 +2586,7 @@ Window {
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.axisZColor
                                                 externalPopup: true
-                                                expanded: mainWindow.popupOpen &&
-                                                          mainWindow.activePopupTag === ("az_" + modelData.id)
+                                                expanded: mainWindow.isPopupActive("az_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
                                                     mainWindow.openPopup(
@@ -2202,8 +2630,7 @@ Window {
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.topic
                                                 externalPopup: true
-                                                expanded: mainWindow.popupOpen &&
-                                                          mainWindow.activePopupTag === ("topic_" + modelData.id)
+                                                expanded: mainWindow.isPopupActive("topic_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
                                                     const curTopic = modelData.topic
@@ -2231,7 +2658,7 @@ Window {
                                             }
                                         }
 
-                                        // ---------- 点云两级同步配置：1) 唯一 Pose Type（预定义表）；2) Pose Topic（动态 + Custom...） ----------
+                                        // ---------- 点云两级同步配置 + 点云着色模式（solid / colormap） ----------
                                         Item {
                                             visible: modelData.kind === "point_cloud"
                                             width: parent.propRowWidth
@@ -2257,8 +2684,7 @@ Window {
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.syncPoseType
                                                 externalPopup: true
-                                                expanded: mainWindow.popupOpen &&
-                                                          mainWindow.activePopupTag === ("stype_" + modelData.id)
+                                                expanded: mainWindow.isPopupActive("stype_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
                                                     mainWindow.openPopup(
@@ -2303,8 +2729,7 @@ Window {
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.syncPoseTopic
                                                 externalPopup: true
-                                                expanded: mainWindow.popupOpen &&
-                                                          mainWindow.activePopupTag === ("stopic_" + modelData.id)
+                                                expanded: mainWindow.isPopupActive("stopic_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
                                                     const curPoseTopic = modelData.syncPoseTopic
@@ -2336,11 +2761,246 @@ Window {
                                             }
                                         }
 
-                                        // ---------- 通用颜色下拉（Grid / Axes(solid) / PointCloud / Pose） ----------
+                                        Item {
+                                            visible: modelData.kind === "point_cloud"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Mode"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.pc_color_mode_label")
+                                                }
+                                            }
+
+                                            AppDropdown {
+                                                id: pcColorModeDrop
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                currentValue: modelData.colorMode
+                                                externalPopup: true
+                                                expanded: mainWindow.isPopupActive("pcmode_" + modelData.id)
+                                                onToggleRequested: {
+                                                    const rid = modelData.id
+                                                    const opts = ["solid", "colormap"]
+                                                    mainWindow.openPopup(
+                                                        "pcmode_" + rid,
+                                                        pcColorModeDrop,
+                                                        mainWindow.buildCheckItems(opts, modelData.colorMode, false),
+                                                        function(val) { AppViewModel.setRendererColorMode(rid, val) },
+                                                        false,
+                                                        pcColorModeDrop.width
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "point_cloud" &&
+                                                     modelData.colorMode === "colormap"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Channel"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.pc_channel_label")
+                                                }
+                                            }
+
+                                            AppDropdown {
+                                                id: pcChannelDrop
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                currentValue: modelData.colorChannel
+                                                externalPopup: true
+                                                expanded: mainWindow.isPopupActive("pcch_" + modelData.id)
+                                                onToggleRequested: {
+                                                    const rid = modelData.id
+                                                    const opts = ["intensity"]
+                                                    mainWindow.openPopup(
+                                                        "pcch_" + rid,
+                                                        pcChannelDrop,
+                                                        mainWindow.buildCheckItems(opts, modelData.colorChannel, false),
+                                                        function(val) { AppViewModel.setRendererColorChannel(rid, val) },
+                                                        false,
+                                                        pcChannelDrop.width
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "point_cloud" &&
+                                                     modelData.colorMode === "colormap"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Colormap"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.pc_colormap_label")
+                                                }
+                                            }
+
+                                            AppDropdown {
+                                                id: pcColormapDrop
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                currentValue: modelData.colormap
+                                                externalPopup: true
+                                                expanded: mainWindow.isPopupActive("pccmap_" + modelData.id)
+                                                onToggleRequested: {
+                                                    const rid = modelData.id
+                                                    mainWindow.openPopup(
+                                                        "pccmap_" + rid,
+                                                        pcColormapDrop,
+                                                        mainWindow.buildCheckItems(mainWindow.colormapPresets, modelData.colormap, false),
+                                                        function(val) { AppViewModel.setRendererColormap(rid, val) },
+                                                        false,
+                                                        pcColormapDrop.width
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "point_cloud" &&
+                                                     modelData.colorMode === "colormap"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Min"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.pc_min_value_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.minValue)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererColorRange(modelData.id, num, modelData.maxValue)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "point_cloud" &&
+                                                     modelData.colorMode === "colormap"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Max"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.pc_max_value_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.maxValue)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererColorRange(modelData.id, modelData.minValue, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- Pose2D / Pose3D 样式（arrow / ray / robot） ----------
+                                        Item {
+                                            visible: modelData.kind === "pose_2d" ||
+                                                     modelData.kind === "pose_3d"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Style"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.pose_style_label")
+                                                }
+                                            }
+
+                                            AppDropdown {
+                                                id: poseStyleDrop
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                currentValue: modelData.poseStyle
+                                                externalPopup: true
+                                                expanded: mainWindow.isPopupActive("pstyle_" + modelData.id)
+                                                onToggleRequested: {
+                                                    const rid = modelData.id
+                                                    const opts = ["arrow", "ray", "robot"]
+                                                    mainWindow.openPopup(
+                                                        "pstyle_" + rid,
+                                                        poseStyleDrop,
+                                                        mainWindow.buildCheckItems(opts, modelData.poseStyle, false),
+                                                        function(val) { AppViewModel.setRendererPoseStyle(rid, val) },
+                                                        false,
+                                                        poseStyleDrop.width
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- 通用颜色下拉（Grid / Axes(solid) / PointCloud(solid) / Pose） ----------
                                         Item {
                                             visible: modelData.kind === "grid" ||
                                                      (modelData.kind === "axes" && modelData.axesStyle === "solid") ||
-                                                     modelData.kind === "point_cloud" ||
+                                                     (modelData.kind === "point_cloud" && modelData.colorMode === "solid") ||
                                                      modelData.kind === "pose_2d" ||
                                                      modelData.kind === "pose_3d"
                                             width: parent.propRowWidth
@@ -2349,7 +3009,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Color"
+                                                text: (modelData.kind === "axes") ? "Solid Color" : "Color"
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -2366,8 +3026,7 @@ Window {
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.colorName
                                                 externalPopup: true
-                                                expanded: mainWindow.popupOpen &&
-                                                          mainWindow.activePopupTag === ("color_" + modelData.id)
+                                                expanded: mainWindow.isPopupActive("color_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
                                                     mainWindow.openPopup(
@@ -2382,41 +3041,22 @@ Window {
                                             }
                                         }
 
-                                        // ---------- 尺寸/缩放/长度（PointCloud / Pose / Axes） ----------
+                                        // ---------- PointCloud 点尺寸（px） ----------
                                         Item {
-                                            visible: modelData.kind === "point_cloud" ||
-                                                     modelData.kind === "pose_2d" ||
-                                                     modelData.kind === "pose_3d" ||
-                                                     modelData.kind === "axes"
+                                            visible: modelData.kind === "point_cloud"
                                             width: parent.propRowWidth
                                             height: Theme.controlHeight
 
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: {
-                                                    if (modelData.kind === "point_cloud") {
-                                                        return "Point Size"
-                                                    }
-                                                    if (modelData.kind === "axes") {
-                                                        return "Length"
-                                                    }
-                                                    return "Scale"
-                                                }
+                                                text: "Point Size"
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
 
                                                 AppTooltipArea {
-                                                    tooltipText: {
-                                                        if (modelData.kind === "point_cloud") {
-                                                            return TooltipBus.text("layers.point_size_label")
-                                                        }
-                                                        if (modelData.kind === "axes") {
-                                                            return TooltipBus.text("layers.axis_length_label")
-                                                        }
-                                                        return TooltipBus.text("layers.pose_scale_label")
-                                                    }
+                                                    tooltipText: TooltipBus.text("layers.point_size_label")
                                                 }
                                             }
 
@@ -2425,19 +3065,12 @@ Window {
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
-                                                currentValue: modelData.kind === "point_cloud"
-                                                                  ? Math.round(modelData.pointSize).toString()
-                                                                  : modelData.pointSize.toFixed(1)
+                                                currentValue: Math.round(modelData.pointSize).toString()
                                                 externalPopup: true
-                                                expanded: mainWindow.popupOpen &&
-                                                          mainWindow.activePopupTag === ("size_" + modelData.id)
+                                                expanded: mainWindow.isPopupActive("size_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
-                                                    const opts = modelData.kind === "point_cloud"
-                                                                     ? ["2", "3", "4", "6"]
-                                                                     : (modelData.kind === "axes"
-                                                                            ? ["1.0", "2.5", "5.0", "8.0"]
-                                                                            : ["0.8", "1.2", "1.8", "2.4"])
+                                                    const opts = ["2", "3", "4", "6"]
                                                     mainWindow.openPopup(
                                                         "size_" + rid,
                                                         sizeDrop,
@@ -2448,6 +3081,189 @@ Window {
                                                         false,
                                                         sizeDrop.width
                                                     )
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- Axes / Pose 几何尺寸参数（Length / Line Radius / Head Ratio / Head Radius / Circle or Sphere Radius） ----------
+                                        Item {
+                                            visible: modelData.kind === "axes" ||
+                                                     modelData.kind === "pose_2d" ||
+                                                     modelData.kind === "pose_3d"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Length"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: (modelData.kind === "axes")
+                                                                     ? TooltipBus.text("layers.axis_length_label")
+                                                                     : TooltipBus.text("layers.pose_length_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.length)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        if (modelData.kind === "axes") {
+                                                            AppViewModel.setRendererAxisLength(modelData.id, num)
+                                                        } else {
+                                                            AppViewModel.setRendererLength(modelData.id, num)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "axes" ||
+                                                     ((modelData.kind === "pose_2d" || modelData.kind === "pose_3d") &&
+                                                      (modelData.poseStyle === "arrow" || modelData.poseStyle === "ray"))
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Line Radius"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.line_radius_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.lineRadius)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererLineRadius(modelData.id, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: (modelData.kind === "axes" && modelData.shapeStyle === "arrow") ||
+                                                     ((modelData.kind === "pose_2d" || modelData.kind === "pose_3d") &&
+                                                      modelData.poseStyle === "arrow")
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Head Ratio"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.head_ratio_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.headRatio)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererHeadRatio(modelData.id, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: (modelData.kind === "axes" && modelData.shapeStyle === "arrow") ||
+                                                     ((modelData.kind === "pose_2d" || modelData.kind === "pose_3d") &&
+                                                      modelData.poseStyle === "arrow")
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Head Radius"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.head_radius_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.headRadius)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererHeadRadius(modelData.id, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: (modelData.kind === "pose_2d" || modelData.kind === "pose_3d") &&
+                                                     modelData.poseStyle === "ray"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: (modelData.kind === "pose_2d") ? "Circle Radius" : "Sphere Radius"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: (modelData.kind === "pose_2d")
+                                                                     ? TooltipBus.text("layers.origin_circle_radius_label")
+                                                                     : TooltipBus.text("layers.origin_sphere_radius_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.originRadius)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererOriginRadius(modelData.id, num)
+                                                    }
                                                 }
                                             }
                                         }
@@ -2531,6 +3347,7 @@ Window {
                 targetX: AppViewModel.cameraTargetX
                 targetY: AppViewModel.cameraTargetY
                 targetZ: AppViewModel.cameraTargetZ
+                viewMode: AppViewModel.cameraViewMode
 
                 onCameraInteractionRequested: function(yaw, pitch, dist, tx, ty, tz) {
                     AppViewModel.setCamera(yaw, pitch, dist, tx, ty, tz)
@@ -2557,23 +3374,69 @@ Window {
                 color: Theme.isLight ? "#0E8F4B" : "#39E58C"
             }
 
-            // 仅当视角偏离当前工作区已保存视角时在右上角显示 Reset View；保存视角统一走 File -> Save Layout
-            Row {
-                id: viewButtonsRow
+            // 右上角：透视 / 俯视正交 / 侧视正交三个等宽视角浏览按钮贴右边纵向排列
+            Column {
+                id: viewButtonsColumn
+                objectName: "viewButtonsColumn"
                 anchors.top: parent.top
                 anchors.right: parent.right
                 anchors.margins: Theme.spacingSm
                 spacing: Theme.spacingXs
-                visible: AppViewModel.isCameraModified
+
+                readonly property int modeButtonWidth: 56
 
                 AppButton {
-                    id: resetViewButton
-                    objectName: "resetViewButton"
-                    text: "Reset View"
-                    tooltipText: TooltipBus.text("viewport.reset_view_button")
-                    statusHint: TooltipBus.text("status.reset_view_button")
-                    onClicked: AppViewModel.resetCamera()
+                    id: perspViewButton
+                    objectName: "perspViewButton"
+                    text: "Persp"
+                    horizontalPadding: 6
+                    width: viewButtonsColumn.modeButtonWidth
+                    implicitWidth: viewButtonsColumn.modeButtonWidth
+                    active: AppViewModel.cameraViewMode === "perspective"
+                    tooltipText: TooltipBus.text("viewport.persp_view_button")
+                    statusHint: TooltipBus.text("status.persp_view_button")
+                    onClicked: AppViewModel.setCameraViewMode("perspective")
                 }
+
+                AppButton {
+                    id: topViewButton
+                    objectName: "topViewButton"
+                    text: "Top"
+                    horizontalPadding: 6
+                    width: viewButtonsColumn.modeButtonWidth
+                    implicitWidth: viewButtonsColumn.modeButtonWidth
+                    active: AppViewModel.cameraViewMode === "top_ortho"
+                    tooltipText: TooltipBus.text("viewport.top_view_button")
+                    statusHint: TooltipBus.text("status.top_view_button")
+                    onClicked: AppViewModel.setCameraViewMode("top_ortho")
+                }
+
+                AppButton {
+                    id: sideViewButton
+                    objectName: "sideViewButton"
+                    text: "Side"
+                    horizontalPadding: 6
+                    width: viewButtonsColumn.modeButtonWidth
+                    implicitWidth: viewButtonsColumn.modeButtonWidth
+                    active: AppViewModel.cameraViewMode === "side_ortho"
+                    tooltipText: TooltipBus.text("viewport.side_view_button")
+                    statusHint: TooltipBus.text("status.side_view_button")
+                    onClicked: AppViewModel.setCameraViewMode("side_ortho")
+                }
+            }
+
+            // 右下角：仅当发生真实相机移动/旋转/缩放（偏离已保存视角）时显示 Reset View
+            AppButton {
+                id: resetViewButton
+                objectName: "resetViewButton"
+                visible: AppViewModel.isCameraModified
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                anchors.margins: Theme.spacingSm
+                text: "Reset View"
+                tooltipText: TooltipBus.text("viewport.reset_view_button")
+                statusHint: TooltipBus.text("status.reset_view_button")
+                onClicked: AppViewModel.resetCamera()
             }
         }
 
@@ -2623,353 +3486,125 @@ Window {
             }
         }
 
-        // 右侧多停靠容器（LOGS 与 DEBUG & PROBE 可独立打开，同时打开时上下平分）
+        // 右侧多停靠容器（任意多个 Logs 面板与 Debug 面板均支持独立停靠或弹出，所有停靠态面板按数量上下等分）
         Item {
             id: rightDockArea
-            visible: AppViewModel.logPanelVisible || AppViewModel.debugPanelVisible
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.right: parent.right
             width: mainWindow.rightPanelWidth
 
-            readonly property bool bothOpen: AppViewModel.logPanelVisible && AppViewModel.debugPanelVisible
-
-            AppPanel {
-                id: logPanel
-                objectName: "logPanel"
-                visible: AppViewModel.logPanelVisible
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                height: rightDockArea.bothOpen
-                            ? Math.floor((parent.height - 1) * 0.5)
-                            : parent.height
-                title: "LOGS"
-                closeTooltipText: TooltipBus.text("logs.panel_close")
-                onCloseRequested: AppViewModel.closeLogPanel()
-
-                // LOGS 面板首行就近工具栏：Tag 过滤下拉 + Locate 定位图标按钮 + Follow / Show Tag / Rainbow 开关
-                Flow {
-                    id: logToolbar
-                    objectName: "logToolbar"
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.topMargin: Theme.spacingXs
-                    anchors.leftMargin: Theme.spacingXs
-                    anchors.rightMargin: Theme.spacingXs
-                    spacing: 3
-
-                    AppDropdown {
-                        id: logTagFilterDrop
-                        objectName: "logTagFilterDropdown"
-                        implicitWidth: 74
-                        currentValue: AppViewModel.logViewTagFilter
-                        tooltipText: TooltipBus.text("logs.tag_filter_dropdown")
-                        externalPopup: true
-                        expanded: mainWindow.popupOpen &&
-                                  mainWindow.activePopupTag === "logs_panel_tag_filter"
-                        onToggleRequested: {
-                            const rid = AppViewModel.activeLogViewId
-                            if (rid.length === 0) {
-                                return
-                            }
-                            mainWindow.openPopup(
-                                "logs_panel_tag_filter",
-                                logTagFilterDrop,
-                                mainWindow.buildCheckItems(
-                                    AppViewModel.logViewAvailableTags,
-                                    AppViewModel.logViewTagFilter,
-                                    false
-                                ),
-                                function(val) {
-                                    AppViewModel.setRendererTagFilter(rid, val)
-                                },
-                                false,
-                                Math.max(96, logTagFilterDrop.width)
-                            )
-                        }
-                    }
-
-                    // Locate 图标按钮：非 Follow 模式下点击立即定位到当前回放日志位置，Follow 模式下禁用
-                    AppButton {
-                        id: logLocateBtn
-                        objectName: "logLocateButton"
-                        iconSource: ":/ui_icons/locate.png"
-                        iconSize: 15
-                        borderless: true
-                        implicitWidth: Theme.controlHeight
-                        enabledState: !AppViewModel.logViewFollow
-                        tooltipText: TooltipBus.text("logs.locate_button")
-                        statusHint: TooltipBus.text("status.log_locate_button")
-                        onClicked: mainWindow.locateActiveLog()
-                    }
-
-                    AppToggle {
-                        id: logFollowToggle
-                        objectName: "logFollowToggle"
-                        implicitWidth: 66
-                        label: "Follow"
-                        checked: AppViewModel.logViewFollow
-                        tooltipText: TooltipBus.text("logs.follow_toggle")
-                        statusHint: TooltipBus.text("status.log_follow_toggle")
-                        onToggled: function(nextVal) {
-                            const rid = AppViewModel.activeLogViewId
-                            if (rid.length > 0) {
-                                AppViewModel.setRendererFollow(rid, nextVal)
-                            }
-                        }
-                    }
-
-                    AppToggle {
-                        id: logShowTagToggle
-                        objectName: "logShowTagToggle"
-                        implicitWidth: 82
-                        label: "Show Tag"
-                        checked: AppViewModel.logViewShowTag
-                        tooltipText: TooltipBus.text("logs.show_tag_toggle")
-                        onToggled: function(nextVal) {
-                            const rid = AppViewModel.activeLogViewId
-                            if (rid.length > 0) {
-                                AppViewModel.setRendererShowTag(rid, nextVal)
-                            }
-                        }
-                    }
-
-                    // 仅在多 tag 视图（All 或 Tagged）下显示“彩虹色”开关；单 tag 过滤时隐藏并统一普通配色
-                    AppToggle {
-                        id: logRainbowColorsToggle
-                        objectName: "logRainbowColorsToggle"
-                        visible: AppViewModel.logViewTagFilter === "All" ||
-                                 AppViewModel.logViewTagFilter === "Tagged"
-                        implicitWidth: 78
-                        label: "Rainbow"
-                        checked: AppViewModel.logViewRainbowColors
-                        tooltipText: TooltipBus.text("logs.rainbow_toggle")
-                        onToggled: function(nextVal) {
-                            const rid = AppViewModel.activeLogViewId
-                            if (rid.length > 0) {
-                                AppViewModel.setRendererRainbowColors(rid, nextVal)
-                            }
-                        }
+            function countDockedLogs() {
+                void mainWindow.logPanelLayoutRevision
+                let count = 0
+                for (let i = 0; i < logPanelsRepeater.count; ++i) {
+                    const lv = logPanelsRepeater.itemAt(i)
+                    if (lv && lv.isDockedVisible) {
+                        count++
                     }
                 }
+                return count
+            }
 
-                Rectangle {
-                    id: logToolbarDivider
-                    anchors.top: logToolbar.bottom
-                    anchors.topMargin: Theme.spacingXs
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: 1
-                    color: Theme.borderSubtle
-                }
-
-                ListView {
-                    id: logListView
-                    objectName: "logListView"
-                    anchors.top: logToolbarDivider.bottom
-                    anchors.bottom: parent.bottom
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.margins: Theme.spacingXs
-                    anchors.rightMargin: Theme.spacingXs + 6
-                    clip: true
-                    spacing: 2
-                    boundsBehavior: Flickable.StopAtBounds
-                    // Follow 开启时严禁手动拖拽/滚轮滚动；关闭后恢复完全自由滚动
-                    interactive: !AppViewModel.logViewFollow
-                    model: logListModel
-
-                    onHeightChanged: {
-                        if (AppViewModel.logViewFollow) {
-                            Qt.callLater(mainWindow.applyLogFollowScroll)
-                        }
-                    }
-
-                    delegate: Rectangle {
-                        id: logRowRect
-                        objectName: "logRowItem"
-                        required property double tsMs
-                        required property string tag
-                        required property string content
-                        required property bool isCurrent
-
-                        // 仅当过滤视图包含多种 tag（All / Tagged）且 Rainbow Colors 开启时启用彩色区分；单 tag 过滤或关闭彩虹色时统一普通配色
-                        readonly property bool useRainbowColors: AppViewModel.logViewRainbowColors &&
-                                                                 (AppViewModel.logViewTagFilter === "All" ||
-                                                                  AppViewModel.logViewTagFilter === "Tagged")
-                        readonly property bool showTagPill: AppViewModel.logViewShowTag && tag.length > 0
-                        readonly property color neutralTextColor: isCurrent ? Theme.textPrimary : Theme.textSecondary
-                        readonly property color effectiveAccentColor: useRainbowColors
-                                                                          ? mainWindow.resolveLogTagColor(tag)
-                                                                          : neutralTextColor
-                        readonly property bool isHovered: logRowMouse.containsMouse
-                        // 纯文本模式下用等宽空格仅缩进第一行让出胶囊宽度，使换行第 2~10 行直接顶格并原生支持 10 行省略
-                        readonly property int indentSpaces: showTagPill
-                                                                ? Math.max(1, Math.ceil((logTagPill.width + 6) / Math.max(1, logCharMetrics.advanceWidth)))
-                                                                : 0
-                        readonly property string displayLogText: showTagPill
-                                                                     ? (" ".repeat(indentSpaces) + content)
-                                                                     : content
-
-                        width: logListView.width
-                        height: Math.max(
-                            showTagPill ? (logTagPill.height + 4) : 0,
-                            logRowText.implicitHeight + 4
-                        )
-                        radius: Theme.radiusSm
-                        // 当前回放行始终高亮背景；鼠标悬浮时叠加轻微灰色高亮反馈
-                        color: {
-                            if (isCurrent) {
-                                return isHovered ? Theme.accentSoftHover : Theme.accentSoft
-                            }
-                            return isHovered ? Theme.bgHover : "transparent"
-                        }
-
-                        // 悬浮轻微灰显 + 延迟弹出大型可滚动完整内容 Tooltip + 实时状态栏提示；单击拷贝并在行旁弹出带勾选图标的 "Copied"
-                        MouseArea {
-                            id: logRowMouse
-                            objectName: "logRowMouseArea"
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onContainsMouseChanged: {
-                                TooltipBus.handleHover(
-                                    logRowRect,
-                                    containsMouse,
-                                    logRowRect.content,
-                                    {
-                                        interactive: true,
-                                        monospace: true,
-                                        maxWidth: 520,
-                                        maxHeight: 280
-                                    }
-                                )
-                                TooltipBus.setStatusHint(logRowRect, containsMouse, TooltipBus.text("status.log_row"))
-                            }
-                            onClicked: {
-                                AppViewModel.copyToClipboard(logRowRect.content)
-                                TooltipBus.showNotice(logRowRect, "Copied", ":/ui_icons/checked.png", 1200)
-                            }
-                        }
-
-                        Component.onDestruction: {
-                            TooltipBus.hideFor(logRowRect)
-                            TooltipBus.clearStatusHintFor(logRowRect)
-                        }
-
-                        // Show Tag 开启时在日志首行开头绘制胶囊标签（保留原始大小写；颜色联动彩虹色开关；不占后续换行缩进）
-                        Rectangle {
-                            id: logTagPill
-                            objectName: "logTagPill"
-                            z: 2
-                            visible: logRowRect.showTagPill
-                            anchors.left: parent.left
-                            anchors.leftMargin: 5
-                            anchors.top: parent.top
-                            anchors.topMargin: 2
-                            width: Math.min(logTagPillText.implicitWidth + 10,
-                                            Math.max(40, logRowRect.width - 16))
-                            height: Math.max(14, logTagPillText.implicitHeight + 2)
-                            radius: height * 0.5
-                            color: Qt.rgba(
-                                logRowRect.effectiveAccentColor.r,
-                                logRowRect.effectiveAccentColor.g,
-                                logRowRect.effectiveAccentColor.b,
-                                logRowRect.useRainbowColors
-                                    ? (Theme.isLight ? 0.16 : 0.22)
-                                    : (Theme.isLight ? 0.10 : 0.14)
-                            )
-                            border.width: 1
-                            border.color: Qt.rgba(
-                                logRowRect.effectiveAccentColor.r,
-                                logRowRect.effectiveAccentColor.g,
-                                logRowRect.effectiveAccentColor.b,
-                                logRowRect.useRainbowColors
-                                    ? (Theme.isLight ? 0.55 : 0.65)
-                                    : 0.35
-                            )
-
-                            Text {
-                                id: logTagPillText
-                                objectName: "logTagPillText"
-                                anchors.centerIn: parent
-                                width: Math.min(implicitWidth, parent.width - 10)
-                                elide: Text.ElideRight
-                                text: logRowRect.tag
-                                font.family: Theme.monoFontFamily
-                                font.pixelSize: 9
-                                font.weight: Font.DemiBold
-                                color: logRowRect.effectiveAccentColor
-                            }
-                        }
-
-                        // 完整日志正文占满整行宽度：仅首行用等宽空格让出胶囊位置，第 2~10 行顶格显示，超过 10 行以 "..." 省略
-                        Text {
-                            id: logRowText
-                            objectName: "logRowText"
-                            readonly property string plainLogText: logRowRect.content
-                            anchors.left: parent.left
-                            anchors.leftMargin: 5
-                            anchors.right: parent.right
-                            anchors.rightMargin: 3
-                            anchors.top: parent.top
-                            anchors.topMargin: 2
-                            wrapMode: Text.WrapAnywhere
-                            maximumLineCount: 10
-                            elide: Text.ElideRight
-                            font.family: Theme.monoFontFamily
-                            font.pixelSize: 10
-                            color: logRowRect.useRainbowColors
-                                       ? logRowRect.effectiveAccentColor
-                                       : logRowRect.neutralTextColor
-                            textFormat: Text.PlainText
-                            text: logRowRect.displayLogText
-                        }
+            function dockedSlotForLog(repIndex) {
+                void mainWindow.logPanelLayoutRevision
+                let slot = 0
+                for (let i = 0; i < repIndex && i < logPanelsRepeater.count; ++i) {
+                    const lv = logPanelsRepeater.itemAt(i)
+                    if (lv && lv.isDockedVisible) {
+                        slot++
                     }
                 }
+                return slot
+            }
 
-                // Follow 开启时拦截一切滚轮与触控板滚动事件，彻底锁定视野
-                MouseArea {
-                    id: logFollowScrollLock
-                    objectName: "logFollowScrollLock"
-                    anchors.fill: logListView
-                    enabled: AppViewModel.logViewFollow
-                    acceptedButtons: Qt.NoButton
-                    onWheel: function(wheel) {
-                        wheel.accepted = true
+            function firstEnabledLogIndex() {
+                void mainWindow.logPanelLayoutRevision
+                for (let i = 0; i < logViewsListModel.count; ++i) {
+                    if (logViewsListModel.get(i).logEnabled) {
+                        return i
                     }
                 }
+                return 0
+            }
 
-                // 轻量化右侧滚动位置指示条（直观看清滚动条是否在 100% 底部）
-                Rectangle {
-                    visible: logListView.contentHeight > logListView.height
-                    anchors.top: logListView.top
-                    anchors.bottom: logListView.bottom
-                    anchors.right: parent.right
-                    anchors.rightMargin: 2
-                    width: 3
-                    radius: 1
-                    color: Theme.bgBase
+            function slotY(slot, total) {
+                if (total <= 1 || slot <= 0) {
+                    return 0
+                }
+                return Math.floor(rightDockArea.height * slot / total)
+            }
 
-                    Rectangle {
-                        width: parent.width
-                        radius: 1
-                        color: Theme.borderStrong
-                        y: Math.max(0, Math.min(parent.height - height,
-                            logListView.visibleArea.yPosition * parent.height))
-                        height: Math.max(16, logListView.visibleArea.heightRatio * parent.height)
+            function slotHeight(slot, total) {
+                if (total <= 1) {
+                    return rightDockArea.height
+                }
+                const topY = Math.floor(rightDockArea.height * slot / total)
+                const botY = Math.floor(rightDockArea.height * (slot + 1) / total)
+                return Math.max(0, botY - topY)
+            }
+
+            readonly property int dockedLogsCount: countDockedLogs()
+            readonly property int totalDockedCount: dockedLogsCount + (probeDrawer.isDockedVisible ? 1 : 0)
+            visible: totalDockedCount > 0
+
+            Repeater {
+                id: logPanelsRepeater
+                model: logViewsListModel
+
+                delegate: LogPanelView {
+                    required property int index
+                    required property var model
+
+                    readonly property int dockedSlot: rightDockArea.dockedSlotForLog(index)
+
+                    rendererId: model.rendererId
+                    rendererName: model.logName
+                    panelEnabled: model.logEnabled
+                    tagFilter: model.tagFilter
+                    rainbowColors: model.rainbowColors
+                    showTag: model.showTag
+                    follow: model.follow
+                    availableTags: mainWindow.logViewAvailableTagsMap[model.rendererId] || ["All", "Tagged"]
+                    isPrimaryLogPanel: index === rightDockArea.firstEnabledLogIndex()
+                    showTopDivider: dockedSlot > 0
+                    uiDebugActive: mainWindow.uiDebugSecondaryActive
+                    uiDebugShowLabels: mainWindow.uiDebugShowLabels
+                    defaultDetachedWidth: Math.max(420, mainWindow.rightPanelWidth)
+                    popupController: mainWindow
+
+                    x: 0
+                    width: rightDockArea.width
+                    y: isDockedVisible ? rightDockArea.slotY(dockedSlot, rightDockArea.totalDockedCount) : 0
+                    height: isDockedVisible ? rightDockArea.slotHeight(dockedSlot, rightDockArea.totalDockedCount) : 0
+
+                    onIsDockedVisibleChanged: {
+                        mainWindow.logPanelLayoutRevision++
+                        mainWindow.syncOpenDetachedWindowsModel()
+                    }
+                    onDetachedChanged: {
+                        mainWindow.logPanelLayoutRevision++
+                        mainWindow.syncOpenDetachedWindowsModel()
+                        mainWindow.syncNativeMenuCheckStates(true)
+                    }
+                    onStatusBarVisibleChanged: {
+                        mainWindow.logPanelLayoutRevision++
+                        mainWindow.syncNativeMenuCheckStates(true)
+                    }
+                    onPanelEnabledChanged: {
+                        mainWindow.logPanelLayoutRevision++
+                        mainWindow.syncOpenDetachedWindowsModel()
+                        mainWindow.syncNativeMenuCheckStates(true)
                     }
                 }
             }
 
             Rectangle {
-                id: rightMidDivider
-                visible: rightDockArea.bothOpen
-                anchors.top: logPanel.bottom
-                anchors.left: parent.left
-                anchors.right: parent.right
+                id: debugTopDivider
+                visible: probeDrawer.isDockedVisible && rightDockArea.dockedLogsCount > 0
+                x: 0
+                y: rightDockArea.slotY(rightDockArea.dockedLogsCount, rightDockArea.totalDockedCount)
+                width: rightDockArea.width
                 height: 1
                 color: Theme.borderSubtle
             }
@@ -2977,13 +3612,32 @@ Window {
             AppPanel {
                 id: probeDrawer
                 objectName: "debugPanel"
-                visible: AppViewModel.debugPanelVisible
-                anchors.top: rightDockArea.bothOpen ? rightMidDivider.bottom : parent.top
-                anchors.bottom: parent.bottom
-                anchors.left: parent.left
-                anchors.right: parent.right
-                title: "DEBUG & PROBE"
+                panelVisible: AppViewModel.debugPanelVisible
+                x: 0
+                y: rightDockArea.slotY(rightDockArea.dockedLogsCount, rightDockArea.totalDockedCount) +
+                   (debugTopDivider.visible ? 1 : 0)
+                width: rightDockArea.width
+                height: Math.max(
+                    0,
+                    rightDockArea.slotHeight(rightDockArea.dockedLogsCount, rightDockArea.totalDockedCount) -
+                    (debugTopDivider.visible ? 1 : 0)
+                )
+                title: "DEBUG"
+                windowTitle: "Debug"
+                detachedDefaultWidth: Math.max(420, mainWindow.rightPanelWidth)
+                detachedDefaultHeight: 560
+                uiDebugActive: mainWindow.uiDebugSecondaryActive
+                uiDebugShowLabels: mainWindow.uiDebugShowLabels
                 closeTooltipText: TooltipBus.text("debug.panel_close")
+                onDetachRequested: mainWindow.closePopup()
+                onDetachedChanged: {
+                    mainWindow.logPanelLayoutRevision++
+                    mainWindow.syncOpenDetachedWindowsModel()
+                }
+                onPanelVisibleChanged: {
+                    mainWindow.logPanelLayoutRevision++
+                    mainWindow.syncOpenDetachedWindowsModel()
+                }
                 onCloseRequested: AppViewModel.setDebugPanelVisible(false)
 
                 Column {
@@ -2991,81 +3645,76 @@ Window {
                     anchors.margins: Theme.spacingSm
                     spacing: Theme.spacingSm
 
-                    Item {
+                    Flow {
+                        id: debugTabsHeader
                         width: parent.width
-                        height: Theme.controlHeight
+                        spacing: 3
 
-                        Row {
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 3
+                        AppButton {
+                            text: "State"
+                            implicitWidth: 42
+                            horizontalPadding: 5
+                            active: mainWindow.activeInspectorTab === "state"
+                            tooltipText: TooltipBus.text("debug.tab_state")
+                            onClicked: mainWindow.activeInspectorTab = "state"
+                        }
 
-                            AppButton {
-                                text: "State"
-                                implicitWidth: 42
-                                horizontalPadding: 5
-                                active: mainWindow.activeInspectorTab === "state"
-                                tooltipText: TooltipBus.text("debug.tab_state")
-                                onClicked: mainWindow.activeInspectorTab = "state"
-                            }
+                        AppButton {
+                            text: "Snap"
+                            implicitWidth: 40
+                            horizontalPadding: 5
+                            active: mainWindow.activeInspectorTab === "snapshot"
+                            tooltipText: TooltipBus.text("debug.tab_snap")
+                            onClicked: mainWindow.activeInspectorTab = "snapshot"
+                        }
 
-                            AppButton {
-                                text: "Snap"
-                                implicitWidth: 40
-                                horizontalPadding: 5
-                                active: mainWindow.activeInspectorTab === "snapshot"
-                                tooltipText: TooltipBus.text("debug.tab_snap")
-                                onClicked: mainWindow.activeInspectorTab = "snapshot"
-                            }
+                        AppButton {
+                            text: "Buf"
+                            implicitWidth: 34
+                            horizontalPadding: 5
+                            active: mainWindow.activeInspectorTab === "buffer"
+                            tooltipText: TooltipBus.text("debug.tab_buf")
+                            onClicked: mainWindow.activeInspectorTab = "buffer"
+                        }
 
-                            AppButton {
-                                text: "Buf"
-                                implicitWidth: 34
-                                horizontalPadding: 5
-                                active: mainWindow.activeInspectorTab === "buffer"
-                                tooltipText: TooltipBus.text("debug.tab_buf")
-                                onClicked: mainWindow.activeInspectorTab = "buffer"
-                            }
+                        AppButton {
+                            objectName: "debugTabMemory"
+                            text: "Mem"
+                            implicitWidth: 38
+                            horizontalPadding: 5
+                            active: mainWindow.activeInspectorTab === "memory"
+                            tooltipText: TooltipBus.text("debug.tab_mem")
+                            onClicked: mainWindow.activeInspectorTab = "memory"
+                        }
 
-                            AppButton {
-                                objectName: "debugTabMemory"
-                                text: "Mem"
-                                implicitWidth: 38
-                                horizontalPadding: 5
-                                active: mainWindow.activeInspectorTab === "memory"
-                                tooltipText: TooltipBus.text("debug.tab_mem")
-                                onClicked: mainWindow.activeInspectorTab = "memory"
-                            }
+                        AppButton {
+                            text: "Trace"
+                            implicitWidth: 42
+                            horizontalPadding: 5
+                            active: mainWindow.activeInspectorTab === "trace"
+                            tooltipText: TooltipBus.text("debug.tab_trace")
+                            onClicked: mainWindow.activeInspectorTab = "trace"
+                        }
 
-                            AppButton {
-                                text: "Trace"
-                                implicitWidth: 42
-                                horizontalPadding: 5
-                                active: mainWindow.activeInspectorTab === "trace"
-                                tooltipText: TooltipBus.text("debug.tab_trace")
-                                onClicked: mainWindow.activeInspectorTab = "trace"
-                            }
+                        AppButton {
+                            text: "API"
+                            implicitWidth: 32
+                            horizontalPadding: 5
+                            active: mainWindow.activeInspectorTab === "api"
+                            tooltipText: TooltipBus.text("debug.tab_api")
+                            onClicked: mainWindow.activeInspectorTab = "api"
+                        }
 
-                            AppButton {
-                                text: "API"
-                                implicitWidth: 32
-                                horizontalPadding: 5
-                                active: mainWindow.activeInspectorTab === "api"
-                                tooltipText: TooltipBus.text("debug.tab_api")
-                                onClicked: mainWindow.activeInspectorTab = "api"
-                            }
-
-                            AppButton {
-                                objectName: "debugTabUi"
-                                text: "UI"
-                                implicitWidth: 30
-                                horizontalPadding: 5
-                                active: mainWindow.activeInspectorTab === "ui"
-                                tooltipText: TooltipBus.text("debug.tab_ui")
-                                onClicked: {
-                                    mainWindow.activeInspectorTab = "ui"
-                                    mainWindow.refreshUiDebugFrames()
-                                }
+                        AppButton {
+                            objectName: "debugTabUi"
+                            text: "UI"
+                            implicitWidth: 30
+                            horizontalPadding: 5
+                            active: mainWindow.activeInspectorTab === "ui"
+                            tooltipText: TooltipBus.text("debug.tab_ui")
+                            onClicked: {
+                                mainWindow.activeInspectorTab = "ui"
+                                mainWindow.refreshUiDebugFrames()
                             }
                         }
                     }
@@ -3080,7 +3729,7 @@ Window {
                     Column {
                         visible: mainWindow.activeInspectorTab === "ui"
                         width: parent.width
-                        height: parent.height - Theme.controlHeight - Theme.spacingSm * 2 - 1
+                        height: parent.height - debugTabsHeader.height - Theme.spacingSm * 2 - 1
                         spacing: Theme.spacingXs
 
                         Item {
@@ -3220,16 +3869,37 @@ Window {
                         }
                     }
 
-                    // 内存与队列调试标签页：同屏展示待分发队列、当前快照仓库各类型消息计数与去重总内存占用
+                    // 内存与队列调试标签页：仅当 Debug 面板可见且处于 Mem 标签页时才惰性求值一次 memoryStatsModel
                     Flickable {
                         id: memoryDebugView
                         objectName: "memoryDebugView"
                         visible: mainWindow.activeInspectorTab === "memory"
                         width: parent.width
-                        height: parent.height - Theme.controlHeight - Theme.spacingSm * 2 - 1
+                        height: parent.height - debugTabsHeader.height - Theme.spacingSm * 2 - 1
                         contentWidth: width
                         contentHeight: memoryDebugCol.implicitHeight
                         clip: true
+
+                        readonly property var emptyMemStats: ({
+                            feedMode: "",
+                            simSpeed: "",
+                            totalEstimatedText: "0 B",
+                            dedupPayloadText: "0 B",
+                            overheadText: "0 B",
+                            uniquePayloads: 0,
+                            totalRefs: 0,
+                            sharedRefs: 0,
+                            stagingTotalRecords: 0,
+                            stagingBytesText: "0 B",
+                            stagingTracks: [],
+                            snapshotTotalRecords: 0,
+                            snapshotBytesText: "0 B",
+                            snapshotTracks: []
+                        })
+                        readonly property var memStats: (AppViewModel.debugPanelVisible &&
+                                                         mainWindow.activeInspectorTab === "memory")
+                                                            ? AppViewModel.memoryStatsModel
+                                                            : emptyMemStats
 
                         Column {
                             id: memoryDebugCol
@@ -3262,27 +3932,27 @@ Window {
                                     }
 
                                     Text {
-                                        text: "Total: " + AppViewModel.memoryStatsModel.totalEstimatedText +
-                                              "  (Payloads: " + AppViewModel.memoryStatsModel.dedupPayloadText +
-                                              ", Meta: " + AppViewModel.memoryStatsModel.overheadText + ")"
+                                        text: "Total: " + memoryDebugView.memStats.totalEstimatedText +
+                                              "  (Payloads: " + memoryDebugView.memStats.dedupPayloadText +
+                                              ", Meta: " + memoryDebugView.memStats.overheadText + ")"
                                         font.family: Theme.monoFontFamily
                                         font.pixelSize: 10
                                         color: Theme.accent
                                     }
 
                                     Text {
-                                        text: "Payloads: " + AppViewModel.memoryStatsModel.uniquePayloads +
-                                              " unique  /  " + AppViewModel.memoryStatsModel.totalRefs +
-                                              " refs  (shared: " + AppViewModel.memoryStatsModel.sharedRefs + ")"
+                                        text: "Payloads: " + memoryDebugView.memStats.uniquePayloads +
+                                              " unique  /  " + memoryDebugView.memStats.totalRefs +
+                                              " refs  (shared: " + memoryDebugView.memStats.sharedRefs + ")"
                                         font.family: Theme.monoFontFamily
                                         font.pixelSize: 10
                                         color: Theme.textSecondary
                                     }
 
                                     Text {
-                                        text: "Feed Mode: " + AppViewModel.memoryStatsModel.feedMode +
-                                              (AppViewModel.memoryStatsModel.feedMode === "Fixed Speed"
-                                                   ? (" (" + AppViewModel.memoryStatsModel.simSpeed + ")")
+                                        text: "Feed Mode: " + memoryDebugView.memStats.feedMode +
+                                              (memoryDebugView.memStats.feedMode === "Fixed Speed"
+                                                   ? (" (" + memoryDebugView.memStats.simSpeed + ")")
                                                    : "")
                                         font.family: Theme.monoFontFamily
                                         font.pixelSize: 10
@@ -3325,8 +3995,8 @@ Window {
                                         Text {
                                             anchors.right: parent.right
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: AppViewModel.memoryStatsModel.stagingTotalRecords +
-                                                  " msgs  ·  " + AppViewModel.memoryStatsModel.stagingBytesText
+                                            text: memoryDebugView.memStats.stagingTotalRecords +
+                                                  " msgs  ·  " + memoryDebugView.memStats.stagingBytesText
                                             font.family: Theme.monoFontFamily
                                             font.pixelSize: 10
                                             color: Theme.textSecondary
@@ -3334,7 +4004,7 @@ Window {
                                     }
 
                                     Repeater {
-                                        model: AppViewModel.memoryStatsModel.stagingTracks
+                                        model: memoryDebugView.memStats.stagingTracks
 
                                         Item {
                                             required property var modelData
@@ -3366,8 +4036,8 @@ Window {
                                     }
 
                                     Text {
-                                        visible: !AppViewModel.memoryStatsModel.stagingTracks ||
-                                                 AppViewModel.memoryStatsModel.stagingTracks.length === 0
+                                        visible: !memoryDebugView.memStats.stagingTracks ||
+                                                 memoryDebugView.memStats.stagingTracks.length === 0
                                         text: "(empty)"
                                         font.family: Theme.monoFontFamily
                                         font.pixelSize: 10
@@ -3410,8 +4080,8 @@ Window {
                                         Text {
                                             anchors.right: parent.right
                                             anchors.verticalCenter: parent.verticalCenter
-                                            text: AppViewModel.memoryStatsModel.snapshotTotalRecords +
-                                                  " msgs  ·  " + AppViewModel.memoryStatsModel.snapshotBytesText
+                                            text: memoryDebugView.memStats.snapshotTotalRecords +
+                                                  " msgs  ·  " + memoryDebugView.memStats.snapshotBytesText
                                             font.family: Theme.monoFontFamily
                                             font.pixelSize: 10
                                             color: Theme.textSecondary
@@ -3419,7 +4089,7 @@ Window {
                                     }
 
                                     Repeater {
-                                        model: AppViewModel.memoryStatsModel.snapshotTracks
+                                        model: memoryDebugView.memStats.snapshotTracks
 
                                         Item {
                                             required property var modelData
@@ -3451,8 +4121,8 @@ Window {
                                     }
 
                                     Text {
-                                        visible: !AppViewModel.memoryStatsModel.snapshotTracks ||
-                                                 AppViewModel.memoryStatsModel.snapshotTracks.length === 0
+                                        visible: !memoryDebugView.memStats.snapshotTracks ||
+                                                 memoryDebugView.memStats.snapshotTracks.length === 0
                                         text: "(empty)"
                                         font.family: Theme.monoFontFamily
                                         font.pixelSize: 10
@@ -3467,7 +4137,7 @@ Window {
                         visible: mainWindow.activeInspectorTab !== "ui" &&
                                  mainWindow.activeInspectorTab !== "memory"
                         width: parent.width
-                        height: parent.height - Theme.controlHeight - Theme.spacingSm * 2 - 1
+                        height: parent.height - debugTabsHeader.height - Theme.spacingSm * 2 - 1
                         spacing: Theme.spacingXs
 
                         // Trace 标签页专属内部操作行（与 UI 标签页的 Select All / Deselect All 同级）
@@ -3511,6 +4181,11 @@ Window {
                                 font.pixelSize: Theme.fontSizeXs
                                 color: Theme.textSecondary
                                 text: {
+                                    if (!AppViewModel.debugPanelVisible ||
+                                        mainWindow.activeInspectorTab === "ui" ||
+                                        mainWindow.activeInspectorTab === "memory") {
+                                        return ""
+                                    }
                                     if (mainWindow.activeInspectorTab === "snapshot") {
                                         return AppViewModel.snapshotProbeJson
                                     }

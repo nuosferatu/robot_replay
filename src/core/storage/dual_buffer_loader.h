@@ -27,10 +27,10 @@ struct LoadSessionOptions {
 
 // 双层滑动重排 Buffer 配置参数
 struct DualBufferConfig {
-    size_t front_window_capacity = 64;   // 前台小容量重排窗口大小（条数）
+    size_t front_window_capacity = 256;  // 前台小容量重排窗口大小（条数）
     double flush_ratio = 0.8;            // 每次推出前 80% 已排序安全数据，保留尾部 20% 吸收后续轻微乱序
-    size_t read_batch_per_file = 12;     // 每轮从单个文件读取的记录数
-    int64_t throttle_delay_ms = 8;       // 可选温和节流，方便在 UI 中直观观察边加载边播放效果（测试可设 0）
+    size_t read_batch_per_file = 64;     // 每轮从单个文件批量预读的记录数
+    int64_t throttle_delay_ms = 0;       // 后台加载节流间隔（默认 0ms 全速按时间前沿对齐读取）
 };
 
 // 双层 Buffer 运行态统计探针数据

@@ -22,8 +22,8 @@ namespace robot_replay {
 
 namespace {
 
-constexpr int PLAYBACK_TICK_INTERVAL_MS = 20;
-constexpr size_t MAX_VISIBLE_LOGS_IN_PANEL = 2000;
+constexpr int PLAYBACK_TICK_INTERVAL_MS = 100;
+constexpr size_t MAX_VISIBLE_LOGS_IN_PANEL = 20;
 
 QStringList MergeUnique(QStringList base, const QString& must_include) {
     if (!must_include.isEmpty() && !base.contains(must_include)) {
@@ -123,9 +123,17 @@ AppViewModel::AppViewModel(AppController& controller,
     ApplyPlatformThemeMode(applied_theme_mode_);
     system_is_dark_ = IsPlatformDarkTheme();
 
-    if (qGuiApp != nullptr && qGuiApp->styleHints() != nullptr) {
-        connect(qGuiApp->styleHints(), &QStyleHints::colorSchemeChanged, this, [this]() {
-            RefreshSystemTheme();
+    if (qGuiApp != nullptr) {
+        if (qGuiApp->styleHints() != nullptr) {
+            connect(qGuiApp->styleHints(), &QStyleHints::colorSchemeChanged, this, [this]() {
+                RefreshSystemTheme();
+            });
+        }
+        connect(qGuiApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow* win) {
+            if (win != nullptr && win->isVisible()) {
+                last_active_window_ = win;
+                emit activeAppWindowChanged();
+            }
         });
     }
 
@@ -482,6 +490,10 @@ double AppViewModel::CameraTargetZ() const {
     return controller_.GetState().camera.target_z;
 }
 
+QString AppViewModel::CameraViewMode() const {
+    return QString::fromStdString(CameraViewModeToString(controller_.GetState().camera.view_mode));
+}
+
 bool AppViewModel::IsCameraModified() const {
     return controller_.GetState().IsCameraModified();
 }
@@ -570,6 +582,10 @@ QVariantList AppViewModel::RenderersModel() const {
         QVariantMap item;
         item.insert(QStringLiteral("id"), QString::fromStdString(r->id));
         item.insert(QStringLiteral("kind"), QString::fromStdString(RendererKindToString(r->Kind())));
+        item.insert(
+            QStringLiteral("typeName"),
+            QString::fromStdString(DefaultDisplayNameForRenderer(r->Kind()))
+        );
         item.insert(QStringLiteral("name"), QString::fromStdString(r->name));
         item.insert(QStringLiteral("enabled"), r->enabled);
         item.insert(QStringLiteral("expanded"), r->expanded);
@@ -579,15 +595,27 @@ QVariantList AppViewModel::RenderersModel() const {
         item.insert(QStringLiteral("topic"), QStringLiteral("None"));
         item.insert(QStringLiteral("syncPoseType"), QStringLiteral("None"));
         item.insert(QStringLiteral("syncPoseTopic"), QStringLiteral("None"));
+        item.insert(QStringLiteral("colorMode"), QStringLiteral("solid"));
         item.insert(QStringLiteral("colorName"), QStringLiteral("cyan"));
+        item.insert(QStringLiteral("colorChannel"), QStringLiteral("intensity"));
+        item.insert(QStringLiteral("colormap"), QStringLiteral("jet"));
+        item.insert(QStringLiteral("minValue"), 0.0);
+        item.insert(QStringLiteral("maxValue"), 1.0);
         item.insert(QStringLiteral("pointSize"), 1.0);
         item.insert(QStringLiteral("gridResolution"), 1.0);
         item.insert(QStringLiteral("gridSubdivisions"), 5);
         item.insert(QStringLiteral("gridMajorCells"), 8);
+        item.insert(QStringLiteral("shapeStyle"), QStringLiteral("flat"));
         item.insert(QStringLiteral("axesStyle"), QStringLiteral("rgb"));
         item.insert(QStringLiteral("axisXColor"), QStringLiteral("red"));
         item.insert(QStringLiteral("axisYColor"), QStringLiteral("green"));
         item.insert(QStringLiteral("axisZColor"), QStringLiteral("blue"));
+        item.insert(QStringLiteral("poseStyle"), QStringLiteral("arrow"));
+        item.insert(QStringLiteral("length"), 1.2);
+        item.insert(QStringLiteral("lineRadius"), 0.03);
+        item.insert(QStringLiteral("headRatio"), 0.2);
+        item.insert(QStringLiteral("headRadius"), 0.08);
+        item.insert(QStringLiteral("originRadius"), 0.12);
         item.insert(QStringLiteral("tagFilter"), QStringLiteral("All"));
         item.insert(QStringLiteral("availableTags"), QStringList{QStringLiteral("All"), QStringLiteral("Tagged")});
         item.insert(QStringLiteral("rainbowColors"), true);
@@ -604,12 +632,17 @@ QVariantList AppViewModel::RenderersModel() const {
             item.insert(QStringLiteral("gridSubdivisions"), grid->grid_subdivisions);
             item.insert(QStringLiteral("gridMajorCells"), grid->grid_major_cells);
         } else if (const auto* axes = dynamic_cast<const AxesRendererConfig*>(r.get())) {
+            item.insert(QStringLiteral("shapeStyle"), QString::fromStdString(axes->shape_style));
             item.insert(QStringLiteral("axesStyle"), QString::fromStdString(axes->axes_style));
             item.insert(QStringLiteral("colorName"), QString::fromStdString(axes->color_name));
             item.insert(QStringLiteral("axisXColor"), QString::fromStdString(axes->axis_x_color));
             item.insert(QStringLiteral("axisYColor"), QString::fromStdString(axes->axis_y_color));
             item.insert(QStringLiteral("axisZColor"), QString::fromStdString(axes->axis_z_color));
+            item.insert(QStringLiteral("length"), static_cast<double>(axes->axis_length));
             item.insert(QStringLiteral("pointSize"), static_cast<double>(axes->axis_length));
+            item.insert(QStringLiteral("lineRadius"), static_cast<double>(axes->line_radius));
+            item.insert(QStringLiteral("headRatio"), static_cast<double>(axes->head_ratio));
+            item.insert(QStringLiteral("headRadius"), static_cast<double>(axes->head_radius));
         } else if (const auto* pc = dynamic_cast<const PointCloudRendererConfig*>(r.get())) {
             item.insert(
                 QStringLiteral("topic"),
@@ -625,7 +658,12 @@ QVariantList AppViewModel::RenderersModel() const {
                 pc->sync_pose_topic.empty() ? QStringLiteral("None")
                                             : QString::fromStdString(pc->sync_pose_topic)
             );
+            item.insert(QStringLiteral("colorMode"), QString::fromStdString(pc->color_mode));
             item.insert(QStringLiteral("colorName"), QString::fromStdString(pc->color_name));
+            item.insert(QStringLiteral("colorChannel"), QString::fromStdString(pc->color_channel));
+            item.insert(QStringLiteral("colormap"), QString::fromStdString(pc->colormap));
+            item.insert(QStringLiteral("minValue"), static_cast<double>(pc->min_value));
+            item.insert(QStringLiteral("maxValue"), static_cast<double>(pc->max_value));
             item.insert(QStringLiteral("pointSize"), static_cast<double>(pc->point_size));
 
             avail_topics.append(QStringLiteral("None"));
@@ -657,8 +695,14 @@ QVariantList AppViewModel::RenderersModel() const {
                 QStringLiteral("topic"),
                 pose2d->topic.empty() ? QStringLiteral("None") : QString::fromStdString(pose2d->topic)
             );
+            item.insert(QStringLiteral("poseStyle"), QString::fromStdString(pose2d->pose_style));
             item.insert(QStringLiteral("colorName"), QString::fromStdString(pose2d->color_name));
-            item.insert(QStringLiteral("pointSize"), static_cast<double>(pose2d->arrow_scale));
+            item.insert(QStringLiteral("length"), static_cast<double>(pose2d->length));
+            item.insert(QStringLiteral("pointSize"), static_cast<double>(pose2d->length));
+            item.insert(QStringLiteral("lineRadius"), static_cast<double>(pose2d->line_radius));
+            item.insert(QStringLiteral("headRatio"), static_cast<double>(pose2d->head_ratio));
+            item.insert(QStringLiteral("headRadius"), static_cast<double>(pose2d->head_radius));
+            item.insert(QStringLiteral("originRadius"), static_cast<double>(pose2d->origin_radius));
 
             avail_topics.append(QStringLiteral("None"));
             for (const auto& t : store.ListTopicsByType(DataType::Pose2D)) {
@@ -672,8 +716,14 @@ QVariantList AppViewModel::RenderersModel() const {
                 QStringLiteral("topic"),
                 pose3d->topic.empty() ? QStringLiteral("None") : QString::fromStdString(pose3d->topic)
             );
+            item.insert(QStringLiteral("poseStyle"), QString::fromStdString(pose3d->pose_style));
             item.insert(QStringLiteral("colorName"), QString::fromStdString(pose3d->color_name));
-            item.insert(QStringLiteral("pointSize"), static_cast<double>(pose3d->arrow_scale));
+            item.insert(QStringLiteral("length"), static_cast<double>(pose3d->length));
+            item.insert(QStringLiteral("pointSize"), static_cast<double>(pose3d->length));
+            item.insert(QStringLiteral("lineRadius"), static_cast<double>(pose3d->line_radius));
+            item.insert(QStringLiteral("headRatio"), static_cast<double>(pose3d->head_ratio));
+            item.insert(QStringLiteral("headRadius"), static_cast<double>(pose3d->head_radius));
+            item.insert(QStringLiteral("originRadius"), static_cast<double>(pose3d->origin_radius));
 
             avail_topics.append(QStringLiteral("None"));
             for (const auto& t : store.ListTopicsByType(DataType::Pose3D)) {
@@ -734,45 +784,51 @@ QVariantList AppViewModel::RenderersModel() const {
     return list;
 }
 
-QVariantList AppViewModel::VisibleLogsModel() const {
-    QVariantList list;
-    const auto& pb = controller_.Playback().GetState();
-    if (!pb.has_data) {
-        return list;
-    }
-
-    // 找到首个启用的 LogView 渲染器所绑定的 Topic 与 Tag Filter
-    std::string active_log_topic;
-    std::string active_tag_filter = "All";
-    for (const auto& r : controller_.GetState().renderers) {
-        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
-        if (log_cfg != nullptr && log_cfg->enabled && !log_cfg->topic.empty()) {
-            active_log_topic = log_cfg->topic;
-            active_tag_filter = log_cfg->tag_filter.empty() ? "All" : log_cfg->tag_filter;
-            break;
+QStringList AppViewModel::BuildAvailableTagsForConfig(const LogViewRendererConfig& log_cfg) const {
+    QStringList avail_tags{QStringLiteral("All"), QStringLiteral("Tagged")};
+    const auto& pb_state = controller_.Playback().GetState();
+    if (pb_state.has_data && !log_cfg.topic.empty() &&
+        (pb_state.max_viewed_ts_ms > 0 || pb_state.current_ts_ms > 0)) {
+        const int64_t upper_ts = std::max(pb_state.current_ts_ms, pb_state.max_viewed_ts_ms);
+        for (const auto& t : controller_.Playback().Store().ListLogTagsUpTo(log_cfg.topic, upper_ts)) {
+            avail_tags.append(QString::fromStdString(t));
         }
     }
-    if (active_log_topic.empty()) {
+    const QString cur_tag =
+        log_cfg.tag_filter.empty() ? QStringLiteral("All")
+                                   : QString::fromStdString(log_cfg.tag_filter);
+    if (cur_tag != QStringLiteral("All") && cur_tag != QStringLiteral("Tagged") &&
+        !avail_tags.contains(cur_tag)) {
+        avail_tags.append(cur_tag);
+    }
+    return avail_tags;
+}
+
+QVariantList AppViewModel::BuildVisibleLogsForConfig(const LogViewRendererConfig& log_cfg) const {
+    QVariantList list;
+    const auto& pb = controller_.Playback().GetState();
+    if (!pb.has_data || !log_cfg.enabled || log_cfg.topic.empty()) {
         return list;
     }
 
-    // 严格按回放游标实际到达过的最远时间（max_viewed_ts_ms）刷出日志，并零拷贝应用 tag 过滤：
-    // - 不受后台加载进度与 Mode 2 后台模拟进度提前推高影响；
-    // - 往前回放或倒退时不删除已刷出的日志；
-    // - 单 tag 过滤模式下，若当前回放时刻的日志不是该 tag，则该时刻不高亮任何行（不做 decay 回退）。
     if (pb.max_viewed_ts_ms <= 0 && pb.current_ts_ms <= 0) {
         return list;
     }
+    const std::string tag_filter = log_cfg.tag_filter.empty() ? "All" : log_cfg.tag_filter;
     const int64_t upper_ts = std::max(pb.current_ts_ms, pb.max_viewed_ts_ms);
-    const auto logs = controller_.Playback().Store().QueryLogsUpTo(
-        active_log_topic, upper_ts, MAX_VISIBLE_LOGS_IN_PANEL, active_tag_filter);
+    auto logs = controller_.Playback().Store().QueryLogsUpTo(
+        log_cfg.topic, upper_ts, MAX_VISIBLE_LOGS_IN_PANEL, tag_filter);
+    // 定长 20 条环形窗口：正常前向回放或窗口内回退时保留原窗口；若回跳到早于当前 20 条起点的时间，则以当前时刻重锚定 20 条窗口
+    if (!logs.empty() && pb.current_ts_ms < logs.front().data_ts_ms) {
+        logs = controller_.Playback().Store().QueryLogsUpTo(
+            log_cfg.topic, pb.current_ts_ms, MAX_VISIBLE_LOGS_IN_PANEL, tag_filter);
+    }
 
-    // 读取当前回放帧快照中该日志 Topic 命中的 TopicSlice 时间戳，用于高亮聚焦当前回放日志行
     bool has_matched_slice = false;
     int64_t matched_slice_ts = 0;
     const WorldSnapshot& snap = controller_.Playback().GetCurrentSnapshot();
     if (snap.valid) {
-        const TopicSlice* slice = snap.FindTopic(DataType::TextLog, active_log_topic);
+        const TopicSlice* slice = snap.FindTopic(DataType::TextLog, log_cfg.topic);
         if (slice != nullptr && !slice->expired_by_decay && !slice->records_at_ts.empty()) {
             has_matched_slice = true;
             matched_slice_ts = slice->matched_ts_ms;
@@ -802,6 +858,58 @@ QVariantList AppViewModel::VisibleLogsModel() const {
     }
 
     return list;
+}
+
+QVariantList AppViewModel::LogViewsModel() const {
+    QVariantList list;
+    for (const auto& r : controller_.GetState().renderers) {
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg == nullptr) {
+            continue;
+        }
+        const QString name = QString::fromStdString(log_cfg->name);
+        const QString cur_tag =
+            log_cfg->tag_filter.empty() ? QStringLiteral("All")
+                                        : QString::fromStdString(log_cfg->tag_filter);
+        QVariantMap entry;
+        entry.insert(QStringLiteral("rendererId"), QString::fromStdString(log_cfg->id));
+        entry.insert(QStringLiteral("name"), name);
+        entry.insert(QStringLiteral("windowTitle"), QStringLiteral("Logs - ") + name);
+        entry.insert(QStringLiteral("panelTitle"), QStringLiteral("LOGS - ") + name);
+        entry.insert(QStringLiteral("enabled"), log_cfg->enabled);
+        entry.insert(
+            QStringLiteral("topic"),
+            log_cfg->topic.empty() ? QStringLiteral("None") : QString::fromStdString(log_cfg->topic)
+        );
+        entry.insert(QStringLiteral("tagFilter"), cur_tag);
+        entry.insert(QStringLiteral("availableTags"), BuildAvailableTagsForConfig(*log_cfg));
+        entry.insert(QStringLiteral("rainbowColors"), log_cfg->rainbow_colors);
+        entry.insert(QStringLiteral("showTag"), log_cfg->show_tag);
+        entry.insert(QStringLiteral("follow"), log_cfg->follow);
+        list.append(entry);
+    }
+    return list;
+}
+
+QVariantList AppViewModel::visibleLogsFor(const QString& renderer_id) const {
+    const std::string target_id = renderer_id.toStdString();
+    for (const auto& r : controller_.GetState().renderers) {
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg != nullptr && log_cfg->id == target_id) {
+            return BuildVisibleLogsForConfig(*log_cfg);
+        }
+    }
+    return {};
+}
+
+QVariantList AppViewModel::VisibleLogsModel() const {
+    for (const auto& r : controller_.GetState().renderers) {
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg != nullptr && log_cfg->enabled && !log_cfg->topic.empty()) {
+            return BuildVisibleLogsForConfig(*log_cfg);
+        }
+    }
+    return {};
 }
 
 QString AppViewModel::ActiveLogViewId() const {
@@ -1048,6 +1156,12 @@ void AppViewModel::clearTrace() {
     controller_.ExecuteCommand("system.clear_trace");
 }
 
+void AppViewModel::setCameraViewMode(const QString& mode) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("view_mode", mode.toStdString());
+    controller_.ExecuteCommand("viewport.set_view_mode", args);
+}
+
 void AppViewModel::setCamera(double yaw_deg,
                              double pitch_deg,
                              double distance,
@@ -1069,8 +1183,119 @@ QString AppViewModel::queryProbeJson(const QString& probe_name) const {
     return QString::fromStdString(result.ToJson().ToJsonString(true, 2));
 }
 
+QWindow* AppViewModel::ActiveAppWindow() const {
+    if (qGuiApp != nullptr && qGuiApp->focusWindow() != nullptr &&
+        qGuiApp->focusWindow()->isVisible()) {
+        return qGuiApp->focusWindow();
+    }
+    if (last_active_window_ != nullptr && last_active_window_->isVisible()) {
+        return last_active_window_;
+    }
+    return nullptr;
+}
+
+QWindow* AppViewModel::ResolveTargetWindow(QWindow* fallback_window) const {
+    if (QWindow* active = ActiveAppWindow()) {
+        return active;
+    }
+    return fallback_window;
+}
+
 void AppViewModel::configureWindow(QWindow* window, bool only_close_button) const {
     ConfigureNativeWindow(window, only_close_button);
+}
+
+void AppViewModel::registerFloatingWindowTitlebarMenu(QWindow* window, QObject* panel_target) {
+    if (window == nullptr || panel_target == nullptr) {
+        return;
+    }
+    QPointer<QObject> target_guard(panel_target);
+    QObject::connect(
+        window,
+        &QObject::destroyed,
+        this,
+        [window]() { UnregisterFloatingWindowTitlebarMenu(window); },
+        Qt::UniqueConnection);
+    RegisterFloatingWindowTitlebarMenu(window, [target_guard]() {
+        if (!target_guard.isNull()) {
+            QMetaObject::invokeMethod(target_guard.data(), "dockToSidebar", Qt::QueuedConnection);
+        }
+    });
+}
+
+void AppViewModel::unregisterFloatingWindowTitlebarMenu(QWindow* window) {
+    UnregisterFloatingWindowTitlebarMenu(window);
+}
+
+QStringList AppViewModel::floatingWindowTitlebarMenuItems(QWindow* window) const {
+    return GetFloatingWindowTitlebarMenuItems(window);
+}
+
+bool AppViewModel::triggerFloatingWindowTitlebarDock(QWindow* window) {
+    return TriggerFloatingWindowTitlebarDockAction(window);
+}
+
+void AppViewModel::syncNativeViewLogMenus(const QVariantList& states) const {
+    std::vector<ViewLogSubmenuCheckState> native_states;
+    native_states.reserve(static_cast<size_t>(states.size()));
+    for (const QVariant& item : states) {
+        const QVariantMap map = item.toMap();
+        ViewLogSubmenuCheckState st;
+        st.submenu_title = map.value(QStringLiteral("title")).toString();
+        st.hide_checked = map.value(QStringLiteral("hide")).toBool();
+        st.dock_checked = map.value(QStringLiteral("dock")).toBool();
+        st.float_checked = map.value(QStringLiteral("float")).toBool();
+        st.status_bar_checked = map.value(QStringLiteral("statusBar"), true).toBool();
+        native_states.push_back(std::move(st));
+    }
+    SyncNativeViewLogSubmenus(native_states);
+}
+
+void AppViewModel::syncNativeWindowMenuCheck(const QString& active_title) const {
+    SyncNativeWindowMenuActiveTitle(active_title);
+}
+
+void AppViewModel::bringAllWindowsToFront(QWindow* main_window) {
+    BringAllWindowsToFront(main_window);
+    if (qGuiApp != nullptr) {
+        QWindow* top_win = main_window;
+        for (QWindow* win : qGuiApp->topLevelWindows()) {
+            if (win != nullptr && win != main_window && win->isVisible()) {
+                top_win = win;
+            }
+        }
+        if (top_win != nullptr) {
+            last_active_window_ = top_win;
+            emit activeAppWindowChanged();
+        }
+    }
+}
+
+void AppViewModel::activateWindow(QWindow* window) {
+    if (window == nullptr) {
+        return;
+    }
+    ActivateNativeWindow(window);
+    last_active_window_ = window;
+    emit activeAppWindowChanged();
+}
+
+void AppViewModel::minimizeActiveWindow(QWindow* fallback_window) {
+    if (QWindow* target = ResolveTargetWindow(fallback_window)) {
+        MinimizeNativeWindow(target);
+    }
+}
+
+void AppViewModel::toggleZoomActiveWindow(QWindow* fallback_window) {
+    if (QWindow* target = ResolveTargetWindow(fallback_window)) {
+        ToggleZoomNativeWindow(target);
+    }
+}
+
+void AppViewModel::toggleFullScreenActiveWindow(QWindow* fallback_window) {
+    if (QWindow* target = ResolveTargetWindow(fallback_window)) {
+        ToggleFullScreenNativeWindow(target);
+    }
 }
 
 void AppViewModel::scheduleRepaintAllWindows() {
@@ -1087,10 +1312,11 @@ void AppViewModel::requestApplicationExit() {
     playback_timer_.stop();
     controller_.Playback().Stop();
 
-    // 直接隐藏并释放全部辅助子窗的原生句柄，避免残留隐藏 NSWindow 阻滞退出或触发额外状态刷新
+    // 直接隐藏并释放全部辅助子窗（含模态对话框与独立弹出面板窗）的原生句柄，避免残留 NSWindow 阻滞退出
     if (qGuiApp != nullptr) {
         for (QWindow* win : qGuiApp->topLevelWindows()) {
-            if (win != nullptr && win->transientParent() != nullptr) {
+            if (win != nullptr &&
+                (win->transientParent() != nullptr || win->property("isSecondaryWindow").toBool())) {
                 win->hide();
                 win->destroy();
             }
@@ -1313,6 +1539,13 @@ void AppViewModel::setRendererGridMajorCells(const QString& id, int major_cells)
     controller_.ExecuteCommand("renderer.update", args);
 }
 
+void AppViewModel::setRendererAxesShapeStyle(const QString& id, const QString& shape_style) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("shape_style", shape_style.toStdString());
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
 void AppViewModel::setRendererAxesStyle(const QString& id, const QString& style) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("id", id.toStdString());
@@ -1332,6 +1565,84 @@ void AppViewModel::setRendererAxisColor(const QString& id,
     } else if (axis == QStringLiteral("z")) {
         args.SetField("axis_z_color", color_name.toStdString());
     }
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererAxisLength(const QString& id, double length) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("axis_length", length);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererLineRadius(const QString& id, double radius) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("line_radius", radius);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererHeadRatio(const QString& id, double ratio) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("head_ratio", ratio);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererHeadRadius(const QString& id, double radius) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("head_radius", radius);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererOriginRadius(const QString& id, double radius) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("origin_radius", radius);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererColorMode(const QString& id, const QString& mode) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("color_mode", mode.toStdString());
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererColorChannel(const QString& id, const QString& channel) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("color_channel", channel.toStdString());
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererColormap(const QString& id, const QString& colormap) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("colormap", colormap.toStdString());
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererColorRange(const QString& id, double min_val, double max_val) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("min_value", min_val);
+    args.SetField("max_value", max_val);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererPoseStyle(const QString& id, const QString& style) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("pose_style", style.toStdString());
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererLength(const QString& id, double length) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("length", length);
     controller_.ExecuteCommand("renderer.update", args);
 }
 
@@ -1361,6 +1672,22 @@ void AppViewModel::setRendererFollow(const QString& id, bool follow) {
     args.SetField("id", id.toStdString());
     args.SetField("follow", follow);
     controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setLogPanelVisible(bool visible) {
+    if (!visible) {
+        closeLogPanel();
+        return;
+    }
+    for (const auto& r : controller_.GetState().renderers) {
+        if (r && r->Kind() == RendererKind::LogView) {
+            if (!r->enabled) {
+                setRendererEnabled(QString::fromStdString(r->id), true);
+            }
+            return;
+        }
+    }
+    addRenderer(QStringLiteral("log_view"));
 }
 
 void AppViewModel::closeLogPanel() {

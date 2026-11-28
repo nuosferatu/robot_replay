@@ -2,8 +2,10 @@
 #define ROBOT_REPLAY_APP_PLATFORM_WINDOW_H_
 
 #include <functional>
+#include <vector>
 
 #include <QString>
+#include <QStringList>
 
 #include "core/state/app_state.h"
 
@@ -26,9 +28,39 @@ void UnbindMainWindowCloseToQuit();
 // 主动唤醒平台主事件循环，防止 macOS 上调用 QCoreApplication::quit() 后等待下一条 NSEvent 导致进程滞留
 void WakePlatformEventLoop();
 
+// 动态 View -> "Logs - <名称>" 子菜单的原生勾选状态快照（绕过 Qt 6 QCocoaMenu 动态插入子菜单不同步 state 的缺陷）
+struct ViewLogSubmenuCheckState {
+    QString submenu_title;
+    bool hide_checked = false;
+    bool dock_checked = false;
+    bool float_checked = false;
+    bool status_bar_checked = true;
+};
+
+// 将动态 Logs 子菜单与 Window 活动窗口列表的勾选状态直接同步到原生系统菜单项
+void SyncNativeViewLogSubmenus(const std::vector<ViewLogSubmenuCheckState>& states);
+void SyncNativeWindowMenuActiveTitle(const QString& active_title);
+
 // 配置原生窗口标题居中与标题栏按钮策略：
 // only_close_button 为 true 时禁用最大化与最小化按钮，仅保留关闭按钮（用于模态设置窗）
 void ConfigureNativeWindow(QWindow* window, bool only_close_button);
+
+// 为浮动独立窗口注册/注销系统原生标题栏右键菜单（Minimize / Maximize / Close / Dock Window）
+void RegisterFloatingWindowTitlebarMenu(QWindow* window, std::function<void()> on_dock_window);
+void UnregisterFloatingWindowTitlebarMenu(QWindow* window);
+QStringList GetFloatingWindowTitlebarMenuItems(QWindow* window);
+bool TriggerFloatingWindowTitlebarDockAction(QWindow* window);
+
+// 将本应用所有窗口置于其他软件之上：先将主窗口置前，再依次将其他独立窗口置前（确保主窗口在最下层、小窗口均在上层可见）
+void BringAllWindowsToFront(QWindow* main_window);
+
+// 将指定窗口激活并拉到最前面（若已最小化则自动恢复）
+void ActivateNativeWindow(QWindow* window);
+
+// 对指定窗口执行系统原生最小化、缩放（最大化）与全屏切换
+void MinimizeNativeWindow(QWindow* window);
+void ToggleZoomNativeWindow(QWindow* window);
+void ToggleFullScreenNativeWindow(QWindow* window);
 
 // 动态切换应用图标的显示风格（rounded_rect=true 为圆角矩形底板，false 为无边界悬浮）
 void ApplyApplicationIconStyle(const QString& icon_resource_path, bool rounded_rect);

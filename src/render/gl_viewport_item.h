@@ -34,6 +34,7 @@ class GlViewportItem : public QQuickFramebufferObject {
     Q_PROPERTY(double targetX READ TargetX WRITE SetTargetX NOTIFY cameraViewChanged)
     Q_PROPERTY(double targetY READ TargetY WRITE SetTargetY NOTIFY cameraViewChanged)
     Q_PROPERTY(double targetZ READ TargetZ WRITE SetTargetZ NOTIFY cameraViewChanged)
+    Q_PROPERTY(QString viewMode READ ViewMode WRITE SetViewMode NOTIFY cameraViewChanged)
 
 public:
     using SceneProvider = std::function<ViewportSceneData()>;
@@ -74,6 +75,9 @@ public:
 
     double TargetZ() const { return camera_.target_z; }
     void SetTargetZ(double value);
+
+    QString ViewMode() const { return QString::fromStdString(CameraViewModeToString(camera_.view_mode)); }
+    void SetViewMode(const QString& mode);
 
     CameraState GetCameraSnapshot() const { return camera_; }
     ViewportConfig GetViewportConfigSnapshot() const { return viewport_config_; }

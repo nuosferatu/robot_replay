@@ -85,7 +85,7 @@ Item {
                 width: 36
                 readOnly: true
                 showFrame: false
-                monospace: true
+                monospace: false
                 fontSize: Theme.fontSizeSm
                 fontWeight: Font.DemiBold
                 horizontalAlignment: TextInput.AlignHCenter
@@ -139,7 +139,7 @@ Item {
                     id: actualSpeedLabel
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "Playback: " + root.actualSpeedText
-                    font.family: Theme.monoFontFamily
+                    font.family: Theme.fontFamily
                     font.pixelSize: 10
                     color: Theme.textMuted
                 }
@@ -148,7 +148,7 @@ Item {
                     id: simSpeedLabel
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "Simulation: " + root.actualSimSpeedText
-                    font.family: Theme.monoFontFamily
+                    font.family: Theme.fontFamily
                     font.pixelSize: 10
                     color: Theme.textMuted
                 }

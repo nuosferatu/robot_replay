@@ -140,6 +140,8 @@ WorkspaceConfig AppController::CaptureWorkspaceConfig() const {
     ws.name = state_.active_workspace;
     ws.coord_frame = state_.viewport.coord_frame;
     ws.default_camera = state_.camera;
+    // 透视/俯视/侧视仅属于临时浏览方式，不随布局持久化，下次打开始终默认透视视角
+    ws.default_camera.view_mode = CameraViewMode::Perspective;
     ws.camera_expanded = state_.camera_expanded;
     ws.left_panel_visible = state_.left_panel_visible;
     ws.left_panel_width = state_.left_panel_width;
@@ -245,7 +247,8 @@ CommandResult AppController::ExecuteCommand(const std::string& name, const JsonV
         // 仅在内存更新未保存脏标记，由用户显式执行 Save Layout 或 Revert Layout Changes。
         if (name == "viewport.set_grid_visible" || name == "viewport.set_axes_visible" ||
             name == "viewport.set_coord_frame" || name == "viewport.set_camera" ||
-            name == "viewport.reset_camera" || name.rfind("renderer.", 0) == 0 ||
+            name == "viewport.reset_camera" ||
+            name.rfind("renderer.", 0) == 0 ||
             name == "ui.set_left_panel_visible" || name == "ui.set_status_bar_visible" ||
             name == "ui.set_debug_panel_visible" || name == "ui.set_panel_widths" ||
             name == "ui.set_camera_expanded" || name == "workspace.set_config_bool" ||
@@ -371,10 +374,18 @@ void AppController::RegisterBuiltinCommands() {
                 {"distance", "number", "Distance from camera to look-at target.", false},
                 {"target_x", "number", "Look-at target X coordinate.", false},
                 {"target_y", "number", "Look-at target Y coordinate.", false},
-                {"target_z", "number", "Look-at target Z coordinate.", false}
+                {"target_z", "number", "Look-at target Z coordinate.", false},
+                {"view_mode", "string", "Projection view mode: perspective, top_ortho, or side_ortho.", false}
             }
         },
         [this](const JsonValue& args) -> CommandResult {
+            if (const auto* val = args.FindField("view_mode"); val && val->AsString()) {
+                CameraViewMode mode = CameraViewMode::Perspective;
+                if (!TryParseCameraViewMode(*val->AsString(), mode)) {
+                    return CommandResult::Failure("Invalid view_mode: " + *val->AsString());
+                }
+                state_.camera.view_mode = mode;
+            }
             if (const auto* val = args.FindField("yaw_deg"); val && val->AsDouble()) {
                 state_.camera.yaw_deg = *val->AsDouble();
             }
@@ -402,12 +413,34 @@ void AppController::RegisterBuiltinCommands() {
 
     commands_.RegisterCommand(
         CommandDescriptor{
+            "viewport.set_view_mode",
+            "Switch 3D viewport projection mode between perspective, top_ortho, and side_ortho while preserving shared camera orientation and zoom.",
+            {{"view_mode", "string", "Target view mode: perspective, top_ortho, or side_ortho.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("view_mode");
+            if (field == nullptr || !field->AsString().has_value()) {
+                return CommandResult::Failure("Missing string parameter: view_mode");
+            }
+            CameraViewMode parsed = CameraViewMode::Perspective;
+            if (!TryParseCameraViewMode(*field->AsString(), parsed)) {
+                return CommandResult::Failure("Invalid view_mode: " + *field->AsString());
+            }
+            state_.camera.view_mode = parsed;
+            return CommandResult::Success(state_.camera.ToJson());
+        }
+    );
+
+    commands_.RegisterCommand(
+        CommandDescriptor{
             "viewport.reset_camera",
             "Reset the 3D viewport orbit camera to the active workspace's saved default view.",
             {}
         },
         [this](const JsonValue& /*args*/) -> CommandResult {
+            const CameraViewMode current_mode = state_.camera.view_mode;
             state_.camera = state_.default_camera;
+            state_.camera.view_mode = current_mode;
             return CommandResult::Success(state_.camera.ToJson());
         }
     );
@@ -734,6 +767,7 @@ void AppController::RegisterBuiltinCommands() {
         },
         [this](const JsonValue& /*args*/) -> CommandResult {
             state_.default_camera = state_.camera;
+            state_.default_camera.view_mode = CameraViewMode::Perspective;
             PersistActiveWorkspace();
             PersistActiveWorkspaceParams();
             CaptureSavedWorkspaceBaseline();
@@ -1243,13 +1277,25 @@ void AppController::RegisterBuiltinCommands() {
                 {"sync_pose_type", "string", "Unique sync pose type (PointCloud).", false},
                 {"sync_pose_topic", "string", "Bound sync pose topic (PointCloud).", false},
                 {"color_name", "string", "Color preset name (Grid / Axes / PointCloud / Pose).", false},
+                {"color_mode", "string", "Color mode: solid/colormap (PointCloud) or rgb/solid/custom (Axes).", false},
+                {"color_channel", "string", "Colormap field channel (PointCloud, e.g. intensity).", false},
+                {"colormap", "string", "Colormap palette: jet, turbo, viridis, plasma, rainbow, grayscale (PointCloud).", false},
+                {"min_value", "number", "Colormap range minimum (PointCloud).", false},
+                {"max_value", "number", "Colormap range maximum (PointCloud).", false},
                 {"point_size", "number", "Point size in px (PointCloud; legacy alias for Axes/Pose).", false},
+                {"shape_style", "string", "Axes geometric style: flat or arrow (Axes).", false},
                 {"axis_length", "number", "Axis length in meters (Axes).", false},
-                {"arrow_scale", "number", "Arrow scale multiplier (Pose).", false},
+                {"pose_style", "string", "Pose geometric style: arrow, ray, or robot (Pose2D / Pose3D).", false},
+                {"length", "number", "Pose length in meters (Pose2D / Pose3D).", false},
+                {"line_radius", "number", "Shaft/line radius in meters (Axes / Pose2D / Pose3D).", false},
+                {"head_ratio", "number", "Arrowhead length ratio in [0, 1] (Axes / Pose2D / Pose3D).", false},
+                {"head_radius", "number", "Arrowhead cone/triangle radius in meters (Axes / Pose2D / Pose3D).", false},
+                {"origin_radius", "number", "Origin circle/sphere radius in meters for ray mode (Pose2D / Pose3D).", false},
+                {"arrow_scale", "number", "Legacy alias for Pose length.", false},
                 {"grid_resolution", "number", "Grid minor cell resolution in meters (Grid).", false},
                 {"grid_subdivisions", "int", "Minor cells per major grid cell (Grid).", false},
                 {"grid_major_cells", "int", "Total number of major grid cells along each axis (Grid).", false},
-                {"axes_style", "string", "Axes style: rgb, solid, or custom (Axes).", false},
+                {"axes_style", "string", "Axes color style: rgb, solid, or custom (Axes).", false},
                 {"axis_x_color", "string", "Custom X axis color preset (Axes).", false},
                 {"axis_y_color", "string", "Custom Y axis color preset (Axes).", false},
                 {"axis_z_color", "string", "Custom Z axis color preset (Axes).", false},

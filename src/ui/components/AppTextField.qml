@@ -53,6 +53,18 @@ Item {
         onEditingFinished: {
             if (!root.readOnly) {
                 root.editingCommitted(text)
+                if (input.text !== root.text) {
+                    input.text = root.text
+                }
+            }
+        }
+    }
+
+    Connections {
+        target: root
+        function onTextChanged() {
+            if (!input.activeFocus && input.text !== root.text) {
+                input.text = root.text
             }
         }
     }

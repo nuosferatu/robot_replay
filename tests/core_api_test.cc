@@ -106,6 +106,47 @@ void TestViewportCommandsAndStateClamping() {
 
     ExpectTrue(notify_count == 5,
                "listener should be notified once per command execution (including failed trace)");
+
+    // 验证投影视图模式切换（perspective / top_ortho / side_ortho）不触发视角修改或工作区标脏，且共享相机参数
+    ExpectTrue(controller.ExecuteCommand("workspace.save_layout").ok, "save clean baseline before view mode test");
+    robot_replay::JsonValue view_args = robot_replay::JsonValue::MakeObject();
+    view_args.SetField("view_mode", "top_ortho");
+    ExpectTrue(controller.ExecuteCommand("viewport.set_view_mode", view_args).ok,
+               "viewport.set_view_mode(top_ortho) should succeed");
+    ExpectTrue(controller.GetState().camera.view_mode == robot_replay::CameraViewMode::TopOrtho,
+               "camera view_mode should be TopOrtho");
+    ExpectTrue(!controller.GetState().IsCameraModified() && !controller.GetState().workspace_modified,
+               "switching to top_ortho must NOT mark camera or workspace modified");
+    ExpectNear(controller.GetState().camera.yaw_deg, robot_replay::DEFAULT_CAMERA_YAW_DEG, 1e-6,
+               "switching to top_ortho must preserve yaw_deg");
+    ExpectNear(controller.GetState().camera.pitch_deg, robot_replay::DEFAULT_CAMERA_PITCH_DEG, 1e-6,
+               "switching to top_ortho must preserve pitch_deg");
+
+    view_args.SetField("view_mode", "side_ortho");
+    ExpectTrue(controller.ExecuteCommand("viewport.set_view_mode", view_args).ok,
+               "viewport.set_view_mode(side_ortho) should succeed");
+    ExpectTrue(controller.GetState().camera.view_mode == robot_replay::CameraViewMode::SideOrtho,
+               "camera view_mode should be SideOrtho");
+    ExpectTrue(!controller.GetState().IsCameraModified() && !controller.GetState().workspace_modified,
+               "switching to side_ortho must NOT mark camera or workspace modified");
+
+    view_args.SetField("view_mode", "invalid_mode");
+    ExpectTrue(!controller.ExecuteCommand("viewport.set_view_mode", view_args).ok,
+               "invalid view_mode must be rejected");
+
+    // 在正交视图下发生真实旋转/缩放才触发视角修改；reset_camera 恢复相机位置并保留当前浏览模式
+    robot_replay::JsonValue ortho_rot = robot_replay::JsonValue::MakeObject();
+    ortho_rot.SetField("yaw_deg", 15.0);
+    ExpectTrue(controller.ExecuteCommand("viewport.set_camera", ortho_rot).ok, "rotate in side_ortho");
+    ExpectTrue(controller.GetState().IsCameraModified() && controller.GetState().workspace_modified,
+               "rotating camera in side_ortho must mark camera and workspace modified");
+
+    ExpectTrue(controller.ExecuteCommand("viewport.reset_camera").ok,
+               "reset_camera should restore default camera position");
+    ExpectTrue(!controller.GetState().IsCameraModified() &&
+                   controller.GetState().camera.view_mode == robot_replay::CameraViewMode::SideOrtho,
+               "reset_camera should clear camera modified while keeping current browsing view_mode");
+
     controller.RemoveStateListener(listener_id);
 }
 

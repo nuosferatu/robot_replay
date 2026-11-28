@@ -1,6 +1,7 @@
 #include "app/platform_window.h"
 
 #include <memory>
+#include <unordered_map>
 
 #import <AppKit/AppKit.h>
 
@@ -13,6 +14,59 @@
 #include <QPixmap>
 #include <QStyleHints>
 #include <QWindow>
+
+@interface RRTitlebarMenuActionTarget : NSObject {
+    NSWindow* _window;
+    std::function<void()> _onDock;
+}
+- (instancetype)initWithWindow:(NSWindow*)window onDock:(std::function<void()>)onDock;
+- (void)handleMinimize:(id)sender;
+- (void)handleMaximize:(id)sender;
+- (void)handleClose:(id)sender;
+- (void)handleDockWindow:(id)sender;
+@end
+
+@implementation RRTitlebarMenuActionTarget
+- (instancetype)initWithWindow:(NSWindow*)window onDock:(std::function<void()>)onDock {
+    self = [super init];
+    if (self != nil) {
+        _window = window;
+        _onDock = std::move(onDock);
+    }
+    return self;
+}
+
+- (void)handleMinimize:(id)sender {
+    (void)sender;
+    if (_window != nil) {
+        [_window miniaturize:nil];
+    }
+}
+
+- (void)handleMaximize:(id)sender {
+    (void)sender;
+    if (_window != nil) {
+        [_window zoom:nil];
+    }
+}
+
+- (void)handleClose:(id)sender {
+    (void)sender;
+    if (_window != nil) {
+        [_window performClose:nil];
+    }
+}
+
+- (void)handleDockWindow:(id)sender {
+    (void)sender;
+    if (_onDock) {
+        auto cb = _onDock;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            cb();
+        });
+    }
+}
+@end
 
 namespace robot_replay {
 
@@ -27,6 +81,98 @@ constexpr int ROUNDED_INNER_PADDING = 26;
 id g_menu_begin_tracking_observer = nil;
 id g_menu_add_item_observer = nil;
 id g_main_window_close_observer = nil;
+id g_titlebar_right_click_monitor = nil;
+std::unordered_map<QWindow*, std::function<void()>> g_floating_titlebar_callbacks;
+std::vector<ViewLogSubmenuCheckState> g_view_log_submenu_states;
+QString g_window_menu_active_title;
+
+// 将所有动态插入的 View -> "Logs - <名称>" 子菜单的勾选状态直接写回 macOS 原生 NSMenuItem.state
+void ApplyNativeViewLogSubmenuStates() {
+    if (NSApp == nil || NSApp.mainMenu == nil) {
+        return;
+    }
+    NSMenu* view_submenu = nil;
+    for (NSMenuItem* top_item in NSApp.mainMenu.itemArray) {
+        if (top_item.submenu != nil && [top_item.title isEqualToString:@"View"]) {
+            view_submenu = top_item.submenu;
+            break;
+        }
+    }
+    if (view_submenu == nil) {
+        return;
+    }
+
+    size_t state_idx = 0;
+    for (NSMenuItem* item in view_submenu.itemArray) {
+        if (item.submenu == nil) {
+            continue;
+        }
+        if ([item.title isEqualToString:@"Displays"] ||
+            [item.title isEqualToString:@"Debug"]) {
+            continue;
+        }
+        if (state_idx >= g_view_log_submenu_states.size()) {
+            break;
+        }
+        const auto& st = g_view_log_submenu_states[state_idx++];
+        for (NSMenuItem* sub_item in item.submenu.itemArray) {
+            if (sub_item.isSeparatorItem || sub_item.title == nil) {
+                continue;
+            }
+            if ([sub_item.title isEqualToString:@"Hide"]) {
+                sub_item.state = st.hide_checked ? NSControlStateValueOn : NSControlStateValueOff;
+            } else if ([sub_item.title isEqualToString:@"Dock Window"]) {
+                sub_item.state = st.dock_checked ? NSControlStateValueOn : NSControlStateValueOff;
+            } else if ([sub_item.title isEqualToString:@"Float Window"]) {
+                sub_item.state = st.float_checked ? NSControlStateValueOn : NSControlStateValueOff;
+            } else if ([sub_item.title isEqualToString:@"Status Bar"]) {
+                sub_item.state = st.status_bar_checked ? NSControlStateValueOn : NSControlStateValueOff;
+            }
+        }
+        [item.submenu update];
+    }
+}
+
+// 同步顶部 Window 菜单底部已打开窗口列表的对勾状态
+void ApplyNativeWindowMenuActiveCheck() {
+    if (NSApp == nil || NSApp.mainMenu == nil || g_window_menu_active_title.isEmpty()) {
+        return;
+    }
+    NSMenu* win_submenu = nil;
+    for (NSMenuItem* top_item in NSApp.mainMenu.itemArray) {
+        if (top_item.submenu != nil && [top_item.title isEqualToString:@"Window"]) {
+            win_submenu = top_item.submenu;
+            break;
+        }
+    }
+    if (win_submenu == nil) {
+        return;
+    }
+    NSString* target_title = g_window_menu_active_title.toNSString();
+    bool past_bring_all_sep = false;
+    bool seen_bring_all = false;
+    for (NSMenuItem* item in win_submenu.itemArray) {
+        if (!seen_bring_all) {
+            if (!item.isSeparatorItem && item.title != nil &&
+                [item.title isEqualToString:@"Bring All to Front"]) {
+                seen_bring_all = true;
+            }
+            continue;
+        }
+        if (!past_bring_all_sep) {
+            if (item.isSeparatorItem) {
+                past_bring_all_sep = true;
+            }
+            continue;
+        }
+        if (!item.isSeparatorItem && item.title != nil) {
+            item.state = [item.title isEqualToString:target_title]
+                             ? NSControlStateValueOn
+                             : NSControlStateValueOff;
+        }
+    }
+    [win_submenu update];
+}
 
 // 判断菜单项是否为 macOS 自动附加的“退出并保留窗口”等 Option 备用退出项
 bool IsAlternateQuitMenuItem(NSMenuItem* item) {
@@ -54,27 +200,139 @@ bool IsAlternateQuitMenuItem(NSMenuItem* item) {
     return false;
 }
 
-// 清理应用主菜单中的备用退出项，保证无论是否按住 Option 键都仅有唯一的完整退出功能
-void SanitizeApplicationMenu(NSMenu* target_menu) {
-    NSMenu* app_submenu = target_menu;
-    if (app_submenu == nil && NSApp != nil && NSApp.mainMenu != nil &&
-        NSApp.mainMenu.numberOfItems > 0) {
-        app_submenu = [NSApp.mainMenu itemAtIndex:0].submenu;
+// 判断菜单项是否为 macOS 自动附加到应用菜单中的冗余项（Services / Hide / Hide Others / Show All / 备用退出项）
+bool IsUnwantedAppMenuItem(NSMenuItem* item) {
+    if (item == nil) {
+        return false;
     }
-    if (app_submenu == nil) {
-        return;
+    if (IsAlternateQuitMenuItem(item)) {
+        return true;
     }
-
-    NSArray<NSMenuItem*>* items = [app_submenu.itemArray copy];
-    for (NSInteger idx = static_cast<NSInteger>(items.count) - 1; idx >= 0; --idx) {
-        NSMenuItem* item = items[static_cast<NSUInteger>(idx)];
-        if (IsAlternateQuitMenuItem(item)) {
-            [app_submenu removeItem:item];
+    if (NSApp != nil && NSApp.servicesMenu != nil && item.submenu == NSApp.servicesMenu) {
+        return true;
+    }
+    if (item.action == @selector(hide:) ||
+        item.action == @selector(hideOtherApplications:) ||
+        item.action == @selector(unhideAllApplications:)) {
+        return true;
+    }
+    if (item.action != nil) {
+        NSString* sel_name = NSStringFromSelector(item.action);
+        if (sel_name != nil &&
+            ([sel_name isEqualToString:@"hide:"] ||
+             [sel_name isEqualToString:@"hideOtherApplications:"] ||
+             [sel_name isEqualToString:@"unhideAllApplications:"])) {
+            return true;
         }
     }
+    if (item.title != nil) {
+        if ([item.title isEqualToString:@"Services"] ||
+            [item.title isEqualToString:@"服务"] ||
+            [item.title hasPrefix:@"Hide "] ||
+            [item.title isEqualToString:@"Hide Others"] ||
+            [item.title isEqualToString:@"Show All"]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 判断菜单项是否为 macOS 自动注入到 View 菜单中的系统全屏/标签栏项（已统一归口至 Window 菜单）
+bool IsAutoInjectedViewMenuItem(NSMenuItem* item) {
+    if (item == nil) {
+        return false;
+    }
+    if (item.action == @selector(toggleFullScreen:) ||
+        item.action == @selector(toggleTabBar:) ||
+        item.action == @selector(toggleTabOverview:)) {
+        return true;
+    }
+    if (item.title != nil &&
+        ([item.title isEqualToString:@"Enter Full Screen"] ||
+         [item.title isEqualToString:@"Exit Full Screen"] ||
+         [item.title isEqualToString:@"Show Tab Bar"] ||
+         [item.title isEqualToString:@"Show All Tabs"])) {
+        return true;
+    }
+    return false;
+}
+
+// 清理菜单中的多余首尾分隔线与连续分隔线
+void CollapseRedundantSeparators(NSMenu* menu) {
+    if (menu == nil) {
+        return;
+    }
+    for (NSInteger idx = menu.numberOfItems - 1; idx >= 0; --idx) {
+        NSMenuItem* cur = [menu itemAtIndex:idx];
+        if (!cur.isSeparatorItem) {
+            continue;
+        }
+        const bool is_first = (idx == 0);
+        const bool is_last = (idx == menu.numberOfItems - 1);
+        const bool prev_is_sep = (!is_first && [menu itemAtIndex:idx - 1].isSeparatorItem);
+        if (is_first || is_last || prev_is_sep) {
+            [menu removeItemAtIndex:idx];
+        }
+    }
+}
+
+// 清理应用主菜单与 View 菜单中的系统自动注入项
+void SanitizeApplicationMenu(NSMenu* target_menu) {
+    NSMenu* app_submenu = nil;
+    NSMenu* view_submenu = nil;
+    if (NSApp != nil && NSApp.mainMenu != nil && NSApp.mainMenu.numberOfItems > 0) {
+        app_submenu = [NSApp.mainMenu itemAtIndex:0].submenu;
+        for (NSMenuItem* top_item in NSApp.mainMenu.itemArray) {
+            if (top_item.submenu != nil &&
+                [top_item.title isEqualToString:@"View"]) {
+                view_submenu = top_item.submenu;
+                break;
+            }
+        }
+    }
+
+    auto sanitize_app = [](NSMenu* menu) {
+        if (menu == nil) {
+            return;
+        }
+        NSArray<NSMenuItem*>* items = [menu.itemArray copy];
+        for (NSInteger idx = static_cast<NSInteger>(items.count) - 1; idx >= 0; --idx) {
+            NSMenuItem* item = items[static_cast<NSUInteger>(idx)];
+            if (IsUnwantedAppMenuItem(item)) {
+                [menu removeItem:item];
+            }
+        }
 #if !__has_feature(objc_arc)
-    [items release];
+        [items release];
 #endif
+        CollapseRedundantSeparators(menu);
+    };
+
+    auto sanitize_view = [](NSMenu* menu) {
+        if (menu == nil) {
+            return;
+        }
+        NSArray<NSMenuItem*>* items = [menu.itemArray copy];
+        for (NSInteger idx = static_cast<NSInteger>(items.count) - 1; idx >= 0; --idx) {
+            NSMenuItem* item = items[static_cast<NSUInteger>(idx)];
+            if (IsAutoInjectedViewMenuItem(item)) {
+                [menu removeItem:item];
+            }
+        }
+#if !__has_feature(objc_arc)
+        [items release];
+#endif
+        CollapseRedundantSeparators(menu);
+    };
+
+    if (target_menu != nil && target_menu == view_submenu) {
+        sanitize_view(target_menu);
+    } else if (target_menu != nil && target_menu == app_submenu) {
+        sanitize_app(target_menu);
+    } else {
+        sanitize_app(app_submenu);
+        sanitize_view(view_submenu);
+    }
 }
 
 // 按圆角矩形或无边界模式合成高分辨率应用图标
@@ -167,7 +425,12 @@ void ConfigurePlatformEnglishLocale() {
 void InstallPlatformMenuSanitizer() {
     UninstallPlatformMenuSanitizer();
 
-    // 立即及下一次主事件循环派发时清理一次，确保捕获 Qt 初始化菜单后由 AppKit 插入的备用退出项
+    // 禁用 macOS 自动窗口标签栏，避免系统向 View 菜单自动注入 Tab 相关项
+    if ([NSWindow respondsToSelector:@selector(setAllowsAutomaticWindowTabbing:)]) {
+        [NSWindow setAllowsAutomaticWindowTabbing:NO];
+    }
+
+    // 立即及下一次主事件循环派发时清理一次，确保捕获 Qt 初始化菜单后由 AppKit 插入的系统项
     SanitizeApplicationMenu(nil);
     dispatch_async(dispatch_get_main_queue(), ^{
         SanitizeApplicationMenu(nil);
@@ -184,6 +447,8 @@ void InstallPlatformMenuSanitizer() {
                                           : nil;
                     SanitizeApplicationMenu(tracked);
                     SanitizeApplicationMenu(nil);
+                    ApplyNativeViewLogSubmenuStates();
+                    ApplyNativeWindowMenuActiveCheck();
                 }];
 
     g_menu_add_item_observer = [center
@@ -217,6 +482,16 @@ void UninstallPlatformMenuSanitizer() {
         [g_menu_add_item_observer release];
 #endif
         g_menu_add_item_observer = nil;
+    }
+    g_floating_titlebar_callbacks.clear();
+    g_view_log_submenu_states.clear();
+    g_window_menu_active_title.clear();
+    if (g_titlebar_right_click_monitor != nil) {
+        [NSEvent removeMonitor:g_titlebar_right_click_monitor];
+#if !__has_feature(objc_arc)
+        [g_titlebar_right_click_monitor release];
+#endif
+        g_titlebar_right_click_monitor = nil;
     }
 }
 
@@ -290,6 +565,22 @@ void UnbindMainWindowCloseToQuit() {
     }
 }
 
+void SyncNativeViewLogSubmenus(const std::vector<ViewLogSubmenuCheckState>& states) {
+    g_view_log_submenu_states = states;
+    ApplyNativeViewLogSubmenuStates();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ApplyNativeViewLogSubmenuStates();
+    });
+}
+
+void SyncNativeWindowMenuActiveTitle(const QString& active_title) {
+    g_window_menu_active_title = active_title;
+    ApplyNativeWindowMenuActiveCheck();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        ApplyNativeWindowMenuActiveCheck();
+    });
+}
+
 void ConfigureNativeWindow(QWindow* window, bool only_close_button) {
     if (window == nullptr) {
         return;
@@ -352,6 +643,242 @@ void ConfigureNativeWindow(QWindow* window, bool only_close_button) {
         ]];
     } else {
         title_label.stringValue = title_text;
+    }
+}
+
+namespace {
+
+NSWindow* ResolveNSWindow(QWindow* window) {
+    if (window == nullptr) {
+        return nil;
+    }
+    NSView* view = reinterpret_cast<NSView*>(window->winId());
+    return (view != nil) ? [view window] : nil;
+}
+
+void RemoveTitlebarMonitorIfUnused() {
+    if (g_floating_titlebar_callbacks.empty() && g_titlebar_right_click_monitor != nil) {
+        [NSEvent removeMonitor:g_titlebar_right_click_monitor];
+#if !__has_feature(objc_arc)
+        [g_titlebar_right_click_monitor release];
+#endif
+        g_titlebar_right_click_monitor = nil;
+    }
+}
+
+void EnsureTitlebarMonitorInstalled() {
+    if (g_titlebar_right_click_monitor != nil) {
+        return;
+    }
+    g_titlebar_right_click_monitor = [NSEvent
+        addLocalMonitorForEventsMatchingMask:(NSEventMaskRightMouseDown | NSEventMaskLeftMouseDown)
+                                     handler:^NSEvent*(NSEvent* event) {
+                                         if (event == nil) {
+                                             return event;
+                                         }
+                                         if (event.type == NSEventTypeLeftMouseDown &&
+                                             (event.modifierFlags & NSEventModifierFlagControl) == 0) {
+                                             return event;
+                                         }
+                                         NSWindow* event_win = event.window;
+                                         if (event_win == nil || event_win.contentView == nil) {
+                                             return event;
+                                         }
+
+                                         NSView* content_view = event_win.contentView;
+                                         const NSRect content_rect =
+                                             [content_view convertRect:content_view.bounds toView:nil];
+                                         const NSPoint loc = event.locationInWindow;
+                                         const NSSize win_size = event_win.frame.size;
+                                         const bool in_titlebar =
+                                             (loc.x >= 0.0 && loc.x <= win_size.width &&
+                                              loc.y >= NSMaxY(content_rect) && loc.y <= win_size.height);
+                                         if (!in_titlebar) {
+                                             return event;
+                                         }
+
+                                         std::function<void()> dock_cb;
+                                         bool matched = false;
+                                         for (const auto& kv : g_floating_titlebar_callbacks) {
+                                             if (kv.first != nullptr &&
+                                                 kv.first->isVisible() &&
+                                                 ResolveNSWindow(kv.first) == event_win) {
+                                                 dock_cb = kv.second;
+                                                 matched = true;
+                                                 break;
+                                             }
+                                         }
+                                         if (!matched) {
+                                             return event;
+                                         }
+
+#if !__has_feature(objc_arc)
+                                         [event retain];
+                                         [event_win retain];
+                                         [content_view retain];
+#endif
+                                         dispatch_async(dispatch_get_main_queue(), ^{
+                                             if (event_win.isVisible && event_win.contentView != nil) {
+                                                 RRTitlebarMenuActionTarget* target =
+                                                     [[RRTitlebarMenuActionTarget alloc]
+                                                         initWithWindow:event_win
+                                                                 onDock:dock_cb];
+                                                 NSMenu* menu = [[NSMenu alloc] initWithTitle:@""];
+                                                 menu.autoenablesItems = NO;
+
+                                                 auto add_item = [&](NSString* title, SEL action) {
+                                                     NSMenuItem* item =
+                                                         [[NSMenuItem alloc] initWithTitle:title
+                                                                                    action:action
+                                                                             keyEquivalent:@""];
+                                                     item.target = target;
+                                                     item.enabled = YES;
+                                                     [menu addItem:item];
+#if !__has_feature(objc_arc)
+                                                     [item release];
+#endif
+                                                 };
+
+                                                 add_item(@"Minimize", @selector(handleMinimize:));
+                                                 add_item(@"Maximize", @selector(handleMaximize:));
+                                                 add_item(@"Close", @selector(handleClose:));
+                                                 [menu addItem:[NSMenuItem separatorItem]];
+                                                 add_item(@"Dock Window", @selector(handleDockWindow:));
+
+                                                 [NSMenu popUpContextMenu:menu
+                                                                withEvent:event
+                                                                  forView:content_view];
+#if !__has_feature(objc_arc)
+                                                 [menu release];
+                                                 [target release];
+#endif
+                                             }
+#if !__has_feature(objc_arc)
+                                             [content_view release];
+                                             [event_win release];
+                                             [event release];
+#endif
+                                         });
+                                         return nil;
+                                     }];
+#if !__has_feature(objc_arc)
+    [g_titlebar_right_click_monitor retain];
+#endif
+}
+
+}  // namespace
+
+void RegisterFloatingWindowTitlebarMenu(QWindow* window, std::function<void()> on_dock_window) {
+    if (window == nullptr) {
+        return;
+    }
+    g_floating_titlebar_callbacks[window] = std::move(on_dock_window);
+    EnsureTitlebarMonitorInstalled();
+}
+
+void UnregisterFloatingWindowTitlebarMenu(QWindow* window) {
+    if (window == nullptr) {
+        return;
+    }
+    g_floating_titlebar_callbacks.erase(window);
+    RemoveTitlebarMonitorIfUnused();
+}
+
+QStringList GetFloatingWindowTitlebarMenuItems(QWindow* window) {
+    if (window == nullptr ||
+        g_floating_titlebar_callbacks.find(window) == g_floating_titlebar_callbacks.end()) {
+        return {};
+    }
+    return {
+        QStringLiteral("Minimize"),
+        QStringLiteral("Maximize"),
+        QStringLiteral("Close"),
+        QStringLiteral("Dock Window")
+    };
+}
+
+bool TriggerFloatingWindowTitlebarDockAction(QWindow* window) {
+    if (window == nullptr) {
+        return false;
+    }
+    const auto it = g_floating_titlebar_callbacks.find(window);
+    if (it == g_floating_titlebar_callbacks.end() || !it->second) {
+        return false;
+    }
+    auto cb = it->second;
+    cb();
+    return true;
+}
+
+void BringAllWindowsToFront(QWindow* main_window) {
+    if (NSApp != nil) {
+        [NSApp activateIgnoringOtherApps:YES];
+    }
+
+    // 1. 先将主窗口置前，保证主窗口位于本应用所有窗口的最底层
+    NSWindow* main_ns = ResolveNSWindow(main_window);
+    if (main_ns != nil) {
+        if (main_ns.isMiniaturized) {
+            [main_ns deminiaturize:nil];
+        }
+        [main_ns makeKeyAndOrderFront:nil];
+    }
+
+    // 2. 依次将其他已打开的独立窗口置前，确保所有小窗口均叠放在主窗口之上
+    NSWindow* top_child = nil;
+    if (qGuiApp != nullptr) {
+        for (QWindow* win : qGuiApp->topLevelWindows()) {
+            if (win == nullptr || win == main_window || !win->isVisible()) {
+                continue;
+            }
+            NSWindow* ns_win = ResolveNSWindow(win);
+            if (ns_win == nil) {
+                continue;
+            }
+            if (ns_win.isMiniaturized) {
+                [ns_win deminiaturize:nil];
+            }
+            [ns_win orderFront:nil];
+            top_child = ns_win;
+        }
+    }
+    if (top_child != nil) {
+        [top_child makeKeyAndOrderFront:nil];
+    }
+}
+
+void ActivateNativeWindow(QWindow* window) {
+    if (NSApp != nil) {
+        [NSApp activateIgnoringOtherApps:YES];
+    }
+    NSWindow* ns_win = ResolveNSWindow(window);
+    if (ns_win == nil) {
+        return;
+    }
+    if (ns_win.isMiniaturized) {
+        [ns_win deminiaturize:nil];
+    }
+    [ns_win makeKeyAndOrderFront:nil];
+}
+
+void MinimizeNativeWindow(QWindow* window) {
+    NSWindow* ns_win = ResolveNSWindow(window);
+    if (ns_win != nil) {
+        [ns_win miniaturize:nil];
+    }
+}
+
+void ToggleZoomNativeWindow(QWindow* window) {
+    NSWindow* ns_win = ResolveNSWindow(window);
+    if (ns_win != nil) {
+        [ns_win zoom:nil];
+    }
+}
+
+void ToggleFullScreenNativeWindow(QWindow* window) {
+    NSWindow* ns_win = ResolveNSWindow(window);
+    if (ns_win != nil) {
+        [ns_win toggleFullScreen:nil];
     }
 }
 

@@ -38,6 +38,9 @@ set_source_files_properties(components/AppStatusStrip.qml
 set_source_files_properties(components/AppPanel.qml
     PROPERTIES QT_RESOURCE_ALIAS "AppPanel.qml"
 )
+set_source_files_properties(components/LogPanelView.qml
+    PROPERTIES QT_RESOURCE_ALIAS "LogPanelView.qml"
+)
 set_source_files_properties(components/UiDebugOverlay.qml
     PROPERTIES QT_RESOURCE_ALIAS "UiDebugOverlay.qml"
 )
@@ -82,6 +85,7 @@ qt_add_qml_module(robot_replay_ui
         components/AppTimelineSlider.qml
         components/AppStatusStrip.qml
         components/AppPanel.qml
+        components/LogPanelView.qml
         components/UiDebugOverlay.qml
         components/AppTooltipLayer.qml
         components/AppTooltipArea.qml
@@ -103,12 +107,15 @@ qt_add_resources(robot_replay_ui "ui_icons"
         "${CMAKE_SOURCE_DIR}/assets/icons/checked.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/close.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/configuration.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/copy.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/dropdown_off.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/dropdown_on.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/inside.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/locate.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/max_speed.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/minus.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/next.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/outside.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/pause.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/play.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/plus.png"

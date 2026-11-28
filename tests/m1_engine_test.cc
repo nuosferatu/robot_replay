@@ -363,10 +363,65 @@ void TestSpeedAndRendererManagementCommands() {
 
     robot_replay::JsonValue upd_axes = robot_replay::JsonValue::MakeObject();
     upd_axes.SetField("id", axes_id);
+    upd_axes.SetField("shape_style", "arrow");
     upd_axes.SetField("axes_style", "custom");
     upd_axes.SetField("axis_x_color", "amber");
-    ExpectTrue(controller.ExecuteCommand("renderer.update", upd_axes).ok,
-               "renderer.update on custom axes style should succeed");
+    upd_axes.SetField("line_radius", 0.05);
+    upd_axes.SetField("head_ratio", 0.3);
+    upd_axes.SetField("head_radius", 0.12);
+    const auto upd_axes_res = controller.ExecuteCommand("renderer.update", upd_axes);
+    ExpectTrue(upd_axes_res.ok &&
+                   *upd_axes_res.data.FindField("shape_style")->AsString() == "arrow" &&
+                   std::abs(*upd_axes_res.data.FindField("head_ratio")->AsDouble() - 0.3) < 1e-4 &&
+                   std::abs(*upd_axes_res.data.FindField("head_radius")->AsDouble() - 0.12) < 1e-4 &&
+                   std::abs(*upd_axes_res.data.FindField("line_radius")->AsDouble() - 0.05) < 1e-4,
+               "renderer.update on arrow axes style and radii should succeed");
+
+    // 测试 PointCloud 纯色/色彩映射模式与范围更新
+    const std::string default_cloud_id = controller.GetState().renderers[2]->id;
+    robot_replay::JsonValue upd_pc_cmap = robot_replay::JsonValue::MakeObject();
+    upd_pc_cmap.SetField("id", default_cloud_id);
+    upd_pc_cmap.SetField("color_mode", "colormap");
+    upd_pc_cmap.SetField("color_channel", "intensity");
+    upd_pc_cmap.SetField("colormap", "viridis");
+    upd_pc_cmap.SetField("min_value", 0.1);
+    upd_pc_cmap.SetField("max_value", 2.5);
+    const auto pc_cmap_res = controller.ExecuteCommand("renderer.update", upd_pc_cmap);
+    ExpectTrue(pc_cmap_res.ok &&
+                   *pc_cmap_res.data.FindField("color_mode")->AsString() == "colormap" &&
+                   *pc_cmap_res.data.FindField("color_channel")->AsString() == "intensity" &&
+                   *pc_cmap_res.data.FindField("colormap")->AsString() == "viridis" &&
+                   std::abs(*pc_cmap_res.data.FindField("min_value")->AsDouble() - 0.1) < 1e-4 &&
+                   std::abs(*pc_cmap_res.data.FindField("max_value")->AsDouble() - 2.5) < 1e-4,
+               "renderer.update on point cloud colormap settings should succeed");
+
+    // 测试 Pose3D 与 Pose2D 样式（arrow / ray / robot）及半径参数
+    const std::string default_pose3d_id = controller.GetState().renderers[3]->id;
+    robot_replay::JsonValue upd_p3d = robot_replay::JsonValue::MakeObject();
+    upd_p3d.SetField("id", default_pose3d_id);
+    upd_p3d.SetField("pose_style", "ray");
+    upd_p3d.SetField("length", 2.0);
+    upd_p3d.SetField("line_radius", 0.05);
+    upd_p3d.SetField("origin_radius", 0.18);
+    const auto p3d_res = controller.ExecuteCommand("renderer.update", upd_p3d);
+    ExpectTrue(p3d_res.ok &&
+                   *p3d_res.data.FindField("pose_style")->AsString() == "ray" &&
+                   std::abs(*p3d_res.data.FindField("length")->AsDouble() - 2.0) < 1e-4 &&
+                   std::abs(*p3d_res.data.FindField("origin_radius")->AsDouble() - 0.18) < 1e-4,
+               "renderer.update on Pose3D ray style should succeed");
+
+    robot_replay::JsonValue add_p2d = robot_replay::JsonValue::MakeObject();
+    add_p2d.SetField("kind", "pose_2d");
+    add_p2d.SetField("pose_style", "robot");
+    add_p2d.SetField("length", 1.5);
+    const auto add_p2d_res = controller.ExecuteCommand("renderer.add", add_p2d);
+    ExpectTrue(add_p2d_res.ok &&
+                   *add_p2d_res.data.FindField("pose_style")->AsString() == "robot",
+               "renderer.add(pose_2d) with robot style should succeed");
+    const std::string p2d_id = *add_p2d_res.data.FindField("id")->AsString();
+    robot_replay::JsonValue rm_p2d = robot_replay::JsonValue::MakeObject();
+    rm_p2d.SetField("id", p2d_id);
+    ExpectTrue(controller.ExecuteCommand("renderer.remove", rm_p2d).ok, "remove temp pose_2d");
 
     // 测试默认新增点云渲染器时：名称自动采用最小未占用括号编号（Point Cloud(1)）且 topic/sync 默认 None
     robot_replay::JsonValue default_pc_args = robot_replay::JsonValue::MakeObject();
@@ -1011,15 +1066,15 @@ void TestWorkspaceConfigAndSimulationPipeline() {
                    "first frame with large epoch timestamp must not spike actual_speed at 1x");
         c3.ExecuteCommand("playback.stop");
 
-        // 先以 1x 启动并等待加载完成，再切到 MAX 速度跨过 600000ms 数据时间（300ms 墙钟窗口 -> >1000.0x）：
+        // 先以 1x 启动并等待加载完成，再切到 2000x 速度跨过 600000ms 数据时间（300ms 墙钟窗口 -> 2000.0x > 1000.0x）：
         // 底层 actual_speed 浮点数保持原值 > 1000.0，但给速度控制器的字符串显示为 "∞"
         c3.ExecuteCommand("playback.set_speed", s1x);
-        ExpectTrue(c3.ExecuteCommand("playback.play").ok, "play spike_dir before switching to MAX");
+        ExpectTrue(c3.ExecuteCommand("playback.play").ok, "play spike_dir before switching to high speed");
         WaitUntilLoadingFinished(c3);
-        robot_replay::JsonValue smax = robot_replay::JsonValue::MakeObject();
-        smax.SetField("speed", "MAX");
-        c3.ExecuteCommand("playback.set_speed", smax);
-        c3.TickPlayback(300);  // 跨过 2 条大跨度记录（>=600000ms）并触发 300ms 统计窗口刷新
+        robot_replay::JsonValue s2000x = robot_replay::JsonValue::MakeObject();
+        s2000x.SetField("speed", "2000x");
+        c3.ExecuteCommand("playback.set_speed", s2000x);
+        c3.TickPlayback(300);  // 跨过 600000ms（仍远未到达 3000000ms 末尾）并触发 300ms 统计窗口刷新
         ExpectTrue(c3.Playback().GetState().actual_speed > 1000.0,
                    "raw actual_speed float must remain unclamped (>1000.0)");
         ExpectTrue(c3.Playback().GetState().actual_speed_text == "\xE2\x88\x9E",
@@ -1036,6 +1091,58 @@ void TestWorkspaceConfigAndSimulationPipeline() {
     std::filesystem::remove_all(config_dir, ec);
 }
 
+void TestMultiFileWatermarkAlignmentAndMaxSpeed() {
+    const auto temp_dir =
+        std::filesystem::temp_directory_path() / "robot_replay_alignment_max_speed_test";
+    std::error_code ec;
+    std::filesystem::remove_all(temp_dir, ec);
+
+    // 构造极度不均衡的多文件频率（400 帧 10Hz 点云 vs 800 帧 20Hz 位姿 vs ~1500 条日志，跨越 40 秒）
+    const bool generated = CreateTestFixtureDirectory(temp_dir, 400, 1700000000000LL);
+    ExpectTrue(generated, "CreateTestFixtureDirectory(400) should succeed");
+
+    robot_replay::DualBufferConfig cfg;
+    cfg.front_window_capacity = 128;
+    cfg.flush_ratio = 0.8;
+    cfg.read_batch_per_file = 32;
+    cfg.throttle_delay_ms = 0;
+
+    robot_replay::AppController controller(cfg);
+    robot_replay::JsonValue dir_args = robot_replay::JsonValue::MakeObject();
+    dir_args.SetField("path", temp_dir.string());
+    ExpectTrue(controller.ExecuteCommand("data.set_directory", dir_args).ok,
+               "data.set_directory for alignment test should succeed");
+
+    robot_replay::JsonValue max_args = robot_replay::JsonValue::MakeObject();
+    max_args.SetField("speed", "MAX");
+    ExpectTrue(controller.ExecuteCommand("playback.set_speed", max_args).ok,
+               "set_speed(MAX) for alignment test should succeed");
+
+    ExpectTrue(controller.ExecuteCommand("playback.play").ok,
+               "playback.play for alignment test should succeed");
+    WaitUntilLoadingFinished(controller);
+
+    // 在 FollowPlayback + MAX 模式下按 100ms 周期推进，应在极少 Tick 内以远超 100x 的速率播完且 PENDING QUEUE 清零
+    int ticks = 0;
+    while (ticks < 20 && controller.Playback().GetState().status == robot_replay::PlaybackStatus::Playing) {
+        controller.TickPlayback(100);
+        ++ticks;
+    }
+
+    const auto& pb = controller.Playback().GetState();
+    const auto stats = controller.Playback().GetBufferStats();
+    ExpectTrue(pb.loading_finished, "imbalanced multi-file dataset should finish loading");
+    ExpectTrue(pb.staging_queue_records == 0 && controller.Playback().StagingQueue().Empty(),
+               "PENDING QUEUE must be completely drained with zero stranded text logs");
+    ExpectTrue(controller.Playback().Store().GetBounds().total_records == stats.records_read,
+               "all records from cloud/pose/log must be emitted into TimelineStore");
+    ExpectTrue(ticks <= 5,
+               "budgeted MAX speed must finish 40s dataset within a few 100ms ticks (not 2 events/tick)");
+
+    controller.ExecuteCommand("playback.stop");
+    std::filesystem::remove_all(temp_dir, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -1043,6 +1150,7 @@ int main() {
     TestSpeedAndRendererManagementCommands();
     TestPreferencesAndWorkspacePersistence();
     TestWorkspaceConfigAndSimulationPipeline();
+    TestMultiFileWatermarkAlignmentAndMaxSpeed();
 
     if (g_failed_checks > 0) {
         std::cerr << "m1_engine_test failed with " << g_failed_checks << " error(s).\n";

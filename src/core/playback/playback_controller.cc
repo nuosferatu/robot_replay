@@ -1,6 +1,7 @@
 #include "core/playback/playback_controller.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iomanip>
 #include <sstream>
@@ -10,7 +11,10 @@ namespace robot_replay {
 namespace {
 
 constexpr int64_t ACTUAL_SPEED_UPDATE_INTERVAL_MS = 300;
-constexpr int64_t MAX_MODE_STEP_BUDGET_EVENTS = 2;
+// 100ms 主驱动周期内，极速模式（MAX）单次 Tick 最多占用 30ms 墙钟预算推进数据，
+// 剩余 >=70ms 严格留给 Qt UI 渲染与用户交互，防止主线程卡死。
+constexpr int64_t MAX_MODE_WALL_BUDGET_MS = 30;
+constexpr int64_t MAX_MODE_CHUNK_SPAN_MS = 2000;
 constexpr double MAX_DISPLAY_SPEED_MULTIPLIER = 1000.0;
 
 }  // namespace
@@ -363,24 +367,48 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
     }
 
     const int64_t loader_watermark = staging_queue_.ReadyUntilTsMs();
+    const auto tick_start = std::chrono::steady_clock::now();
+    auto budget_exceeded = [&tick_start]() -> bool {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - tick_start
+        ).count();
+        return elapsed >= MAX_MODE_WALL_BUDGET_MS;
+    };
 
     // 阶段二模式 2（独立固定模拟倍速）：无论回放处于播放、暂停还是回看历史，后台模拟闸门始终按固定速率稳步推进
     if (feed_mode_ == FeedMode::FixedSpeed && wall_dt_ms > 0 && !staging_queue_.Empty()) {
-        int64_t next_sim_ts = sim_cursor_ts_ms_;
         if (fixed_sim_is_max_) {
-            next_sim_ts = loader_watermark;
+            // 极速固定模拟模式：在单次 Tick 墙钟预算内按时间块全速放行，既跑出真实极速又不阻塞 UI 渲染
+            while (!staging_queue_.Empty()) {
+                const int64_t cur_watermark = staging_queue_.ReadyUntilTsMs();
+                const int64_t chunk_target =
+                    (sim_cursor_ts_ms_ < cur_watermark)
+                        ? std::min(cur_watermark, sim_cursor_ts_ms_ + MAX_MODE_CHUNK_SPAN_MS)
+                        : cur_watermark;
+                const bool emitted = EmitThroughGateUpTo(chunk_target);
+                if (chunk_target > sim_cursor_ts_ms_) {
+                    sim_cursor_ts_ms_ = chunk_target;
+                }
+                if (emitted) {
+                    changed = true;
+                }
+                if (!emitted || sim_cursor_ts_ms_ >= cur_watermark || budget_exceeded()) {
+                    break;
+                }
+            }
         } else {
+            int64_t next_sim_ts = sim_cursor_ts_ms_;
             fractional_sim_ms_ += static_cast<double>(wall_dt_ms) * fixed_sim_multiplier_;
             const int64_t sim_delta = static_cast<int64_t>(std::floor(fractional_sim_ms_));
             if (sim_delta > 0) {
                 fractional_sim_ms_ -= static_cast<double>(sim_delta);
                 next_sim_ts = std::min(sim_cursor_ts_ms_ + sim_delta, loader_watermark);
             }
-        }
-        if (next_sim_ts > sim_cursor_ts_ms_ || fixed_sim_is_max_) {
-            sim_cursor_ts_ms_ = std::max(sim_cursor_ts_ms_, next_sim_ts);
-            if (EmitThroughGateUpTo(sim_cursor_ts_ms_)) {
-                changed = true;
+            if (next_sim_ts > sim_cursor_ts_ms_) {
+                sim_cursor_ts_ms_ = std::max(sim_cursor_ts_ms_, next_sim_ts);
+                if (EmitThroughGateUpTo(sim_cursor_ts_ms_)) {
+                    changed = true;
+                }
             }
         }
     }
@@ -389,23 +417,45 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
     if (state_.status == PlaybackStatus::Playing && wall_dt_ms > 0) {
         // 使用首帧引导后的有效回放时间戳作为增量基线，避免首帧将 start_ts_ms - 0 误计入瞬时速度
         const int64_t play_base_ts = state_.current_ts_ms;
-        // 跟随回放模式下播放上限为阶段一加载水位线；独立模拟模式下播放上限严格不超过当前模拟闸门进度
+        // 跟随回放模式下播放上限为阶段一安全水位线；独立模拟模式下播放上限严格不超过当前模拟闸门进度
         const int64_t playback_ceiling = (feed_mode_ == FeedMode::FollowPlayback)
                                              ? std::max(sim_cursor_ts_ms_, loader_watermark)
                                              : sim_cursor_ts_ms_;
         int64_t next_ts = play_base_ts;
 
         if (is_max_speed_) {
-            // 极速模式：跳过墙钟等待，每周期向前跨步（跟随回放模式下同步推进分发闸门）
-            for (int64_t step = 0; step < MAX_MODE_STEP_BUDGET_EVENTS; ++step) {
-                auto candidate = store_.FindNextTimestamp(next_ts, "any");
-                if (!candidate.has_value() && feed_mode_ == FeedMode::FollowPlayback) {
-                    candidate = staging_queue_.PeekNextMatchingTimestamp(next_ts, "any");
+            // 极速模式：在单周期墙钟预算（MAX_MODE_WALL_BUDGET_MS）内按时间块全速推进并放行数据，
+            // 周期结束统一刷新一次快照与渲染，既能跑出高于 128x 的真实极速，又为 Qt 交互预留充足时间。
+            while (next_ts < playback_ceiling) {
+                int64_t step_target =
+                    std::min(playback_ceiling, next_ts + MAX_MODE_CHUNK_SPAN_MS);
+                if (feed_mode_ == FeedMode::FollowPlayback && step_target > sim_cursor_ts_ms_) {
+                    sim_cursor_ts_ms_ = step_target;
+                    if (EmitThroughGateUpTo(sim_cursor_ts_ms_)) {
+                        changed = true;
+                    } else if (step_target < playback_ceiling) {
+                        // 若该时间段内无记录（稀疏大跨度数据），直接跳至下一条安全记录避免空转
+                        const auto next_staged =
+                            staging_queue_.PeekNextMatchingTimestamp(step_target, "any");
+                        if (next_staged.has_value() && *next_staged <= playback_ceiling) {
+                            step_target = *next_staged;
+                            sim_cursor_ts_ms_ = std::max(sim_cursor_ts_ms_, step_target);
+                            if (EmitThroughGateUpTo(sim_cursor_ts_ms_)) {
+                                changed = true;
+                            }
+                        }
+                    }
                 }
-                if (!candidate.has_value() || *candidate > playback_ceiling) {
+                next_ts = step_target;
+                if (budget_exceeded()) {
                     break;
                 }
-                next_ts = *candidate;
+            }
+            // 若待分发队列中仍有 <= sim_cursor_ts_ms_ 的尾帧（如加载刚结束），一并放行
+            if (feed_mode_ == FeedMode::FollowPlayback && !staging_queue_.Empty()) {
+                if (EmitThroughGateUpTo(std::max(sim_cursor_ts_ms_, next_ts))) {
+                    changed = true;
+                }
             }
         } else {
             fractional_data_ms_ += static_cast<double>(wall_dt_ms) * target_multiplier_;
@@ -414,13 +464,20 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
                 fractional_data_ms_ -= static_cast<double>(delta_ms);
                 next_ts = std::min(play_base_ts + delta_ms, playback_ceiling);
             }
-        }
 
-        // 跟随回放模式下：仅当播放游标推进超过当前已放行前沿时，同步放行阶段二闸门（往回看历史绝不重复投喂）
-        if (feed_mode_ == FeedMode::FollowPlayback && next_ts > sim_cursor_ts_ms_) {
-            sim_cursor_ts_ms_ = next_ts;
-            if (EmitThroughGateUpTo(sim_cursor_ts_ms_)) {
-                changed = true;
+            // 跟随回放模式下：仅当播放游标推进超过当前已放行前沿时，同步放行阶段二闸门（往回看历史绝不重复投喂）
+            if (feed_mode_ == FeedMode::FollowPlayback && next_ts > sim_cursor_ts_ms_) {
+                sim_cursor_ts_ms_ = next_ts;
+                if (EmitThroughGateUpTo(sim_cursor_ts_ms_)) {
+                    changed = true;
+                }
+            } else if (feed_mode_ == FeedMode::FollowPlayback && !staging_queue_.Empty()) {
+                const auto first_staged = staging_queue_.FirstTsMs();
+                if (first_staged.has_value() && *first_staged <= sim_cursor_ts_ms_) {
+                    if (EmitThroughGateUpTo(sim_cursor_ts_ms_)) {
+                        changed = true;
+                    }
+                }
             }
         }
 

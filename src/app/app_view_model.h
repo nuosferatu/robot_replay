@@ -3,6 +3,7 @@
 
 #include <QElapsedTimer>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
@@ -58,6 +59,7 @@ class AppViewModel : public QObject {
     Q_PROPERTY(double cameraTargetX READ CameraTargetX NOTIFY stateChanged)
     Q_PROPERTY(double cameraTargetY READ CameraTargetY NOTIFY stateChanged)
     Q_PROPERTY(double cameraTargetZ READ CameraTargetZ NOTIFY stateChanged)
+    Q_PROPERTY(QString cameraViewMode READ CameraViewMode NOTIFY stateChanged)
     Q_PROPERTY(bool isCameraModified READ IsCameraModified NOTIFY stateChanged)
 
     // M1 回放与时间轴只读绑定属性
@@ -78,8 +80,9 @@ class AppViewModel : public QObject {
     Q_PROPERTY(QString stepFilter READ StepFilter NOTIFY stateChanged)
     Q_PROPERTY(QStringList stepOptions READ StepOptions NOTIFY stateChanged)
 
-    // 侧边栏可折叠渲染器配置模型与右侧日志面板数据
+    // 侧边栏可折叠渲染器配置模型与多 LogView 面板数据
     Q_PROPERTY(QVariantList renderersModel READ RenderersModel NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList logViewsModel READ LogViewsModel NOTIFY stateChanged)
     Q_PROPERTY(QVariantList visibleLogsModel READ VisibleLogsModel NOTIFY stateChanged)
     Q_PROPERTY(QString activeLogViewId READ ActiveLogViewId NOTIFY stateChanged)
     Q_PROPERTY(QStringList logViewAvailableTags READ LogViewAvailableTags NOTIFY stateChanged)
@@ -87,6 +90,9 @@ class AppViewModel : public QObject {
     Q_PROPERTY(bool logViewRainbowColors READ LogViewRainbowColors NOTIFY stateChanged)
     Q_PROPERTY(bool logViewShowTag READ LogViewShowTag NOTIFY stateChanged)
     Q_PROPERTY(bool logViewFollow READ LogViewFollow NOTIFY stateChanged)
+
+    // 当前活动顶层窗口（用于 Window 菜单选中对勾与最小化/最大化/全屏操作）
+    Q_PROPERTY(QWindow* activeAppWindow READ ActiveAppWindow NOTIFY activeAppWindowChanged)
 
     // Debug & Probe 结构化探针视图
     Q_PROPERTY(QString probeStateJson READ ProbeStateJson NOTIFY stateChanged)
@@ -144,6 +150,7 @@ public:
     double CameraTargetX() const;
     double CameraTargetY() const;
     double CameraTargetZ() const;
+    QString CameraViewMode() const;
     bool IsCameraModified() const;
 
     QString LogDirectory() const;
@@ -164,6 +171,7 @@ public:
     QStringList StepOptions() const;
 
     QVariantList RenderersModel() const;
+    QVariantList LogViewsModel() const;
     QVariantList VisibleLogsModel() const;
     QString ActiveLogViewId() const;
     QStringList LogViewAvailableTags() const;
@@ -171,6 +179,7 @@ public:
     bool LogViewRainbowColors() const;
     bool LogViewShowTag() const;
     bool LogViewFollow() const;
+    QWindow* ActiveAppWindow() const;
 
     QString ProbeStateJson() const;
     QString SnapshotProbeJson() const;
@@ -199,14 +208,27 @@ public:
                                              const QVariant& value);
     Q_INVOKABLE void resetCamera();
     Q_INVOKABLE void clearTrace();
+    Q_INVOKABLE void setCameraViewMode(const QString& mode);
     Q_INVOKABLE void setCamera(double yaw_deg,
                                double pitch_deg,
                                double distance,
                                double target_x,
                                double target_y,
                                double target_z);
+    Q_INVOKABLE QVariantList visibleLogsFor(const QString& renderer_id) const;
     Q_INVOKABLE QString queryProbeJson(const QString& probe_name) const;
     Q_INVOKABLE void configureWindow(QWindow* window, bool only_close_button) const;
+    Q_INVOKABLE void registerFloatingWindowTitlebarMenu(QWindow* window, QObject* panel_target);
+    Q_INVOKABLE void unregisterFloatingWindowTitlebarMenu(QWindow* window);
+    Q_INVOKABLE QStringList floatingWindowTitlebarMenuItems(QWindow* window) const;
+    Q_INVOKABLE bool triggerFloatingWindowTitlebarDock(QWindow* window);
+    Q_INVOKABLE void syncNativeViewLogMenus(const QVariantList& states) const;
+    Q_INVOKABLE void syncNativeWindowMenuCheck(const QString& active_title) const;
+    Q_INVOKABLE void bringAllWindowsToFront(QWindow* main_window);
+    Q_INVOKABLE void activateWindow(QWindow* window);
+    Q_INVOKABLE void minimizeActiveWindow(QWindow* fallback_window = nullptr);
+    Q_INVOKABLE void toggleZoomActiveWindow(QWindow* fallback_window = nullptr);
+    Q_INVOKABLE void toggleFullScreenActiveWindow(QWindow* fallback_window = nullptr);
     Q_INVOKABLE void scheduleRepaintAllWindows();
     Q_INVOKABLE void requestApplicationExit();
     Q_INVOKABLE void copyToClipboard(const QString& text);
@@ -243,21 +265,38 @@ public:
     Q_INVOKABLE void setRendererGridResolution(const QString& id, double resolution);
     Q_INVOKABLE void setRendererGridSubdivisions(const QString& id, int subdivisions);
     Q_INVOKABLE void setRendererGridMajorCells(const QString& id, int major_cells);
+    Q_INVOKABLE void setRendererAxesShapeStyle(const QString& id, const QString& shape_style);
     Q_INVOKABLE void setRendererAxesStyle(const QString& id, const QString& style);
     Q_INVOKABLE void setRendererAxisColor(const QString& id,
                                           const QString& axis,
                                           const QString& color_name);
+    Q_INVOKABLE void setRendererAxisLength(const QString& id, double length);
+    Q_INVOKABLE void setRendererLineRadius(const QString& id, double radius);
+    Q_INVOKABLE void setRendererHeadRatio(const QString& id, double ratio);
+    Q_INVOKABLE void setRendererHeadRadius(const QString& id, double radius);
+    Q_INVOKABLE void setRendererOriginRadius(const QString& id, double radius);
+    Q_INVOKABLE void setRendererColorMode(const QString& id, const QString& mode);
+    Q_INVOKABLE void setRendererColorChannel(const QString& id, const QString& channel);
+    Q_INVOKABLE void setRendererColormap(const QString& id, const QString& colormap);
+    Q_INVOKABLE void setRendererColorRange(const QString& id, double min_val, double max_val);
+    Q_INVOKABLE void setRendererPoseStyle(const QString& id, const QString& style);
+    Q_INVOKABLE void setRendererLength(const QString& id, double length);
     Q_INVOKABLE void setRendererTagFilter(const QString& id, const QString& tag_filter);
     Q_INVOKABLE void setRendererRainbowColors(const QString& id, bool rainbow_colors);
     Q_INVOKABLE void setRendererShowTag(const QString& id, bool show_tag);
     Q_INVOKABLE void setRendererFollow(const QString& id, bool follow);
+    Q_INVOKABLE void setLogPanelVisible(bool visible);
     Q_INVOKABLE void closeLogPanel();
 
 signals:
     void stateChanged();
+    void activeAppWindowChanged();
     void applicationExitRequested();
 
 private:
+    QVariantList BuildVisibleLogsForConfig(const LogViewRendererConfig& log_cfg) const;
+    QStringList BuildAvailableTagsForConfig(const LogViewRendererConfig& log_cfg) const;
+    QWindow* ResolveTargetWindow(QWindow* fallback_window) const;
     void SyncPlaybackTimer();
     void RefreshSystemTheme();
     void ScheduleRepaintAllWindows();
@@ -275,6 +314,7 @@ private:
     bool exit_requested_ = false;
     void* platform_theme_observer_ = nullptr;
     int scene_revision_ = 0;
+    QPointer<QWindow> last_active_window_;
 
     QTimer playback_timer_;
     QElapsedTimer wall_clock_;
