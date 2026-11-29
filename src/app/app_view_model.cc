@@ -211,7 +211,7 @@ AppViewModel::~AppViewModel() {
 }
 
 void AppViewModel::ScheduleRepaintAllWindows() {
-    if (exit_requested_) {
+    if (exit_requested_ || !GetPlatformCapabilities().needs_post_theme_window_repaint) {
         return;
     }
     auto repaint_now = [this]() {
@@ -248,6 +248,7 @@ void AppViewModel::RefreshSystemTheme() {
 
     system_is_dark_ = next_dark;
     if (controller_.GetState().theme == ThemeMode::System) {
+        ApplyPlatformThemeMode(ThemeMode::System);
         ++scene_revision_;
         emit stateChanged();
         ScheduleRepaintAllWindows();
@@ -1236,6 +1237,9 @@ bool AppViewModel::triggerFloatingWindowTitlebarDock(QWindow* window) {
 }
 
 void AppViewModel::syncNativeViewLogMenus(const QVariantList& states) const {
+    if (!GetPlatformCapabilities().needs_native_menu_state_sync) {
+        return;
+    }
     std::vector<ViewLogSubmenuCheckState> native_states;
     native_states.reserve(static_cast<size_t>(states.size()));
     for (const QVariant& item : states) {
@@ -1252,6 +1256,9 @@ void AppViewModel::syncNativeViewLogMenus(const QVariantList& states) const {
 }
 
 void AppViewModel::syncNativeWindowMenuCheck(const QString& active_title) const {
+    if (!GetPlatformCapabilities().needs_native_menu_state_sync) {
+        return;
+    }
     SyncNativeWindowMenuActiveTitle(active_title);
 }
 

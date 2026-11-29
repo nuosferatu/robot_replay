@@ -14,6 +14,7 @@
 #include "app/font_loader.h"
 #include "app/platform_window.h"
 #include "core/state/app_controller.h"
+#include "core/storage/path_utf8.h"
 #include "render/gl_viewport_item.h"
 
 Q_IMPORT_QML_PLUGIN(RobotReplayPlugin)
@@ -63,7 +64,7 @@ int main(int argc, char* argv[]) {
     const QString config_root = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
     robot_replay::AppController controller(
         robot_replay::DualBufferConfig{},
-        std::filesystem::path(config_root.toStdString())
+        robot_replay::PathFromUtf8(config_root.toStdString())
     );
 
     // 注入纯 C++ 场景提供器给 OpenGL 视口（零 QML 大数据序列化）

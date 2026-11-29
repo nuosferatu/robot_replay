@@ -1,5 +1,7 @@
 set(PLATFORM_WINDOW_SOURCES
     platform_window.h
+    app_icon_renderer.h
+    app_icon_renderer.cc
 )
 
 set(APP_ICON_SOURCES)
@@ -12,10 +14,10 @@ if(APPLE)
     )
     list(APPEND APP_ICON_SOURCES ${MACOS_ICON_FILE})
 elseif(WIN32)
-    list(APPEND PLATFORM_WINDOW_SOURCES platform_window_stub.cc)
+    list(APPEND PLATFORM_WINDOW_SOURCES platform_window_win.cc)
     list(APPEND APP_ICON_SOURCES app_icon.rc)
 else()
-    list(APPEND PLATFORM_WINDOW_SOURCES platform_window_stub.cc)
+    list(APPEND PLATFORM_WINDOW_SOURCES platform_window_linux.cc)
 endif()
 
 qt_add_executable(robot_replay_app
@@ -81,6 +83,9 @@ if(APPLE)
         COMMENT "Bundling fonts into RobotReplay.app/Contents/Resources/fonts"
     )
 else()
+    if(WIN32)
+        target_link_libraries(robot_replay_app PRIVATE dwmapi user32 advapi32)
+    endif()
     add_custom_command(TARGET robot_replay_app POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/assets/fonts"

@@ -1,9 +1,13 @@
+#include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <iostream>
 #include <string>
 
 #include "core/api/json_value.h"
 #include "core/state/app_controller.h"
+#include "core/storage/config_store.h"
+#include "core/storage/path_utf8.h"
 
 namespace {
 
@@ -265,6 +269,36 @@ void TestThemeAndUiLayoutCommands() {
     ExpectTrue(controller.GetState().settings_window_open, "settings window should now be open");
 }
 
+void TestUtf8PathAndChineseWorkspacePersistence() {
+    const std::string utf8_dir_name = "robot_replay_utf8_\xE6\xB5\x8B\xE8\xAF\x95";  // "测试"
+    const std::string utf8_ws_name = "\xE5\xB7\xA5\xE4\xBD\x9C\xE5\x8C\xBA_A";       // "工作区_A"
+
+    const std::filesystem::path temp_root =
+        std::filesystem::temp_directory_path() / robot_replay::PathFromUtf8(utf8_dir_name);
+    std::error_code ec;
+    std::filesystem::remove_all(temp_root, ec);
+
+    const std::string roundtrip_root = robot_replay::PathToUtf8(temp_root);
+    ExpectTrue(robot_replay::PathFromUtf8(roundtrip_root) == temp_root,
+               "UTF-8 path round-trip must preserve non-ASCII directory names");
+
+    robot_replay::ConfigStore store(temp_root);
+    robot_replay::WorkspaceConfig ws;
+    ws.name = utf8_ws_name;
+    ExpectTrue(store.SaveWorkspace(ws), "SaveWorkspace should support UTF-8 non-ASCII names");
+
+    const auto listed = store.ListWorkspaces();
+    ExpectTrue(std::find(listed.begin(), listed.end(), utf8_ws_name) != listed.end(),
+               "ListWorkspaces should return UTF-8 non-ASCII workspace name intact");
+
+    robot_replay::WorkspaceConfig loaded;
+    ExpectTrue(store.LoadWorkspace(utf8_ws_name, loaded),
+               "LoadWorkspace should reload UTF-8 non-ASCII workspace");
+    ExpectTrue(loaded.name == utf8_ws_name, "reloaded workspace name must match UTF-8 original");
+
+    std::filesystem::remove_all(temp_root, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -273,6 +307,7 @@ int main() {
     TestStateProbeJsonSerialization();
     TestTraceObservability();
     TestThemeAndUiLayoutCommands();
+    TestUtf8PathAndChineseWorkspacePersistence();
 
     if (g_failed_checks > 0) {
         std::cerr << "Tests failed with " << g_failed_checks << " error(s).\n";

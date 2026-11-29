@@ -13,6 +13,25 @@ class QWindow;
 
 namespace robot_replay {
 
+// 平台特性与兼容性能力声明（由各平台实现文件在编译期静态提供，避免业务层散落 OS 判断）
+struct PlatformCapabilities {
+    // 切换主题或关闭模态窗后是否需要跨原生外观事务周期多次强刷窗口（macOS Cocoa + OpenGL 专属）
+    bool needs_post_theme_window_repaint = false;
+    // 动态子菜单勾选状态是否需要手动回写原生菜单对象（绕过 macOS Qt 6 QCocoaMenu 缺陷）
+    bool needs_native_menu_state_sync = false;
+    // 是否使用屏幕顶部全局应用菜单栏（macOS 为 true，Windows/Linux 为 false）
+    bool uses_global_menu_bar = false;
+    // 是否支持原生标题栏右键“Dock Window”菜单项
+    bool supports_native_titlebar_dock_menu = false;
+    // 是否支持动态切换应用图标风格（Rounded / Borderless）
+    bool supports_dynamic_icon_style = false;
+    // 是否支持将应用深浅色模式同步到原生窗口标题栏
+    bool supports_native_titlebar_theme = false;
+};
+
+// 获取当前运行平台的特性能力表
+const PlatformCapabilities& GetPlatformCapabilities();
+
 // 强制当前应用进程使用英文区域与系统菜单语言（例如 macOS 上显示 Preferences... 而非中文“首选项”），
 // 并关闭 macOS 窗口恢复/“退出并保留窗口”持久化机制
 void ConfigurePlatformEnglishLocale();

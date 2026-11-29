@@ -12,6 +12,19 @@ namespace {
 std::unordered_map<QWindow*, std::function<void()>> g_stub_floating_titlebar_callbacks;
 }  // namespace
 
+// 仅供无头单元测试（offscreen QPA）使用的平台桩实现
+const PlatformCapabilities& GetPlatformCapabilities() {
+    static constexpr PlatformCapabilities kCaps{
+        /*needs_post_theme_window_repaint=*/false,
+        /*needs_native_menu_state_sync=*/false,
+        /*uses_global_menu_bar=*/false,
+        /*supports_native_titlebar_dock_menu=*/true,
+        /*supports_dynamic_icon_style=*/false,
+        /*supports_native_titlebar_theme=*/false,
+    };
+    return kCaps;
+}
+
 void ConfigurePlatformEnglishLocale() {}
 
 void InstallPlatformMenuSanitizer() {}

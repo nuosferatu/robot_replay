@@ -16,6 +16,9 @@ if(APPLE)
     if(EXISTS "/opt/homebrew/opt/qt")
         list(APPEND CMAKE_PREFIX_PATH "/opt/homebrew/opt/qt")
     endif()
+elseif(MSVC)
+    # 统一 MSVC 源码与执行字符集为 UTF-8，与 macOS / Linux 行为严格一致
+    add_compile_options(/utf-8)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick OpenGL Test)

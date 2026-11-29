@@ -5,6 +5,7 @@
 #include <sstream>
 
 #include "core/api/json_value.h"
+#include "core/storage/path_utf8.h"
 
 namespace robot_replay {
 
@@ -53,7 +54,7 @@ std::filesystem::path ConfigStore::WorkspacesDir() const {
 }
 
 std::filesystem::path ConfigStore::WorkspaceDir(const std::string& name) const {
-    return WorkspacesDir() / name;
+    return WorkspacesDir() / PathFromUtf8(name);
 }
 
 std::filesystem::path ConfigStore::WorkspacePath(const std::string& name) const {
@@ -61,7 +62,7 @@ std::filesystem::path ConfigStore::WorkspacePath(const std::string& name) const 
 }
 
 std::filesystem::path ConfigStore::LegacyWorkspacePath(const std::string& name) const {
-    return WorkspacesDir() / (name + ".json");
+    return WorkspacesDir() / PathFromUtf8(name + ".json");
 }
 
 std::filesystem::path ConfigStore::WorkspaceParamsPath(const std::string& name) const {
@@ -160,9 +161,9 @@ std::vector<std::string> ConfigStore::ListWorkspaces() const {
         std::filesystem::is_directory(WorkspacesDir(), ec)) {
         for (const auto& entry : std::filesystem::directory_iterator(WorkspacesDir(), ec)) {
             if (entry.is_directory()) {
-                names.push_back(entry.path().filename().string());
+                names.push_back(PathToUtf8(entry.path().filename()));
             } else if (entry.is_regular_file() && entry.path().extension() == ".json") {
-                names.push_back(entry.path().stem().string());
+                names.push_back(PathToUtf8(entry.path().stem()));
             }
         }
     }

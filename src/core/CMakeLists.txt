@@ -19,6 +19,7 @@ add_library(robot_replay_core STATIC
     storage/dual_buffer_loader.cc
     storage/config_store.h
     storage/config_store.cc
+    storage/path_utf8.h
     playback/playback_controller.h
     playback/playback_controller.cc
     workspace/workspace_config_schema.h

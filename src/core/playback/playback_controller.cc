@@ -6,6 +6,8 @@
 #include <iomanip>
 #include <sstream>
 
+#include "core/storage/path_utf8.h"
+
 namespace robot_replay {
 
 namespace {
@@ -137,7 +139,7 @@ bool PlaybackController::Play() {
             active_workspace_->OnStart(*active_sim_ctx_);
         }
 
-        if (!loader_.Start(state_.log_directory, session.workspace_config)) {
+        if (!loader_.Start(PathFromUtf8(state_.log_directory), session.workspace_config)) {
             TeardownWorkspaceSession();
             return false;
         }
