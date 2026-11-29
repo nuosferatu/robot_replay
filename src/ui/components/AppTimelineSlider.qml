@@ -135,9 +135,9 @@ Item {
                 TooltipBus.setStatusHint(root, containsMouse, root.statusHint)
             }
 
-            onEntered: function(mouse) {
-                root.hoverX = mouse.x
-                root.hoverTsMs = root.xToTimestamp(mouse.x)
+            onEntered: {
+                root.hoverX = Math.max(0, Math.min(trackArea.width, mouseX))
+                root.hoverTsMs = root.xToTimestamp(root.hoverX)
             }
 
             onPositionChanged: function(mouse) {
