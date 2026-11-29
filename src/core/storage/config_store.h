@@ -32,6 +32,7 @@ struct WorkspaceConfig {
     int right_panel_width = DEFAULT_RIGHT_PANEL_WIDTH;
     bool status_bar_visible = true;
     bool debug_panel_visible = false;
+    bool selection_panel_visible = false;
     std::vector<RendererConfigPtr> renderers;
 };
 

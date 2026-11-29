@@ -2,6 +2,8 @@
 #define ROBOT_REPLAY_CORE_STATE_RENDERER_CONFIG_H_
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -11,8 +13,19 @@
 
 namespace robot_replay {
 
-// 左侧边栏统一图层渲染器种类枚举（2D 位姿与 3D 位姿各自独立）
-enum class RendererKind { Grid, Axes, PointCloud, Pose2D, Pose3D, LogView };
+// 左侧边栏统一图层渲染器种类枚举（2D/3D 位姿独立，支持 Path、MarkerArray、Details、Images）
+enum class RendererKind {
+    Grid,
+    Axes,
+    PointCloud,
+    Pose2D,
+    Pose3D,
+    Path,
+    MarkerArray,
+    LogView,
+    Details,
+    Images
+};
 
 inline std::string RendererKindToString(RendererKind kind) {
     switch (kind) {
@@ -26,8 +39,16 @@ inline std::string RendererKindToString(RendererKind kind) {
             return "pose_2d";
         case RendererKind::Pose3D:
             return "pose_3d";
+        case RendererKind::Path:
+            return "path";
+        case RendererKind::MarkerArray:
+            return "marker_array";
         case RendererKind::LogView:
             return "log_view";
+        case RendererKind::Details:
+            return "details";
+        case RendererKind::Images:
+            return "images";
     }
     return "point_cloud";
 }
@@ -54,8 +75,24 @@ inline bool TryParseRendererKind(const std::string& text, RendererKind& out_kind
         out_kind = RendererKind::Pose3D;
         return true;
     }
+    if (text == "path") {
+        out_kind = RendererKind::Path;
+        return true;
+    }
+    if (text == "marker_array") {
+        out_kind = RendererKind::MarkerArray;
+        return true;
+    }
     if (text == "log_view") {
         out_kind = RendererKind::LogView;
+        return true;
+    }
+    if (text == "details") {
+        out_kind = RendererKind::Details;
+        return true;
+    }
+    if (text == "images") {
+        out_kind = RendererKind::Images;
         return true;
     }
     return false;
@@ -69,8 +106,16 @@ inline DataType ExpectedDataTypeForRenderer(RendererKind kind) {
             return DataType::Pose2D;
         case RendererKind::Pose3D:
             return DataType::Pose3D;
+        case RendererKind::Path:
+            return DataType::Path;
+        case RendererKind::MarkerArray:
+            return DataType::MarkerArray;
         case RendererKind::LogView:
             return DataType::TextLog;
+        case RendererKind::Details:
+            return DataType::Details;
+        case RendererKind::Images:
+            return DataType::Images;
         case RendererKind::Grid:
         case RendererKind::Axes:
             return DataType::Unknown;
@@ -90,8 +135,16 @@ inline std::string DefaultDisplayNameForRenderer(RendererKind kind) {
             return "Pose 2D";
         case RendererKind::Pose3D:
             return "Pose 3D";
+        case RendererKind::Path:
+            return "Path";
+        case RendererKind::MarkerArray:
+            return "Marker Array";
         case RendererKind::LogView:
             return "Log View";
+        case RendererKind::Details:
+            return "Details";
+        case RendererKind::Images:
+            return "Images";
     }
     return "Renderer";
 }
@@ -99,6 +152,10 @@ inline std::string DefaultDisplayNameForRenderer(RendererKind kind) {
 // 渲染器配置公共基类：仅保存所有渲染器共通的基础标识与显示开关，
 // 各渲染器的专属参数均下沉至对应派生配置类中独立维护。
 struct RendererConfig {
+    // 单个数据渲染器的独立 Decay 窗口默认值与上限（单位毫秒；0 表示仅当前毫秒精确匹配）
+    static constexpr int64_t DEFAULT_DECAY_MS = 100;
+    static constexpr int64_t MAX_DECAY_MS = 86400000;
+
     std::string id;
     std::string name;
     bool enabled = true;
@@ -108,6 +165,8 @@ struct RendererConfig {
     virtual RendererKind Kind() const = 0;
     virtual std::shared_ptr<RendererConfig> Clone() const = 0;
     virtual JsonValue ToJson() const = 0;
+    // 序列化用于写入工作区 layout.json 与未保存变更比对的配置（子类可剔除纯运行期面板交互字段）
+    virtual JsonValue ToLayoutJson() const { return ToJson(); }
     virtual bool ApplyPatch(const JsonValue& args, std::string& out_error) = 0;
 
 protected:
@@ -133,6 +192,56 @@ protected:
 
     static double ClampDouble(double val, double low, double high) {
         return std::max(low, std::min(val, high));
+    }
+
+    static int64_t ClampDecayMs(int64_t val) {
+        return std::max<int64_t>(0, std::min<int64_t>(val, MAX_DECAY_MS));
+    }
+
+    static bool ApplyDecayMsField(const JsonValue& args, int64_t& target_decay_ms) {
+        if (const auto* v = args.FindField("decay_ms"); v != nullptr) {
+            if (const auto iv = v->AsInt(); iv.has_value()) {
+                target_decay_ms = ClampDecayMs(*iv);
+                return true;
+            }
+            if (const auto dv = v->AsDouble(); dv.has_value() && std::isfinite(*dv)) {
+                const double clamped_double =
+                    ClampDouble(*dv, 0.0, static_cast<double>(MAX_DECAY_MS));
+                target_decay_ms = ClampDecayMs(static_cast<int64_t>(std::llround(clamped_double)));
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static bool ApplySyncPoseFields(const JsonValue& args,
+                                    DataType source_type,
+                                    std::string& sync_pose_type,
+                                    std::string& sync_pose_topic,
+                                    std::string& out_error) {
+        if (const auto* v = args.FindField("sync_pose_type"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            if (raw.empty() || raw == "None") {
+                sync_pose_type.clear();
+                sync_pose_topic.clear();
+            } else {
+                DataType dt = DataType::Unknown;
+                if (!TryParseDataType(raw, dt) || !IsSyncCompatible(source_type, dt)) {
+                    out_error = "Unsupported sync pose type: " + raw;
+                    return false;
+                }
+                if (sync_pose_type != raw) {
+                    sync_pose_type = raw;
+                    // 切换位姿类型时清空旧 Topic，避免跨类型误绑（若同次调用带了 sync_pose_topic 下面会立即覆盖）
+                    sync_pose_topic.clear();
+                }
+            }
+        }
+        if (const auto* v = args.FindField("sync_pose_topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            sync_pose_topic = (raw == "None") ? "" : raw;
+        }
+        return true;
     }
 };
 
@@ -274,6 +383,7 @@ struct AxesRendererConfig : public RendererConfig {
 // 3. 3D 点云渲染器专属配置（含点云与位姿两级同步绑定及纯色/色彩映射模式）
 struct PointCloudRendererConfig : public RendererConfig {
     std::string topic;
+    int64_t decay_ms = DEFAULT_DECAY_MS;  // 独立过期时间窗口（毫秒；默认 100ms，0 表示仅当前毫秒精确匹配）
     std::string sync_pose_type;       // 为空表示不同步；否则为唯一兼容 Pose 类型（pose_2d / pose_3d）
     std::string sync_pose_topic;      // 选中 sync_pose_type 后绑定的同步位姿 Topic
     std::string color_mode = "solid"; // 着色模式：solid（纯色） / colormap（色彩映射）
@@ -294,6 +404,7 @@ struct PointCloudRendererConfig : public RendererConfig {
         JsonValue root = JsonValue::MakeObject();
         FillBaseJson(root);
         root.SetField("topic", topic);
+        root.SetField("decay_ms", decay_ms);
         root.SetField("sync_pose_type", sync_pose_type);
         root.SetField("sync_pose_topic", sync_pose_topic);
         root.SetField("color_mode", color_mode);
@@ -312,6 +423,7 @@ struct PointCloudRendererConfig : public RendererConfig {
             const std::string raw = *v->AsString();
             topic = (raw == "None") ? "" : raw;
         }
+        ApplyDecayMsField(args, decay_ms);
         if (const auto* v = args.FindField("sync_pose_type"); v && v->AsString()) {
             const std::string raw = *v->AsString();
             if (raw.empty() || raw == "None") {
@@ -378,13 +490,16 @@ struct PointCloudRendererConfig : public RendererConfig {
 // 4. 2D 平面位姿（Pose2D）渲染器专属配置
 struct Pose2DRendererConfig : public RendererConfig {
     std::string topic;
-    std::string pose_style = "arrow";  // 样式：arrow（2D 线条+三角箭头） / ray（圆+线） / robot（2D 机器人轮廓）
-    std::string color_name = "green";
+    int64_t decay_ms = DEFAULT_DECAY_MS;  // 独立过期时间窗口（毫秒；默认 100ms，0 表示仅当前毫秒精确匹配）
+    std::string pose_style = "arrow";  // 样式：arrow（2D 线条+三角箭头） / ray（圆+线） / robot（2D 圆形机器人+箭头）
+    std::string color_name = "green";  // arrow/ray 颜色，或 robot 模式下的方向箭头颜色
     float length = 1.2f;               // 长度（米）
     float line_radius = 0.04f;         // 线半径/半宽（米）
     float head_ratio = 0.25f;          // 箭头占比（0~1）
     float head_radius = 0.12f;         // 箭头半宽/半径（米）
     float origin_radius = 0.12f;       // 射线模式原点圆半径（米）
+    std::string robot_color = "blue";  // 机器人模式圆形主体颜色预设
+    float robot_radius = 0.35f;        // 机器人模式圆形半径（米）
 
     RendererKind Kind() const override { return RendererKind::Pose2D; }
 
@@ -396,6 +511,7 @@ struct Pose2DRendererConfig : public RendererConfig {
         JsonValue root = JsonValue::MakeObject();
         FillBaseJson(root);
         root.SetField("topic", topic);
+        root.SetField("decay_ms", decay_ms);
         root.SetField("pose_style", pose_style);
         root.SetField("color_name", color_name);
         root.SetField("length", static_cast<double>(length));
@@ -403,6 +519,8 @@ struct Pose2DRendererConfig : public RendererConfig {
         root.SetField("head_ratio", static_cast<double>(head_ratio));
         root.SetField("head_radius", static_cast<double>(head_radius));
         root.SetField("origin_radius", static_cast<double>(origin_radius));
+        root.SetField("robot_color", robot_color);
+        root.SetField("robot_radius", static_cast<double>(robot_radius));
         return root;
     }
 
@@ -412,6 +530,7 @@ struct Pose2DRendererConfig : public RendererConfig {
             const std::string raw = *v->AsString();
             topic = (raw == "None") ? "" : raw;
         }
+        ApplyDecayMsField(args, decay_ms);
         if (const auto* v = args.FindField("pose_style"); v && v->AsString()) {
             const std::string st = *v->AsString();
             if (st != "arrow" && st != "ray" && st != "robot") {
@@ -443,6 +562,12 @@ struct Pose2DRendererConfig : public RendererConfig {
         if (const auto* v = args.FindField("origin_radius"); v && v->AsDouble()) {
             origin_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 10.0));
         }
+        if (const auto* v = args.FindField("robot_color"); v && v->AsString()) {
+            robot_color = *v->AsString();
+        }
+        if (const auto* v = args.FindField("robot_radius"); v && v->AsDouble()) {
+            robot_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.01, 100.0));
+        }
         return true;
     }
 };
@@ -450,13 +575,17 @@ struct Pose2DRendererConfig : public RendererConfig {
 // 5. 3D 空间位姿（Pose3D）渲染器专属配置
 struct Pose3DRendererConfig : public RendererConfig {
     std::string topic;
-    std::string pose_style = "arrow";  // 样式：arrow（圆柱+圆锥） / ray（球+圆柱线） / robot（3D 机器人模型）
-    std::string color_name = "amber";
+    int64_t decay_ms = DEFAULT_DECAY_MS;  // 独立过期时间窗口（毫秒；默认 100ms，0 表示仅当前毫秒精确匹配）
+    std::string pose_style = "arrow";  // 样式：arrow（圆柱+圆锥） / ray（球+圆柱线） / robot（3D 圆柱机器人+箭头）
+    std::string color_name = "amber";  // arrow/ray 颜色，或 robot 模式下的方向箭头颜色
     float length = 1.2f;               // 长度（米）
     float line_radius = 0.04f;         // 线/圆柱半径（米）
     float head_ratio = 0.25f;          // 箭头占比（0~1）
     float head_radius = 0.12f;         // 箭头圆锥底面半径（米）
     float origin_radius = 0.12f;       // 射线模式原点球半径（米）
+    std::string robot_color = "blue";  // 机器人模式圆柱体颜色预设
+    float robot_radius = 0.35f;        // 机器人模式圆柱体半径（米）
+    float robot_height = 0.5f;         // 机器人模式圆柱体高度（米）
 
     RendererKind Kind() const override { return RendererKind::Pose3D; }
 
@@ -468,6 +597,7 @@ struct Pose3DRendererConfig : public RendererConfig {
         JsonValue root = JsonValue::MakeObject();
         FillBaseJson(root);
         root.SetField("topic", topic);
+        root.SetField("decay_ms", decay_ms);
         root.SetField("pose_style", pose_style);
         root.SetField("color_name", color_name);
         root.SetField("length", static_cast<double>(length));
@@ -475,6 +605,9 @@ struct Pose3DRendererConfig : public RendererConfig {
         root.SetField("head_ratio", static_cast<double>(head_ratio));
         root.SetField("head_radius", static_cast<double>(head_radius));
         root.SetField("origin_radius", static_cast<double>(origin_radius));
+        root.SetField("robot_color", robot_color);
+        root.SetField("robot_radius", static_cast<double>(robot_radius));
+        root.SetField("robot_height", static_cast<double>(robot_height));
         return root;
     }
 
@@ -484,6 +617,7 @@ struct Pose3DRendererConfig : public RendererConfig {
             const std::string raw = *v->AsString();
             topic = (raw == "None") ? "" : raw;
         }
+        ApplyDecayMsField(args, decay_ms);
         if (const auto* v = args.FindField("pose_style"); v && v->AsString()) {
             const std::string st = *v->AsString();
             if (st != "arrow" && st != "ray" && st != "robot") {
@@ -515,6 +649,15 @@ struct Pose3DRendererConfig : public RendererConfig {
         if (const auto* v = args.FindField("origin_radius"); v && v->AsDouble()) {
             origin_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 10.0));
         }
+        if (const auto* v = args.FindField("robot_color"); v && v->AsString()) {
+            robot_color = *v->AsString();
+        }
+        if (const auto* v = args.FindField("robot_radius"); v && v->AsDouble()) {
+            robot_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.01, 100.0));
+        }
+        if (const auto* v = args.FindField("robot_height"); v && v->AsDouble()) {
+            robot_height = static_cast<float>(ClampDouble(*v->AsDouble(), 0.01, 100.0));
+        }
         return true;
     }
 };
@@ -541,6 +684,15 @@ struct LogViewRendererConfig : public RendererConfig {
         root.SetField("rainbow_colors", rainbow_colors);
         root.SetField("show_tag", show_tag);
         root.SetField("follow", follow);
+        return root;
+    }
+
+    // Logs 面板内部的 tag_filter / rainbow_colors / show_tag / follow 属于运行期视图操作，
+    // 不计入工作区 layout.json，也不触发未保存布局脏标记。
+    JsonValue ToLayoutJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("topic", topic);
         return root;
     }
 
@@ -576,6 +728,203 @@ struct LogViewRendererConfig : public RendererConfig {
     }
 };
 
+// 7. Details 键值文本渲染器专属配置（仅包含通用名称与订阅 Topic；Decay 由 Details 窗口统一控制）
+struct DetailsRendererConfig : public RendererConfig {
+    std::string topic;
+
+    RendererKind Kind() const override { return RendererKind::Details; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<DetailsRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("topic", topic);
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& /*out_error*/) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            topic = (raw == "None") ? "" : raw;
+        }
+        return true;
+    }
+};
+
+// 8. Images 键值图片渲染器专属配置（仅包含通用名称与订阅 Topic；Decay 由 Images 窗口统一控制）
+struct ImagesRendererConfig : public RendererConfig {
+    std::string topic;
+
+    RendererKind Kind() const override { return RendererKind::Images; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<ImagesRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("topic", topic);
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& /*out_error*/) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            topic = (raw == "None") ? "" : raw;
+        }
+        return true;
+    }
+};
+
+// 9. 多路径（Path）渲染器专属配置（支持可选朝向箭头可视化、Decay 与位姿同步）
+struct PathRendererConfig : public RendererConfig {
+    std::string topic;
+    int64_t decay_ms = DEFAULT_DECAY_MS;  // 独立过期时间窗口（毫秒；默认 100ms）
+    std::string sync_pose_type;           // 为空表示不同步（世界坐标）
+    std::string sync_pose_topic;          // 选中 sync_pose_type 后绑定的同步位姿 Topic
+    std::string color_name = "green";     // 路径线与朝向箭头配色预设
+    float line_width = 0.04f;             // 路径线宽/直径（米）
+    bool show_orientation = false;        // 是否在航点处用箭头渲染 XYZ 朝向
+    float arrow_length = 0.45f;           // 朝向箭头总长度（米）
+    float arrow_line_radius = 0.015f;     // 朝向箭头箭杆半径（米）
+    float arrow_head_ratio = 0.30f;       // 朝向箭头头部占比（0~1）
+    float arrow_head_radius = 0.045f;     // 朝向箭头圆锥底面半径（米）
+
+    RendererKind Kind() const override { return RendererKind::Path; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<PathRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("topic", topic);
+        root.SetField("decay_ms", decay_ms);
+        root.SetField("sync_pose_type", sync_pose_type);
+        root.SetField("sync_pose_topic", sync_pose_topic);
+        root.SetField("color_name", color_name);
+        root.SetField("line_width", static_cast<double>(line_width));
+        root.SetField("show_orientation", show_orientation);
+        root.SetField("arrow_length", static_cast<double>(arrow_length));
+        root.SetField("arrow_line_radius", static_cast<double>(arrow_line_radius));
+        root.SetField("arrow_head_ratio", static_cast<double>(arrow_head_ratio));
+        root.SetField("arrow_head_radius", static_cast<double>(arrow_head_radius));
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& out_error) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            topic = (raw == "None") ? "" : raw;
+        }
+        ApplyDecayMsField(args, decay_ms);
+        if (!ApplySyncPoseFields(args, DataType::Path, sync_pose_type, sync_pose_topic, out_error)) {
+            return false;
+        }
+        if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
+            color_name = *v->AsString();
+        }
+        if (const auto* v = args.FindField("line_width"); v && v->AsDouble()) {
+            line_width = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 5.0));
+        }
+        if (const auto* v = args.FindField("show_orientation"); v && v->AsBool()) {
+            show_orientation = *v->AsBool();
+        }
+        if (const auto* v = args.FindField("arrow_length"); v && v->AsDouble()) {
+            arrow_length = static_cast<float>(ClampDouble(*v->AsDouble(), 0.02, 50.0));
+        } else if (const auto* v = args.FindField("length"); v && v->AsDouble()) {
+            arrow_length = static_cast<float>(ClampDouble(*v->AsDouble(), 0.02, 50.0));
+        }
+        if (const auto* v = args.FindField("arrow_line_radius"); v && v->AsDouble()) {
+            arrow_line_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.001, 5.0));
+        } else if (const auto* v = args.FindField("line_radius"); v && v->AsDouble()) {
+            arrow_line_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.001, 5.0));
+        }
+        if (const auto* v = args.FindField("arrow_head_ratio"); v && v->AsDouble()) {
+            arrow_head_ratio = static_cast<float>(ClampDouble(*v->AsDouble(), 0.0, 1.0));
+        } else if (const auto* v = args.FindField("head_ratio"); v && v->AsDouble()) {
+            arrow_head_ratio = static_cast<float>(ClampDouble(*v->AsDouble(), 0.0, 1.0));
+        }
+        if (const auto* v = args.FindField("arrow_head_radius"); v && v->AsDouble()) {
+            arrow_head_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 10.0));
+        } else if (const auto* v = args.FindField("head_radius"); v && v->AsDouble()) {
+            arrow_head_radius = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 10.0));
+        }
+        return true;
+    }
+};
+
+// 10. 通用几何图元数组（MarkerArray）渲染器专属配置（支持统一配色、透明度、填充/线框切换、Decay 与位姿同步）
+struct MarkerArrayRendererConfig : public RendererConfig {
+    std::string topic;
+    int64_t decay_ms = DEFAULT_DECAY_MS;  // 独立过期时间窗口（毫秒；默认 100ms）
+    std::string sync_pose_type;           // 为空表示不同步（世界坐标）
+    std::string sync_pose_topic;          // 选中 sync_pose_type 后绑定的同步位姿 Topic
+    std::string color_name = "cyan";      // 当前 Topic 统一着色预设
+    float alpha = 0.85f;                  // 透明度（0.05 ~ 1.0）
+    std::string render_mode = "fill";     // 渲染方式：fill（填充） / wireframe（线框）
+    float line_width = 0.03f;             // 线段与箭头粗细（米）
+
+    RendererKind Kind() const override { return RendererKind::MarkerArray; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<MarkerArrayRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("topic", topic);
+        root.SetField("decay_ms", decay_ms);
+        root.SetField("sync_pose_type", sync_pose_type);
+        root.SetField("sync_pose_topic", sync_pose_topic);
+        root.SetField("color_name", color_name);
+        root.SetField("alpha", static_cast<double>(alpha));
+        root.SetField("render_mode", render_mode);
+        root.SetField("line_width", static_cast<double>(line_width));
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& out_error) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            topic = (raw == "None") ? "" : raw;
+        }
+        ApplyDecayMsField(args, decay_ms);
+        if (!ApplySyncPoseFields(
+                args, DataType::MarkerArray, sync_pose_type, sync_pose_topic, out_error)) {
+            return false;
+        }
+        if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
+            color_name = *v->AsString();
+        }
+        if (const auto* v = args.FindField("alpha"); v && v->AsDouble()) {
+            alpha = static_cast<float>(ClampDouble(*v->AsDouble(), 0.05, 1.0));
+        }
+        if (const auto* v = args.FindField("render_mode"); v && v->AsString()) {
+            const std::string mode = *v->AsString();
+            if (mode != "fill" && mode != "wireframe") {
+                out_error = "Invalid marker_array render_mode: " + mode;
+                return false;
+            }
+            render_mode = mode;
+        }
+        if (const auto* v = args.FindField("line_width"); v && v->AsDouble()) {
+            line_width = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 5.0));
+        }
+        return true;
+    }
+};
+
 // 工厂函数：按渲染器种类创建对应类型的默认配置实例
 inline RendererConfigPtr CreateDefaultRendererConfig(RendererKind kind) {
     switch (kind) {
@@ -589,8 +938,16 @@ inline RendererConfigPtr CreateDefaultRendererConfig(RendererKind kind) {
             return std::make_shared<Pose2DRendererConfig>();
         case RendererKind::Pose3D:
             return std::make_shared<Pose3DRendererConfig>();
+        case RendererKind::Path:
+            return std::make_shared<PathRendererConfig>();
+        case RendererKind::MarkerArray:
+            return std::make_shared<MarkerArrayRendererConfig>();
         case RendererKind::LogView:
             return std::make_shared<LogViewRendererConfig>();
+        case RendererKind::Details:
+            return std::make_shared<DetailsRendererConfig>();
+        case RendererKind::Images:
+            return std::make_shared<ImagesRendererConfig>();
     }
     return std::make_shared<PointCloudRendererConfig>();
 }

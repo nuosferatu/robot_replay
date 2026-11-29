@@ -198,7 +198,14 @@ AppViewModel::AppViewModel(AppController& controller,
         ++scene_revision_;
         SyncLogModels();
         SyncPlaybackTimer();
+        const bool selection_items_dirty = (state.selection.revision != applied_selection_revision_);
+        if (selection_items_dirty) {
+            applied_selection_revision_ = state.selection.revision;
+        }
         emit stateChanged();
+        if (selection_items_dirty) {
+            emit selectionItemsChanged();
+        }
 
         // 切换主题或关闭模态设置窗后，跨 Cocoa 外观事务周期强制重绘所有可见 QQuickWindow，防止黑/白屏滞后
         if (need_window_repaint) {
@@ -325,9 +332,31 @@ bool AppViewModel::DebugPanelVisible() const {
     return controller_.GetState().debug_panel_visible;
 }
 
+bool AppViewModel::SelectionPanelVisible() const {
+    return controller_.GetState().selection_panel_visible;
+}
+
 bool AppViewModel::LogPanelVisible() const {
     for (const auto& r : controller_.GetState().renderers) {
         if (r && r->Kind() == RendererKind::LogView && r->enabled) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool AppViewModel::DetailsPanelVisible() const {
+    for (const auto& r : controller_.GetState().renderers) {
+        if (r && r->Kind() == RendererKind::Details && r->enabled) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool AppViewModel::ImagesPanelVisible() const {
+    for (const auto& r : controller_.GetState().renderers) {
+        if (r && r->Kind() == RendererKind::Images && r->enabled) {
             return true;
         }
     }
@@ -600,6 +629,7 @@ QVariantList AppViewModel::RenderersModel() const {
         item.insert(QStringLiteral("canMoveDown"), idx + 1 < renderers.size());
 
         item.insert(QStringLiteral("topic"), QStringLiteral("None"));
+        item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(RendererConfig::DEFAULT_DECAY_MS));
         item.insert(QStringLiteral("syncPoseType"), QStringLiteral("None"));
         item.insert(QStringLiteral("syncPoseTopic"), QStringLiteral("None"));
         item.insert(QStringLiteral("colorMode"), QStringLiteral("solid"));
@@ -623,6 +653,17 @@ QVariantList AppViewModel::RenderersModel() const {
         item.insert(QStringLiteral("headRatio"), 0.2);
         item.insert(QStringLiteral("headRadius"), 0.08);
         item.insert(QStringLiteral("originRadius"), 0.12);
+        item.insert(QStringLiteral("robotColor"), QStringLiteral("blue"));
+        item.insert(QStringLiteral("robotRadius"), 0.35);
+        item.insert(QStringLiteral("robotHeight"), 0.5);
+        item.insert(QStringLiteral("lineWidth"), 0.04);
+        item.insert(QStringLiteral("showOrientation"), false);
+        item.insert(QStringLiteral("arrowLength"), 0.45);
+        item.insert(QStringLiteral("arrowLineRadius"), 0.015);
+        item.insert(QStringLiteral("arrowHeadRatio"), 0.30);
+        item.insert(QStringLiteral("arrowHeadRadius"), 0.045);
+        item.insert(QStringLiteral("alpha"), 0.85);
+        item.insert(QStringLiteral("renderMode"), QStringLiteral("fill"));
         item.insert(QStringLiteral("tagFilter"), QStringLiteral("All"));
         item.insert(QStringLiteral("availableTags"), QStringList{QStringLiteral("All"), QStringLiteral("Tagged")});
         item.insert(QStringLiteral("rainbowColors"), true);
@@ -655,6 +696,7 @@ QVariantList AppViewModel::RenderersModel() const {
                 QStringLiteral("topic"),
                 pc->topic.empty() ? QStringLiteral("None") : QString::fromStdString(pc->topic)
             );
+            item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(pc->decay_ms));
             item.insert(
                 QStringLiteral("syncPoseType"),
                 pc->sync_pose_type.empty() ? QStringLiteral("None")
@@ -702,6 +744,7 @@ QVariantList AppViewModel::RenderersModel() const {
                 QStringLiteral("topic"),
                 pose2d->topic.empty() ? QStringLiteral("None") : QString::fromStdString(pose2d->topic)
             );
+            item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(pose2d->decay_ms));
             item.insert(QStringLiteral("poseStyle"), QString::fromStdString(pose2d->pose_style));
             item.insert(QStringLiteral("colorName"), QString::fromStdString(pose2d->color_name));
             item.insert(QStringLiteral("length"), static_cast<double>(pose2d->length));
@@ -710,6 +753,8 @@ QVariantList AppViewModel::RenderersModel() const {
             item.insert(QStringLiteral("headRatio"), static_cast<double>(pose2d->head_ratio));
             item.insert(QStringLiteral("headRadius"), static_cast<double>(pose2d->head_radius));
             item.insert(QStringLiteral("originRadius"), static_cast<double>(pose2d->origin_radius));
+            item.insert(QStringLiteral("robotColor"), QString::fromStdString(pose2d->robot_color));
+            item.insert(QStringLiteral("robotRadius"), static_cast<double>(pose2d->robot_radius));
 
             avail_topics.append(QStringLiteral("None"));
             for (const auto& t : store.ListTopicsByType(DataType::Pose2D)) {
@@ -723,6 +768,7 @@ QVariantList AppViewModel::RenderersModel() const {
                 QStringLiteral("topic"),
                 pose3d->topic.empty() ? QStringLiteral("None") : QString::fromStdString(pose3d->topic)
             );
+            item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(pose3d->decay_ms));
             item.insert(QStringLiteral("poseStyle"), QString::fromStdString(pose3d->pose_style));
             item.insert(QStringLiteral("colorName"), QString::fromStdString(pose3d->color_name));
             item.insert(QStringLiteral("length"), static_cast<double>(pose3d->length));
@@ -731,6 +777,9 @@ QVariantList AppViewModel::RenderersModel() const {
             item.insert(QStringLiteral("headRatio"), static_cast<double>(pose3d->head_ratio));
             item.insert(QStringLiteral("headRadius"), static_cast<double>(pose3d->head_radius));
             item.insert(QStringLiteral("originRadius"), static_cast<double>(pose3d->origin_radius));
+            item.insert(QStringLiteral("robotColor"), QString::fromStdString(pose3d->robot_color));
+            item.insert(QStringLiteral("robotRadius"), static_cast<double>(pose3d->robot_radius));
+            item.insert(QStringLiteral("robotHeight"), static_cast<double>(pose3d->robot_height));
 
             avail_topics.append(QStringLiteral("None"));
             for (const auto& t : store.ListTopicsByType(DataType::Pose3D)) {
@@ -738,6 +787,111 @@ QVariantList AppViewModel::RenderersModel() const {
             }
             if (!pose3d->topic.empty()) {
                 avail_topics = MergeUnique(avail_topics, QString::fromStdString(pose3d->topic));
+            }
+        } else if (const auto* path_cfg = dynamic_cast<const PathRendererConfig*>(r.get())) {
+            item.insert(
+                QStringLiteral("topic"),
+                path_cfg->topic.empty() ? QStringLiteral("None")
+                                        : QString::fromStdString(path_cfg->topic)
+            );
+            item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(path_cfg->decay_ms));
+            item.insert(
+                QStringLiteral("syncPoseType"),
+                path_cfg->sync_pose_type.empty() ? QStringLiteral("None")
+                                                 : QString::fromStdString(path_cfg->sync_pose_type)
+            );
+            item.insert(
+                QStringLiteral("syncPoseTopic"),
+                path_cfg->sync_pose_topic.empty() ? QStringLiteral("None")
+                                                  : QString::fromStdString(path_cfg->sync_pose_topic)
+            );
+            item.insert(QStringLiteral("colorName"), QString::fromStdString(path_cfg->color_name));
+            item.insert(QStringLiteral("lineWidth"), static_cast<double>(path_cfg->line_width));
+            item.insert(QStringLiteral("showOrientation"), path_cfg->show_orientation);
+            item.insert(QStringLiteral("arrowLength"), static_cast<double>(path_cfg->arrow_length));
+            item.insert(
+                QStringLiteral("arrowLineRadius"), static_cast<double>(path_cfg->arrow_line_radius)
+            );
+            item.insert(
+                QStringLiteral("arrowHeadRatio"), static_cast<double>(path_cfg->arrow_head_ratio)
+            );
+            item.insert(
+                QStringLiteral("arrowHeadRadius"), static_cast<double>(path_cfg->arrow_head_radius)
+            );
+
+            avail_topics.append(QStringLiteral("None"));
+            for (const auto& t : store.ListTopicsByType(DataType::Path)) {
+                avail_topics.append(QString::fromStdString(t));
+            }
+            if (!path_cfg->topic.empty()) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(path_cfg->topic));
+            }
+
+            supported_pose_types.append(QStringLiteral("None"));
+            for (DataType dt : ListSupportedSyncPoseTypes(DataType::Path)) {
+                supported_pose_types.append(QString::fromStdString(DataTypeToString(dt)));
+            }
+
+            sync_topics.append(QStringLiteral("None"));
+            DataType selected_pose_type = DataType::Unknown;
+            if (!path_cfg->sync_pose_type.empty() &&
+                TryParseDataType(path_cfg->sync_pose_type, selected_pose_type)) {
+                for (const auto& t : store.ListTopicsByType(selected_pose_type)) {
+                    sync_topics.append(QString::fromStdString(t));
+                }
+            }
+            if (!path_cfg->sync_pose_topic.empty()) {
+                sync_topics = MergeUnique(sync_topics, QString::fromStdString(path_cfg->sync_pose_topic));
+            }
+        } else if (const auto* marker_cfg =
+                       dynamic_cast<const MarkerArrayRendererConfig*>(r.get())) {
+            item.insert(
+                QStringLiteral("topic"),
+                marker_cfg->topic.empty() ? QStringLiteral("None")
+                                          : QString::fromStdString(marker_cfg->topic)
+            );
+            item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(marker_cfg->decay_ms));
+            item.insert(
+                QStringLiteral("syncPoseType"),
+                marker_cfg->sync_pose_type.empty()
+                    ? QStringLiteral("None")
+                    : QString::fromStdString(marker_cfg->sync_pose_type)
+            );
+            item.insert(
+                QStringLiteral("syncPoseTopic"),
+                marker_cfg->sync_pose_topic.empty()
+                    ? QStringLiteral("None")
+                    : QString::fromStdString(marker_cfg->sync_pose_topic)
+            );
+            item.insert(QStringLiteral("colorName"), QString::fromStdString(marker_cfg->color_name));
+            item.insert(QStringLiteral("alpha"), static_cast<double>(marker_cfg->alpha));
+            item.insert(QStringLiteral("renderMode"), QString::fromStdString(marker_cfg->render_mode));
+            item.insert(QStringLiteral("lineWidth"), static_cast<double>(marker_cfg->line_width));
+
+            avail_topics.append(QStringLiteral("None"));
+            for (const auto& t : store.ListTopicsByType(DataType::MarkerArray)) {
+                avail_topics.append(QString::fromStdString(t));
+            }
+            if (!marker_cfg->topic.empty()) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(marker_cfg->topic));
+            }
+
+            supported_pose_types.append(QStringLiteral("None"));
+            for (DataType dt : ListSupportedSyncPoseTypes(DataType::MarkerArray)) {
+                supported_pose_types.append(QString::fromStdString(DataTypeToString(dt)));
+            }
+
+            sync_topics.append(QStringLiteral("None"));
+            DataType selected_pose_type = DataType::Unknown;
+            if (!marker_cfg->sync_pose_type.empty() &&
+                TryParseDataType(marker_cfg->sync_pose_type, selected_pose_type)) {
+                for (const auto& t : store.ListTopicsByType(selected_pose_type)) {
+                    sync_topics.append(QString::fromStdString(t));
+                }
+            }
+            if (!marker_cfg->sync_pose_topic.empty()) {
+                sync_topics =
+                    MergeUnique(sync_topics, QString::fromStdString(marker_cfg->sync_pose_topic));
             }
         } else if (const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get())) {
             item.insert(
@@ -778,6 +932,32 @@ QVariantList AppViewModel::RenderersModel() const {
             }
             if (!log_cfg->topic.empty()) {
                 avail_topics = MergeUnique(avail_topics, QString::fromStdString(log_cfg->topic));
+            }
+        } else if (const auto* details_cfg = dynamic_cast<const DetailsRendererConfig*>(r.get())) {
+            item.insert(
+                QStringLiteral("topic"),
+                details_cfg->topic.empty() ? QStringLiteral("None")
+                                           : QString::fromStdString(details_cfg->topic)
+            );
+            avail_topics.append(QStringLiteral("None"));
+            for (const auto& t : store.ListTopicsByType(DataType::Details)) {
+                avail_topics.append(QString::fromStdString(t));
+            }
+            if (!details_cfg->topic.empty()) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(details_cfg->topic));
+            }
+        } else if (const auto* images_cfg = dynamic_cast<const ImagesRendererConfig*>(r.get())) {
+            item.insert(
+                QStringLiteral("topic"),
+                images_cfg->topic.empty() ? QStringLiteral("None")
+                                          : QString::fromStdString(images_cfg->topic)
+            );
+            avail_topics.append(QStringLiteral("None"));
+            for (const auto& t : store.ListTopicsByType(DataType::Images)) {
+                avail_topics.append(QString::fromStdString(t));
+            }
+            if (!images_cfg->topic.empty()) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(images_cfg->topic));
             }
         }
 
@@ -1053,6 +1233,126 @@ bool AppViewModel::LogViewFollow() const {
         }
     }
     return true;
+}
+
+double AppViewModel::DetailsDecayMs() const {
+    return static_cast<double>(controller_.GetState().details_decay_ms);
+}
+
+double AppViewModel::ImagesDecayMs() const {
+    return static_cast<double>(controller_.GetState().images_decay_ms);
+}
+
+QVariantList AppViewModel::DetailsGroupsModel() const {
+    QVariantList groups;
+    const auto& state = controller_.GetState();
+    const WorldSnapshot snap = controller_.Playback().GetCurrentSnapshot();
+    if (!snap.valid) {
+        return groups;
+    }
+
+    std::unordered_set<std::string> seen_topics;
+    for (const auto& r : state.renderers) {
+        const auto* cfg = dynamic_cast<const DetailsRendererConfig*>(r.get());
+        if (cfg == nullptr || !cfg->enabled || cfg->topic.empty()) {
+            continue;
+        }
+        if (!seen_topics.insert(cfg->topic).second) {
+            continue;
+        }
+
+        const TopicSlice* slice = snap.FindTopic(DataType::Details, cfg->topic);
+        if (slice == nullptr || slice->IsExpiredAt(snap.timestamp_ms, state.details_decay_ms)) {
+            continue;
+        }
+        const DataRecord* latest = slice->LatestRecord();
+        if (latest == nullptr || !latest->payload) {
+            continue;
+        }
+        const auto* payload = dynamic_cast<const DetailsPayload*>(latest->payload.get());
+        if (payload == nullptr || payload->entries.empty()) {
+            continue;
+        }
+
+        QVariantList entries_list;
+        std::unordered_map<std::string, int> key_counts;
+        for (const auto& [k, v] : payload->entries) {
+            const int dup_idx = ++key_counts[k];
+            const std::string stable_key =
+                (dup_idx == 1) ? (cfg->topic + "::" + k)
+                               : (cfg->topic + "::" + k + "#" + std::to_string(dup_idx));
+            QVariantMap kv;
+            kv.insert(QStringLiteral("entryKey"), QString::fromStdString(stable_key));
+            kv.insert(QStringLiteral("key"), QString::fromStdString(k));
+            kv.insert(QStringLiteral("value"), QString::fromStdString(v));
+            entries_list.append(kv);
+        }
+
+        QVariantMap group;
+        group.insert(QStringLiteral("topic"), QString::fromStdString(cfg->topic));
+        group.insert(QStringLiteral("matchedTsMs"), static_cast<double>(slice->matched_ts_ms));
+        group.insert(QStringLiteral("entries"), entries_list);
+        groups.append(group);
+    }
+
+    return groups;
+}
+
+QVariantList AppViewModel::ImagesGroupsModel() const {
+    QVariantList groups;
+    const auto& state = controller_.GetState();
+    const WorldSnapshot snap = controller_.Playback().GetCurrentSnapshot();
+    if (!snap.valid) {
+        return groups;
+    }
+
+    std::unordered_set<std::string> seen_topics;
+    for (const auto& r : state.renderers) {
+        const auto* cfg = dynamic_cast<const ImagesRendererConfig*>(r.get());
+        if (cfg == nullptr || !cfg->enabled || cfg->topic.empty()) {
+            continue;
+        }
+        if (!seen_topics.insert(cfg->topic).second) {
+            continue;
+        }
+
+        const TopicSlice* slice = snap.FindTopic(DataType::Images, cfg->topic);
+        if (slice == nullptr || slice->IsExpiredAt(snap.timestamp_ms, state.images_decay_ms)) {
+            continue;
+        }
+        const DataRecord* latest = slice->LatestRecord();
+        if (latest == nullptr || !latest->payload) {
+            continue;
+        }
+        const auto* payload = dynamic_cast<const ImagesPayload*>(latest->payload.get());
+        if (payload == nullptr || payload->items.empty()) {
+            continue;
+        }
+
+        QVariantList items_list;
+        std::unordered_map<std::string, int> key_counts;
+        for (const auto& [k, path] : payload->items) {
+            const int dup_idx = ++key_counts[k];
+            const std::string stable_key =
+                (dup_idx == 1) ? (cfg->topic + "::" + k)
+                               : (cfg->topic + "::" + k + "#" + std::to_string(dup_idx));
+            const QString qpath = QString::fromStdString(path);
+            QVariantMap kv;
+            kv.insert(QStringLiteral("itemKey"), QString::fromStdString(stable_key));
+            kv.insert(QStringLiteral("key"), QString::fromStdString(k));
+            kv.insert(QStringLiteral("path"), qpath);
+            kv.insert(QStringLiteral("imageUrl"), QUrl::fromLocalFile(qpath).toString());
+            items_list.append(kv);
+        }
+
+        QVariantMap group;
+        group.insert(QStringLiteral("topic"), QString::fromStdString(cfg->topic));
+        group.insert(QStringLiteral("matchedTsMs"), static_cast<double>(slice->matched_ts_ms));
+        group.insert(QStringLiteral("items"), items_list);
+        groups.append(group);
+    }
+
+    return groups;
 }
 
 QString AppViewModel::ProbeStateJson() const {
@@ -1386,21 +1686,54 @@ void AppViewModel::activateWindow(QWindow* window) {
     emit activeAppWindowChanged();
 }
 
+void AppViewModel::minimizeWindow(QWindow* window) {
+    if (window == nullptr) {
+        return;
+    }
+    MinimizeNativeWindow(window);
+    ++window_state_revision_;
+    emit windowStateRevisionChanged();
+}
+
+void AppViewModel::zoomWindow(QWindow* window) {
+    if (window == nullptr) {
+        return;
+    }
+    ToggleZoomNativeWindow(window);
+    ++window_state_revision_;
+    emit windowStateRevisionChanged();
+}
+
+void AppViewModel::restoreWindow(QWindow* window) {
+    if (window == nullptr) {
+        return;
+    }
+    RestoreNativeWindow(window);
+    ++window_state_revision_;
+    emit windowStateRevisionChanged();
+}
+
+bool AppViewModel::isWindowMaximized(QWindow* window) const {
+    return IsNativeWindowMaximized(window);
+}
+
 void AppViewModel::minimizeActiveWindow(QWindow* fallback_window) {
     if (QWindow* target = ResolveTargetWindow(fallback_window)) {
-        MinimizeNativeWindow(target);
+        minimizeWindow(target);
     }
 }
 
 void AppViewModel::toggleZoomActiveWindow(QWindow* fallback_window) {
     if (QWindow* target = ResolveTargetWindow(fallback_window)) {
-        ToggleZoomNativeWindow(target);
+        zoomWindow(target);
     }
 }
 
 void AppViewModel::toggleFullScreenActiveWindow(QWindow* fallback_window) {
     if (QWindow* target = ResolveTargetWindow(fallback_window)) {
         ToggleFullScreenNativeWindow(target);
+        ++window_state_revision_;
+        emit windowStateRevisionChanged();
     }
 }
 
@@ -1560,6 +1893,17 @@ void AppViewModel::setRendererTopic(const QString& id, const QString& topic) {
     controller_.ExecuteCommand("renderer.update", args);
 }
 
+void AppViewModel::setRendererDecayMs(const QString& id, double decay_ms) {
+    if (!std::isfinite(decay_ms)) {
+        return;
+    }
+    const double bounded = std::max(0.0, std::min(decay_ms, 86400000.0));
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("decay_ms", static_cast<int64_t>(std::llround(bounded)));
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
 void AppViewModel::setRendererSyncPoseType(const QString& id, const QString& pose_type) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("id", id.toStdString());
@@ -1673,6 +2017,27 @@ void AppViewModel::setRendererOriginRadius(const QString& id, double radius) {
     controller_.ExecuteCommand("renderer.update", args);
 }
 
+void AppViewModel::setRendererRobotColor(const QString& id, const QString& color_name) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("robot_color", color_name.toStdString());
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererRobotRadius(const QString& id, double radius) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("robot_radius", radius);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererRobotHeight(const QString& id, double height) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("robot_height", height);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
 void AppViewModel::setRendererColorMode(const QString& id, const QString& mode) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("id", id.toStdString());
@@ -1713,6 +2078,62 @@ void AppViewModel::setRendererLength(const QString& id, double length) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("id", id.toStdString());
     args.SetField("length", length);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererLineWidth(const QString& id, double line_width) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("line_width", line_width);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererShowOrientation(const QString& id, bool show_orientation) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("show_orientation", show_orientation);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererArrowLength(const QString& id, double length) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("arrow_length", length);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererArrowLineRadius(const QString& id, double radius) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("arrow_line_radius", radius);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererArrowHeadRatio(const QString& id, double ratio) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("arrow_head_ratio", ratio);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererArrowHeadRadius(const QString& id, double radius) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("arrow_head_radius", radius);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererAlpha(const QString& id, double alpha) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("alpha", alpha);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererRenderMode(const QString& id, const QString& render_mode) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("render_mode", render_mode.toStdString());
     controller_.ExecuteCommand("renderer.update", args);
 }
 
@@ -1766,6 +2187,210 @@ void AppViewModel::closeLogPanel() {
             setRendererEnabled(QString::fromStdString(r->id), false);
         }
     }
+}
+
+void AppViewModel::setDetailsPanelVisible(bool visible) {
+    if (!visible) {
+        closeDetailsPanel();
+        return;
+    }
+    for (const auto& r : controller_.GetState().renderers) {
+        if (r && r->Kind() == RendererKind::Details) {
+            if (!r->enabled) {
+                setRendererEnabled(QString::fromStdString(r->id), true);
+            }
+            return;
+        }
+    }
+    addRenderer(QStringLiteral("details"));
+}
+
+void AppViewModel::closeDetailsPanel() {
+    for (const auto& r : controller_.GetState().renderers) {
+        if (r && r->Kind() == RendererKind::Details && r->enabled) {
+            setRendererEnabled(QString::fromStdString(r->id), false);
+        }
+    }
+}
+
+void AppViewModel::setImagesPanelVisible(bool visible) {
+    if (!visible) {
+        closeImagesPanel();
+        return;
+    }
+    for (const auto& r : controller_.GetState().renderers) {
+        if (r && r->Kind() == RendererKind::Images) {
+            if (!r->enabled) {
+                setRendererEnabled(QString::fromStdString(r->id), true);
+            }
+            return;
+        }
+    }
+    addRenderer(QStringLiteral("images"));
+}
+
+void AppViewModel::closeImagesPanel() {
+    for (const auto& r : controller_.GetState().renderers) {
+        if (r && r->Kind() == RendererKind::Images && r->enabled) {
+            setRendererEnabled(QString::fromStdString(r->id), false);
+        }
+    }
+}
+
+void AppViewModel::setDetailsDecayMs(double decay_ms) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("decay_ms", static_cast<int64_t>(std::llround(decay_ms)));
+    controller_.ExecuteCommand("details.set_decay_ms", args);
+}
+
+void AppViewModel::setImagesDecayMs(double decay_ms) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("decay_ms", static_cast<int64_t>(std::llround(decay_ms)));
+    controller_.ExecuteCommand("images.set_decay_ms", args);
+}
+
+bool AppViewModel::SelectionToolActive() const {
+    return controller_.GetState().selection.tool_active;
+}
+
+bool AppViewModel::SelectionCanUse() const {
+    return controller_.Playback().GetState().status == PlaybackStatus::Paused;
+}
+
+QString AppViewModel::SelectionGranularityString() const {
+    return QString::fromStdString(
+        SelectionGranularityToString(controller_.GetState().selection.options.granularity));
+}
+
+QString AppViewModel::SelectionContainmentString() const {
+    return QString::fromStdString(
+        SelectionContainmentToString(controller_.GetState().selection.options.containment));
+}
+
+QString AppViewModel::SelectionOcclusionString() const {
+    return QString::fromStdString(
+        SelectionOcclusionToString(controller_.GetState().selection.options.occlusion));
+}
+
+QString AppViewModel::SelectionHighlightStyleString() const {
+    return QString::fromStdString(
+        SelectionHighlightStyleToString(controller_.GetState().selection.options.highlight_style));
+}
+
+bool AppViewModel::HasSelection() const {
+    return controller_.GetState().selection.HasSelection();
+}
+
+int AppViewModel::SelectionCount() const {
+    return static_cast<int>(controller_.GetState().selection.items.size());
+}
+
+int AppViewModel::SelectionTotalMatchedCount() const {
+    return static_cast<int>(controller_.GetState().selection.total_matched_count);
+}
+
+QString AppViewModel::SelectionCapturedTsText() const {
+    const auto& sel = controller_.GetState().selection;
+    if (!sel.HasSelection() || sel.captured_snapshot_ts_ms <= 0) {
+        return QString();
+    }
+    return QStringLiteral("%1 ms").arg(sel.captured_snapshot_ts_ms);
+}
+
+QVariantList AppViewModel::SelectionItemsModel() const {
+    QVariantList list;
+    const auto& items = controller_.GetState().selection.items;
+    list.reserve(static_cast<qsizetype>(items.size()));
+
+    for (const auto& item : items) {
+        QVariantMap map;
+        map.insert(QStringLiteral("key"), QString::fromStdString(item.id.key));
+        map.insert(QStringLiteral("pickId"), static_cast<qlonglong>(item.id.pick_id));
+        map.insert(QStringLiteral("displayTitle"), QString::fromStdString(item.display_title));
+        map.insert(QStringLiteral("badgeText"), QString::fromStdString(item.badge_text));
+        map.insert(QStringLiteral("entityKind"),
+                   QString::fromStdString(PickableEntityKindToString(item.id.entity_kind)));
+        map.insert(QStringLiteral("rendererId"), QString::fromStdString(item.id.renderer_id));
+        map.insert(QStringLiteral("rendererName"), QString::fromStdString(item.id.renderer_name));
+        map.insert(QStringLiteral("topic"), QString::fromStdString(item.id.topic));
+        map.insert(QStringLiteral("expanded"), item.expanded);
+
+        QVariantList prop_list;
+        prop_list.reserve(static_cast<qsizetype>(item.properties.size()));
+        for (const auto& prop : item.properties) {
+            QVariantMap pm;
+            pm.insert(QStringLiteral("label"), QString::fromStdString(prop.label));
+            pm.insert(QStringLiteral("value"), QString::fromStdString(prop.value));
+            prop_list.append(pm);
+        }
+        map.insert(QStringLiteral("properties"), prop_list);
+        list.append(map);
+    }
+
+    return list;
+}
+
+void AppViewModel::setSelectionPanelVisible(bool visible) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("visible", visible);
+    controller_.ExecuteCommand("ui.set_selection_panel_visible", args);
+}
+
+void AppViewModel::setSelectionToolActive(bool active) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("active", active);
+    controller_.ExecuteCommand("selection.set_tool_active", args);
+}
+
+void AppViewModel::setSelectionGranularity(const QString& granularity) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("granularity", granularity.toStdString());
+    controller_.ExecuteCommand("selection.set_options", args);
+}
+
+void AppViewModel::setSelectionContainment(const QString& containment) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("containment", containment.toStdString());
+    controller_.ExecuteCommand("selection.set_options", args);
+}
+
+void AppViewModel::setSelectionOcclusion(const QString& occlusion) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("occlusion", occlusion.toStdString());
+    controller_.ExecuteCommand("selection.set_options", args);
+}
+
+void AppViewModel::setSelectionHighlightStyle(const QString& style) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("highlight_style", style.toStdString());
+    controller_.ExecuteCommand("selection.set_options", args);
+}
+
+void AppViewModel::performBoxSelect(double x0,
+                                    double y0,
+                                    double x1,
+                                    double y1,
+                                    double viewport_width,
+                                    double viewport_height) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("x0", x0);
+    args.SetField("y0", y0);
+    args.SetField("x1", x1);
+    args.SetField("y1", y1);
+    args.SetField("viewport_width", viewport_width);
+    args.SetField("viewport_height", viewport_height);
+    controller_.ExecuteCommand("selection.box_select", args);
+}
+
+void AppViewModel::clearSelection() {
+    controller_.ExecuteCommand("selection.clear");
+}
+
+void AppViewModel::setSelectionItemExpanded(const QString& key, bool expanded) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("key", key.toStdString());
+    args.SetField("expanded", expanded);
+    controller_.ExecuteCommand("selection.set_item_expanded", args);
 }
 
 }  // namespace robot_replay

@@ -7,7 +7,7 @@ import RobotReplay.App 1.0
 import RobotReplay.Render 1.0
 
 // 主窗口视图：
-// - 全平台统一使用自绘 QML 顶栏菜单（AppMenuBar）；
+// - 全平台统一无边框直角窗口 + 1px 外框 + 自绘标题/菜单二合一顶栏（AppWindowFrame + AppTitleBar）；
 // - 左侧仅置顶 Frame 与可折叠 Camera，其余 Grid/Axes/PointCloud/Pose/Log 均为统一渲染器；
 // - 支持左右停靠边栏自由拖拽调宽、右键菜单管理渲染器、自定义 Topic 预设与视口左上角高亮时间戳。
 Window {
@@ -20,6 +20,10 @@ Window {
     visible: true
     color: Theme.bgBase
     title: "Robot Replay"
+    flags: Qt.Window | Qt.FramelessWindowHint
+
+    readonly property alias appMenuBar: mainWindowFrame.titleBarItem.menuBarItem
+    readonly property alias mainTitleBar: mainWindowFrame.titleBarItem
 
     // 停靠边栏可调宽度（随工作区自动同步并在拖拽结束时写回）
     property int leftPanelWidth: 272
@@ -97,6 +101,9 @@ Window {
 
     // 统一自绘 QML 顶栏菜单与各窗口独立布局状态（与是否勾选显示完全正交：Dock / Float Window）
     property string displaysPosition: "dock"
+    property string selectionPosition: "dock"
+    property string detailsPosition: "dock"
+    property string imagesPosition: "dock"
     property string debugPosition: "dock"
     property var logViewPositions: ({})
     property int customMenuRevision: 0
@@ -216,6 +223,35 @@ Window {
         customMenuRevision++
     }
 
+    function setSelectionPosition(pos) {
+        const normalized = (pos === "float") ? "float" : "dock"
+        selectionPosition = normalized
+        if (AppViewModel.selectionPanelVisible) {
+            if (normalized === "float") {
+                selectionPanel.floatToWindow()
+            } else {
+                selectionPanel.dockToSidebar()
+            }
+        }
+        syncOpenDetachedWindowsModel()
+        customMenuRevision++
+    }
+
+    function toggleSelectionVisibility() {
+        if (AppViewModel.selectionPanelVisible) {
+            AppViewModel.setSelectionPanelVisible(false)
+        } else {
+            AppViewModel.setSelectionPanelVisible(true)
+            if (selectionPosition === "float") {
+                selectionPanel.floatToWindow()
+            } else {
+                selectionPanel.dockToSidebar()
+            }
+        }
+        syncOpenDetachedWindowsModel()
+        customMenuRevision++
+    }
+
     function setDebugPosition(pos) {
         const normalized = (pos === "float") ? "float" : "dock"
         debugPosition = normalized
@@ -224,6 +260,64 @@ Window {
                 probeDrawer.floatToWindow()
             } else {
                 probeDrawer.dockToSidebar()
+            }
+        }
+        syncOpenDetachedWindowsModel()
+        customMenuRevision++
+    }
+
+    function setDetailsPosition(pos) {
+        const normalized = (pos === "float") ? "float" : "dock"
+        detailsPosition = normalized
+        if (AppViewModel.detailsPanelVisible) {
+            if (normalized === "float") {
+                detailsPanel.floatToWindow()
+            } else {
+                detailsPanel.dockToSidebar()
+            }
+        }
+        syncOpenDetachedWindowsModel()
+        customMenuRevision++
+    }
+
+    function toggleDetailsVisibility() {
+        if (AppViewModel.detailsPanelVisible) {
+            AppViewModel.setDetailsPanelVisible(false)
+        } else {
+            AppViewModel.setDetailsPanelVisible(true)
+            if (detailsPosition === "float") {
+                detailsPanel.floatToWindow()
+            } else {
+                detailsPanel.dockToSidebar()
+            }
+        }
+        syncOpenDetachedWindowsModel()
+        customMenuRevision++
+    }
+
+    function setImagesPosition(pos) {
+        const normalized = (pos === "float") ? "float" : "dock"
+        imagesPosition = normalized
+        if (AppViewModel.imagesPanelVisible) {
+            if (normalized === "float") {
+                imagesPanel.floatToWindow()
+            } else {
+                imagesPanel.dockToSidebar()
+            }
+        }
+        syncOpenDetachedWindowsModel()
+        customMenuRevision++
+    }
+
+    function toggleImagesVisibility() {
+        if (AppViewModel.imagesPanelVisible) {
+            AppViewModel.setImagesPanelVisible(false)
+        } else {
+            AppViewModel.setImagesPanelVisible(true)
+            if (imagesPosition === "float") {
+                imagesPanel.floatToWindow()
+            } else {
+                imagesPanel.dockToSidebar()
             }
         }
         syncOpenDetachedWindowsModel()
@@ -282,7 +376,7 @@ Window {
         customMenuRevision++
     }
 
-    function buildCustomMenuBarModel(rev, wsModified, leftVis, debugVis, statusVis, dispPos, dbgPos, dispStatusVis, dbgStatusVis, actWin, isStopped) {
+    function buildCustomMenuBarModel(rev, wsModified, leftVis, selVis, detailsVis, imagesVis, debugVis, statusVis, dispPos, selPos, detPos, imgPos, dbgPos, dispStatusVis, selStatusVis, detStatusVis, imgStatusVis, dbgStatusVis, actWin, isStopped) {
         void rev
         void actWin
 
@@ -294,6 +388,24 @@ Window {
                 label: "Displays Panel",
                 checkable: true,
                 checked: Boolean(leftVis)
+            },
+            {
+                id: "view_toggle_selection",
+                label: "Selection Panel",
+                checkable: true,
+                checked: Boolean(selVis)
+            },
+            {
+                id: "view_toggle_details",
+                label: "Details Panel",
+                checkable: true,
+                checked: Boolean(detailsVis)
+            },
+            {
+                id: "view_toggle_images",
+                label: "Images Panel",
+                checkable: true,
+                checked: Boolean(imagesVis)
             }
         ]
         for (let i = 0; i < logViewsListModel.count; ++i) {
@@ -344,6 +456,84 @@ Window {
                         checkable: true,
                         checked: Boolean(dispStatusVis),
                         enabled: dispPos === "float"
+                    }
+                ]
+            },
+            {
+                id: "view_pos_selection",
+                label: "Selection Panel",
+                submenu: [
+                    {
+                        id: "view_pos_selection_dock",
+                        label: "Dock Window",
+                        checkable: true,
+                        checked: selPos !== "float"
+                    },
+                    {
+                        id: "view_pos_selection_float",
+                        label: "Float Window",
+                        checkable: true,
+                        checked: selPos === "float"
+                    },
+                    { type: "separator" },
+                    {
+                        id: "view_pos_selection_status_bar",
+                        label: "Status Bar",
+                        checkable: true,
+                        checked: Boolean(selStatusVis),
+                        enabled: selPos === "float"
+                    }
+                ]
+            },
+            {
+                id: "view_pos_details",
+                label: "Details Panel",
+                submenu: [
+                    {
+                        id: "view_pos_details_dock",
+                        label: "Dock Window",
+                        checkable: true,
+                        checked: detPos !== "float"
+                    },
+                    {
+                        id: "view_pos_details_float",
+                        label: "Float Window",
+                        checkable: true,
+                        checked: detPos === "float"
+                    },
+                    { type: "separator" },
+                    {
+                        id: "view_pos_details_status_bar",
+                        label: "Status Bar",
+                        checkable: true,
+                        checked: Boolean(detStatusVis),
+                        enabled: detPos === "float"
+                    }
+                ]
+            },
+            {
+                id: "view_pos_images",
+                label: "Images Panel",
+                submenu: [
+                    {
+                        id: "view_pos_images_dock",
+                        label: "Dock Window",
+                        checkable: true,
+                        checked: imgPos !== "float"
+                    },
+                    {
+                        id: "view_pos_images_float",
+                        label: "Float Window",
+                        checkable: true,
+                        checked: imgPos === "float"
+                    },
+                    { type: "separator" },
+                    {
+                        id: "view_pos_images_status_bar",
+                        label: "Status Bar",
+                        checkable: true,
+                        checked: Boolean(imgStatusVis),
+                        enabled: imgPos === "float"
                     }
                 ]
             }
@@ -478,6 +668,12 @@ Window {
             AppViewModel.revertWorkspaceLayout()
         } else if (itemId === "view_toggle_displays") {
             toggleDisplaysVisibility()
+        } else if (itemId === "view_toggle_selection") {
+            toggleSelectionVisibility()
+        } else if (itemId === "view_toggle_details") {
+            toggleDetailsVisibility()
+        } else if (itemId === "view_toggle_images") {
+            toggleImagesVisibility()
         } else if (itemId === "view_toggle_debug") {
             toggleDebugVisibility()
         } else if (itemId === "view_toggle_main_status_bar") {
@@ -488,6 +684,27 @@ Window {
             setDisplaysPosition("float")
         } else if (itemId === "view_pos_displays_status_bar") {
             leftPanel.statusBarVisible = !leftPanel.statusBarVisible
+            customMenuRevision++
+        } else if (itemId === "view_pos_selection_dock") {
+            setSelectionPosition("dock")
+        } else if (itemId === "view_pos_selection_float") {
+            setSelectionPosition("float")
+        } else if (itemId === "view_pos_selection_status_bar") {
+            selectionPanel.statusBarVisible = !selectionPanel.statusBarVisible
+            customMenuRevision++
+        } else if (itemId === "view_pos_details_dock") {
+            setDetailsPosition("dock")
+        } else if (itemId === "view_pos_details_float") {
+            setDetailsPosition("float")
+        } else if (itemId === "view_pos_details_status_bar") {
+            detailsPanel.statusBarVisible = !detailsPanel.statusBarVisible
+            customMenuRevision++
+        } else if (itemId === "view_pos_images_dock") {
+            setImagesPosition("dock")
+        } else if (itemId === "view_pos_images_float") {
+            setImagesPosition("float")
+        } else if (itemId === "view_pos_images_status_bar") {
+            imagesPanel.statusBarVisible = !imagesPanel.statusBarVisible
             customMenuRevision++
         } else if (itemId === "view_pos_debug_dock") {
             setDebugPosition("dock")
@@ -613,6 +830,21 @@ Window {
             refMap["displays"] = leftPanel.detachedWindowItem
         }
 
+        if (selectionPanel && selectionPanel.panelVisible && selectionPanel.detached && selectionPanel.detachedWindowItem) {
+            desired.push({ winKey: "selection", winTitle: selectionPanel.windowTitle })
+            refMap["selection"] = selectionPanel.detachedWindowItem
+        }
+
+        if (detailsPanel && detailsPanel.panelVisible && detailsPanel.detached && detailsPanel.detachedWindowItem) {
+            desired.push({ winKey: "details", winTitle: detailsPanel.windowTitle })
+            refMap["details"] = detailsPanel.detachedWindowItem
+        }
+
+        if (imagesPanel && imagesPanel.panelVisible && imagesPanel.detached && imagesPanel.detachedWindowItem) {
+            desired.push({ winKey: "images", winTitle: imagesPanel.windowTitle })
+            refMap["images"] = imagesPanel.detachedWindowItem
+        }
+
         for (let i = 0; i < logPanelsRepeater.count; ++i) {
             const view = logPanelsRepeater.itemAt(i)
             if (view && view.panelEnabled && view.detached && view.detachedWindowItem) {
@@ -678,6 +910,9 @@ Window {
         AppViewModel.setSettingsWindowOpen(false)
         AppViewModel.setConfigWindowOpen(false)
         leftPanel.detached = false
+        selectionPanel.detached = false
+        detailsPanel.detached = false
+        imagesPanel.detached = false
         for (let i = 0; i < logPanelsRepeater.count; ++i) {
             const v = logPanelsRepeater.itemAt(i)
             if (v) {
@@ -790,6 +1025,7 @@ Window {
             { id: "workspaceDropdown", label: "Workspace Dropdown", item: workspaceDropdown },
             { id: "workspaceConfigButton", label: "Workspace Config Button", item: workspaceConfigButton },
             { id: "leftPanel", label: "Displays Panel", item: leftPanel },
+            { id: "selectionPanel", label: "Selection Panel", item: selectionPanel.panelItem },
             { id: "frameRow", label: "Frame Row", item: frameRow },
             { id: "frameDropdown", label: "Frame Dropdown", item: frameDropdown },
             { id: "cameraCard", label: "Camera Card", item: cameraCard },
@@ -814,7 +1050,13 @@ Window {
             { id: "viewportContainer", label: "Viewport Container", item: viewportContainer },
             { id: "timestampHud", label: "Timestamp HUD", item: timestampHud },
             { id: "viewButtonsRow", label: "View Mode Buttons", item: viewButtonsColumn },
+            { id: "selectToolButton", label: "Viewport Select Button", item: selectToolButton },
             { id: "resetViewButton", label: "Reset View Button", item: resetViewButton }
+        )
+
+        specs.push(
+            { id: "detailsPanel", label: "Details Panel", item: detailsPanel.panelItem },
+            { id: "imagesPanel", label: "Images Panel", item: imagesPanel.panelItem }
         )
 
         for (let i = 0; i < logPanelsRepeater.count; ++i) {
@@ -1063,8 +1305,8 @@ Window {
 
     // 按锚点控件打开左对齐下拉菜单（自动路由至主窗口或独立弹出面板窗口，下方空间不足时自动向上展开）
     function openPopup(tag, anchorItem, items, callback, multiSelect, minWidth, deletable, deleteCallback) {
-        if (appMenuBar && appMenuBar.menuOpen) {
-            appMenuBar.closeMenu()
+        if (mainWindowFrame) {
+            mainWindowFrame.closeAllChromeMenus()
         }
         const hostWin = resolveDetachedHost(anchorItem)
         if (hostWin) {
@@ -1122,8 +1364,8 @@ Window {
 
     // 在指定锚点控件局部坐标处打开右键上下文菜单（自动路由至主窗口或独立弹出面板窗口）
     function openContextMenu(tag, anchorItem, localX, localY, items, callback, menuWidth) {
-        if (appMenuBar && appMenuBar.menuOpen) {
-            appMenuBar.closeMenu()
+        if (mainWindowFrame) {
+            mainWindowFrame.closeAllChromeMenus()
         }
         const hostWin = resolveDetachedHost(anchorItem)
         if (hostWin) {
@@ -1274,6 +1516,18 @@ Window {
         sequences: [StandardKey.Quit]
         context: Qt.ApplicationShortcut
         onActivated: mainWindow.requestApplicationQuit()
+    }
+    Shortcut {
+        sequence: "Escape"
+        context: Qt.ApplicationShortcut
+        enabled: AppViewModel.selectionToolActive || AppViewModel.hasSelection
+        onActivated: {
+            if (AppViewModel.selectionToolActive) {
+                AppViewModel.setSelectionToolActive(false)
+            } else if (AppViewModel.hasSelection) {
+                AppViewModel.clearSelection()
+            }
+        }
     }
 
     // 系统原生目录选择器（选定目录后只显示路径，绝不在点击 Play 前预加载）
@@ -1547,41 +1801,75 @@ Window {
         }
     }
 
-    // -------------------- 全平台统一自绘 QML 菜单栏 --------------------
-    AppMenuBar {
-        id: appMenuBar
-        objectName: "appMenuBar"
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        overlayParent: mainWindow.contentItem
+    // -------------------- 全平台统一无边框窗口外壳与标题/菜单二合一顶栏 --------------------
+    AppWindowFrame {
+        id: mainWindowFrame
+        objectName: "mainWindowFrame"
+        anchors.fill: parent
+        targetWindow: mainWindow
+        title: mainWindow.title
+        backgroundColor: Theme.bgBase
+        resizable: true
+        showMinimize: true
+        showMaximize: true
+        showClose: true
         menus: mainWindow.buildCustomMenuBarModel(
                    mainWindow.customMenuRevision,
                    AppViewModel.workspaceModified,
                    AppViewModel.leftPanelVisible,
+                   AppViewModel.selectionPanelVisible,
+                   AppViewModel.detailsPanelVisible,
+                   AppViewModel.imagesPanelVisible,
                    AppViewModel.debugPanelVisible,
                    AppViewModel.statusBarVisible,
                    mainWindow.displaysPosition,
+                   mainWindow.selectionPosition,
+                   mainWindow.detailsPosition,
+                   mainWindow.imagesPosition,
                    mainWindow.debugPosition,
                    leftPanel.statusBarVisible,
+                   selectionPanel.statusBarVisible,
+                   detailsPanel.statusBarVisible,
+                   imagesPanel.statusBarVisible,
                    probeDrawer.statusBarVisible,
                    AppViewModel.activeAppWindow,
                    mainWindow.playbackStopped
                )
-        onAboutToOpen: mainWindow.closePopup()
-        onItemTriggered: function(itemId) {
+        titleBarContextMenuItems: [
+            { id: "toggle_status_bar", label: "Main Status Bar", checked: AppViewModel.statusBarVisible },
+            { type: "separator" },
+            { id: "minimize", label: "Minimize" },
+            { id: "maximize", label: mainWindowFrame.isMaximized ? "Restore" : "Maximize" },
+            { id: "close", label: "Close" }
+        ]
+        onMenuAboutToOpen: mainWindow.closePopup()
+        onTitleBarContextMenuAboutToOpen: mainWindow.closePopup()
+        onMenuItemTriggered: function(itemId) {
             mainWindow.handleCustomMenuItemTriggered(itemId)
         }
-    }
+        onMinimizeRequested: AppViewModel.minimizeWindow(mainWindow)
+        onMaximizeRequested: AppViewModel.zoomWindow(mainWindow)
+        onCloseRequested: mainWindow.close()
+        onContextMenuActionTriggered: function(actionId) {
+            if (actionId === "toggle_status_bar") {
+                AppViewModel.setStatusBarVisible(!AppViewModel.statusBarVisible)
+            } else if (actionId === "minimize") {
+                AppViewModel.minimizeWindow(mainWindow)
+            } else if (actionId === "maximize") {
+                AppViewModel.zoomWindow(mainWindow)
+            } else if (actionId === "close") {
+                mainWindow.close()
+            }
+        }
 
-    // -------------------- 顶部日志目录历史与工作区栏 --------------------
-    Rectangle {
-        id: directoryBar
-        anchors.top: appMenuBar.visible ? appMenuBar.bottom : parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: 32
-        color: Theme.bgHeader
+        // -------------------- 顶部日志目录历史与工作区栏 --------------------
+        Rectangle {
+            id: directoryBar
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 32
+            color: Theme.bgHeader
 
         Text {
             id: logDirLabel
@@ -1841,7 +2129,7 @@ Window {
         }
     }
 
-    // -------------------- 中央主工作区（左图层边栏 + 3D 视口 + 右停靠面板） --------------------
+    // -------------------- 中央主工作区（左停靠栏：Displays + Selection / 3D 视口 / 右停靠栏：Logs + Debug） --------------------
     Item {
         id: workspaceArea
         anchors.top: directoryBar.bottom
@@ -1849,21 +2137,37 @@ Window {
         anchors.left: parent.left
         anchors.right: parent.right
 
-        // 左侧可调宽显示边栏（DISPLAYS）
-        AppPanel {
-            id: leftPanel
-            objectName: "leftPanel"
-            panelVisible: AppViewModel.leftPanelVisible
+        // 左侧多停靠容器（Displays Panel 与 Selection Panel 并列停靠于左侧边栏，均支持独立停靠或浮动，同时停靠时上下等分）
+        Item {
+            id: leftDockArea
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.left: parent.left
             width: mainWindow.leftPanelWidth
-            title: "Displays Panel"
-            windowTitle: "Displays Panel"
-            detachedDefaultWidth: Math.max(300, mainWindow.leftPanelWidth)
-            detachedDefaultHeight: 620
-            uiDebugActive: mainWindow.uiDebugSecondaryActive
-            uiDebugShowLabels: mainWindow.uiDebugShowLabels
+
+            readonly property int dockedCount: (leftPanel.isDockedVisible ? 1 : 0) +
+                                               (selectionPanel.isDockedVisible ? 1 : 0)
+            visible: dockedCount > 0
+
+            // 左侧可调宽显示边栏（DISPLAYS）
+            AppPanel {
+                id: leftPanel
+                objectName: "leftPanel"
+                panelVisible: AppViewModel.leftPanelVisible
+                x: 0
+                y: 0
+                width: leftDockArea.width
+                height: leftPanel.isDockedVisible
+                            ? (leftDockArea.dockedCount > 1
+                                   ? Math.floor(leftDockArea.height * 0.5)
+                                   : leftDockArea.height)
+                            : 0
+                title: "Displays Panel"
+                windowTitle: "Displays Panel"
+                detachedDefaultWidth: Math.max(300, mainWindow.leftPanelWidth)
+                detachedDefaultHeight: 620
+                uiDebugActive: mainWindow.uiDebugSecondaryActive
+                uiDebugShowLabels: mainWindow.uiDebugShowLabels
             onHeaderContextMenuRequested: function(anchorItem, localX, localY) {
                 mainWindow.openContextMenu(
                     "panel_header_displays",
@@ -2073,7 +2377,7 @@ Window {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             iconSource: ":/ui_icons/add_card.png"
-                            iconSize: 15
+                            iconSize: 13
                             borderless: true
                             implicitWidth: Theme.controlHeight
                             tooltipText: TooltipBus.text("layers.add_renderer_button")
@@ -2089,7 +2393,11 @@ Window {
                                         { id: "point_cloud", label: "Point Cloud", checked: false },
                                         { id: "pose_2d", label: "Pose 2D", checked: false },
                                         { id: "pose_3d", label: "Pose 3D", checked: false },
-                                        { id: "log_view", label: "Log View", checked: false }
+                                        { id: "path", label: "Path", checked: false },
+                                        { id: "marker_array", label: "Marker Array", checked: false },
+                                        { id: "log_view", label: "Log View", checked: false },
+                                        { id: "details", label: "Details", checked: false },
+                                        { id: "images", label: "Images", checked: false }
                                     ],
                                     function(kind) { AppViewModel.addRenderer(kind) },
                                     false,
@@ -2716,7 +3024,11 @@ Window {
                                             visible: modelData.kind === "point_cloud" ||
                                                      modelData.kind === "pose_2d" ||
                                                      modelData.kind === "pose_3d" ||
-                                                     modelData.kind === "log_view"
+                                                     modelData.kind === "path" ||
+                                                     modelData.kind === "marker_array" ||
+                                                     modelData.kind === "log_view" ||
+                                                     modelData.kind === "details" ||
+                                                     modelData.kind === "images"
                                             width: parent.propRowWidth
                                             height: Theme.controlHeight
 
@@ -2768,9 +3080,53 @@ Window {
                                             }
                                         }
 
-                                        // ---------- 点云两级同步配置 + 点云着色模式（solid / colormap） ----------
+                                        // ---------- 独立过期窗口 Decay (ms)（默认 100ms，0 表示仅当前毫秒精确匹配；仅向左回看过去窗口） ----------
                                         Item {
-                                            visible: modelData.kind === "point_cloud"
+                                            visible: modelData.kind === "point_cloud" ||
+                                                     modelData.kind === "pose_2d" ||
+                                                     modelData.kind === "pose_3d" ||
+                                                     modelData.kind === "path" ||
+                                                     modelData.kind === "marker_array"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Decay (ms)"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.decay_ms_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                objectName: "rendererDecayField_" + modelData.id
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: Math.round(modelData.decayMs).toString()
+                                                onEditingCommitted: function(val) {
+                                                    const num = Number(val.trim())
+                                                    if (val.trim().length > 0 && isFinite(num)) {
+                                                        AppViewModel.setRendererDecayMs(
+                                                            modelData.id,
+                                                            Math.max(0, Math.round(num))
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- 两级位姿同步配置（PointCloud / Path / MarkerArray 共用） ----------
+                                        Item {
+                                            visible: modelData.kind === "point_cloud" ||
+                                                     modelData.kind === "path" ||
+                                                     modelData.kind === "marker_array"
                                             width: parent.propRowWidth
                                             height: Theme.controlHeight
 
@@ -2814,7 +3170,9 @@ Window {
                                         }
 
                                         Item {
-                                            visible: modelData.kind === "point_cloud" &&
+                                            visible: (modelData.kind === "point_cloud" ||
+                                                      modelData.kind === "path" ||
+                                                      modelData.kind === "marker_array") &&
                                                      modelData.syncPoseType !== "None"
                                             width: parent.propRowWidth
                                             height: Theme.controlHeight
@@ -3106,26 +3464,150 @@ Window {
                                             }
                                         }
 
-                                        // ---------- 通用颜色下拉（Grid / Axes(solid) / PointCloud(solid) / Pose） ----------
+                                        // ---------- Pose2D / Pose3D 机器人主体参数（2D：颜色/半径；3D：颜色/半径/高度） ----------
                                         Item {
-                                            visible: modelData.kind === "grid" ||
-                                                     (modelData.kind === "axes" && modelData.axesStyle === "solid") ||
-                                                     (modelData.kind === "point_cloud" && modelData.colorMode === "solid") ||
-                                                     modelData.kind === "pose_2d" ||
-                                                     modelData.kind === "pose_3d"
+                                            visible: (modelData.kind === "pose_2d" || modelData.kind === "pose_3d") &&
+                                                     modelData.poseStyle === "robot"
                                             width: parent.propRowWidth
                                             height: Theme.controlHeight
 
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: (modelData.kind === "axes") ? "Solid Color" : "Color"
+                                                text: "Robot Color"
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
 
                                                 AppTooltipArea {
-                                                    tooltipText: TooltipBus.text("layers.color_label")
+                                                    tooltipText: (modelData.kind === "pose_2d")
+                                                                     ? TooltipBus.text("layers.robot_circle_color_label")
+                                                                     : TooltipBus.text("layers.robot_cylinder_color_label")
+                                                }
+                                            }
+
+                                            AppDropdown {
+                                                id: robotColorDrop
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                currentValue: modelData.robotColor
+                                                externalPopup: true
+                                                expanded: mainWindow.isPopupActive("rcolor_" + modelData.id)
+                                                onToggleRequested: {
+                                                    const rid = modelData.id
+                                                    mainWindow.openPopup(
+                                                        "rcolor_" + rid,
+                                                        robotColorDrop,
+                                                        mainWindow.buildCheckItems(mainWindow.colorPresets, modelData.robotColor, false),
+                                                        function(val) { AppViewModel.setRendererRobotColor(rid, val) },
+                                                        false,
+                                                        robotColorDrop.width
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: (modelData.kind === "pose_2d" || modelData.kind === "pose_3d") &&
+                                                     modelData.poseStyle === "robot"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Robot Radius"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: (modelData.kind === "pose_2d")
+                                                                     ? TooltipBus.text("layers.robot_circle_radius_label")
+                                                                     : TooltipBus.text("layers.robot_cylinder_radius_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.robotRadius)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererRobotRadius(modelData.id, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "pose_3d" &&
+                                                     modelData.poseStyle === "robot"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Robot Height"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.robot_height_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.robotHeight)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererRobotHeight(modelData.id, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- 通用颜色下拉（Grid / Axes(solid) / PointCloud(solid) / Pose / Path / MarkerArray） ----------
+                                        Item {
+                                            visible: modelData.kind === "grid" ||
+                                                     (modelData.kind === "axes" && modelData.axesStyle === "solid") ||
+                                                     (modelData.kind === "point_cloud" && modelData.colorMode === "solid") ||
+                                                     modelData.kind === "pose_2d" ||
+                                                     modelData.kind === "pose_3d" ||
+                                                     modelData.kind === "path" ||
+                                                     modelData.kind === "marker_array"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: (modelData.kind === "axes")
+                                                          ? "Solid Color"
+                                                          : (((modelData.kind === "pose_2d" || modelData.kind === "pose_3d") &&
+                                                              modelData.poseStyle === "robot")
+                                                                 ? "Arrow Color"
+                                                                 : "Color")
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: ((modelData.kind === "pose_2d" || modelData.kind === "pose_3d") &&
+                                                                  modelData.poseStyle === "robot")
+                                                                     ? TooltipBus.text("layers.arrow_color_label")
+                                                                     : TooltipBus.text("layers.color_label")
                                                 }
                                             }
 
@@ -3239,8 +3721,8 @@ Window {
 
                                         Item {
                                             visible: modelData.kind === "axes" ||
-                                                     ((modelData.kind === "pose_2d" || modelData.kind === "pose_3d") &&
-                                                      (modelData.poseStyle === "arrow" || modelData.poseStyle === "ray"))
+                                                     modelData.kind === "pose_2d" ||
+                                                     modelData.kind === "pose_3d"
                                             width: parent.propRowWidth
                                             height: Theme.controlHeight
 
@@ -3275,7 +3757,7 @@ Window {
                                         Item {
                                             visible: (modelData.kind === "axes" && modelData.shapeStyle === "arrow") ||
                                                      ((modelData.kind === "pose_2d" || modelData.kind === "pose_3d") &&
-                                                      modelData.poseStyle === "arrow")
+                                                      (modelData.poseStyle === "arrow" || modelData.poseStyle === "robot"))
                                             width: parent.propRowWidth
                                             height: Theme.controlHeight
 
@@ -3310,7 +3792,7 @@ Window {
                                         Item {
                                             visible: (modelData.kind === "axes" && modelData.shapeStyle === "arrow") ||
                                                      ((modelData.kind === "pose_2d" || modelData.kind === "pose_3d") &&
-                                                      modelData.poseStyle === "arrow")
+                                                      (modelData.poseStyle === "arrow" || modelData.poseStyle === "robot"))
                                             width: parent.propRowWidth
                                             height: Theme.controlHeight
 
@@ -3378,6 +3860,281 @@ Window {
                                             }
                                         }
 
+                                        // ---------- MarkerArray 渲染方式（fill / wireframe）与透明度 Alpha ----------
+                                        Item {
+                                            visible: modelData.kind === "marker_array"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Render Mode"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.marker_render_mode_label")
+                                                }
+                                            }
+
+                                            AppDropdown {
+                                                id: markerRenderModeDrop
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                currentValue: modelData.renderMode
+                                                externalPopup: true
+                                                expanded: mainWindow.isPopupActive("mrmode_" + modelData.id)
+                                                onToggleRequested: {
+                                                    const rid = modelData.id
+                                                    const opts = ["fill", "wireframe"]
+                                                    mainWindow.openPopup(
+                                                        "mrmode_" + rid,
+                                                        markerRenderModeDrop,
+                                                        mainWindow.buildCheckItems(opts, modelData.renderMode, false),
+                                                        function(val) { AppViewModel.setRendererRenderMode(rid, val) },
+                                                        false,
+                                                        markerRenderModeDrop.width
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "marker_array"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Alpha"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.marker_alpha_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.alpha)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererAlpha(modelData.id, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- Path / MarkerArray 线宽（米） ----------
+                                        Item {
+                                            visible: modelData.kind === "path" ||
+                                                     modelData.kind === "marker_array"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Line Width"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.line_width_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.lineWidth)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererLineWidth(modelData.id, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- Path 航点朝向箭头开关及几何参数 ----------
+                                        Item {
+                                            visible: modelData.kind === "path"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Orientation"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.path_show_orientation_label")
+                                                }
+                                            }
+
+                                            AppToggle {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                height: Theme.controlHeight
+                                                label: modelData.showOrientation ? "On" : "Off"
+                                                checked: modelData.showOrientation
+                                                tooltipText: TooltipBus.text("layers.path_show_orientation_label")
+                                                onToggled: function(nextChecked) {
+                                                    AppViewModel.setRendererShowOrientation(modelData.id, nextChecked)
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "path" && modelData.showOrientation
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Arrow Length"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.path_arrow_length_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.arrowLength)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererArrowLength(modelData.id, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "path" && modelData.showOrientation
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Line Radius"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.line_radius_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.arrowLineRadius)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererArrowLineRadius(modelData.id, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "path" && modelData.showOrientation
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Head Ratio"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.head_ratio_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.arrowHeadRatio)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererArrowHeadRatio(modelData.id, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "path" && modelData.showOrientation
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Head Radius"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.head_radius_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.arrowHeadRadius)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererArrowHeadRadius(modelData.id, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
                                         // LogView 渲染器卡片内仅保留 Name 与 Topic；其余过滤与展示控制就近置于右侧 LOGS 窗口首行工具栏
                                     }
                                 }
@@ -3388,13 +4145,57 @@ Window {
             }
         }
 
+            Rectangle {
+                id: selectionTopDivider
+                visible: leftPanel.isDockedVisible && selectionPanel.isDockedVisible
+                x: 0
+                y: Math.floor(leftDockArea.height * 0.5)
+                width: leftDockArea.width
+                height: 1
+                color: Theme.borderSubtle
+            }
+
+            // 左侧可停靠/可弹出 Selection 面板（默认停靠在 Displays 旁边）
+            SelectionPanelView {
+                id: selectionPanel
+                panelVisible: AppViewModel.selectionPanelVisible
+                x: 0
+                y: selectionTopDivider.visible ? (selectionTopDivider.y + 1) : 0
+                width: leftDockArea.width
+                height: selectionPanel.isDockedVisible
+                            ? (selectionTopDivider.visible
+                                   ? Math.max(0, leftDockArea.height - selectionTopDivider.y - 1)
+                                   : leftDockArea.height)
+                            : 0
+                defaultDetachedWidth: Math.max(300, mainWindow.leftPanelWidth)
+                uiDebugActive: mainWindow.uiDebugSecondaryActive
+                uiDebugShowLabels: mainWindow.uiDebugShowLabels
+                popupController: mainWindow
+                onDetachRequested: mainWindow.closePopup()
+                onDetachedChanged: {
+                    if (selectionPanel.detached) {
+                        mainWindow.selectionPosition = "float"
+                    }
+                    mainWindow.syncOpenDetachedWindowsModel()
+                    mainWindow.customMenuRevision++
+                }
+                onDocked: {
+                    mainWindow.selectionPosition = "dock"
+                    mainWindow.customMenuRevision++
+                }
+                onStatusBarVisibleChanged: mainWindow.customMenuRevision++
+                onPanelVisibleChanged: mainWindow.syncOpenDetachedWindowsModel()
+                onCloseRequested: AppViewModel.setSelectionPanelVisible(false)
+            }
+        }
+
         // 左侧边栏可拖拽调宽分隔线（视觉 1px 硬线 + 5px 拖拽热区）
         Rectangle {
             id: leftDivider
-            visible: leftPanel.visible
+            visible: leftDockArea.visible
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            anchors.left: leftPanel.right
+            anchors.left: leftDockArea.right
             width: 1
             color: leftResizeMouse.containsMouse || leftResizeMouse.pressed
                        ? Theme.borderAccent
@@ -3439,7 +4240,7 @@ Window {
             id: viewportContainer
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            anchors.left: leftPanel.visible ? leftDivider.right : parent.left
+            anchors.left: leftDockArea.visible ? leftDivider.right : parent.left
             anchors.right: rightDockArea.visible ? rightDivider.left : parent.right
             clip: true
 
@@ -3458,15 +4259,63 @@ Window {
                 targetY: AppViewModel.cameraTargetY
                 targetZ: AppViewModel.cameraTargetZ
                 viewMode: AppViewModel.cameraViewMode
+                selectToolActive: AppViewModel.selectionToolActive
+                hasSelection: AppViewModel.hasSelection
 
                 onCameraInteractionRequested: function(yaw, pitch, dist, tx, ty, tz) {
                     AppViewModel.setCamera(yaw, pitch, dist, tx, ty, tz)
+                }
+                onBoxSelectionCommitted: function(x0, y0, x1, y1, vw, vh) {
+                    AppViewModel.performBoxSelect(x0, y0, x1, y1, vw, vh)
+                }
+                onClearSelectionRequested: AppViewModel.clearSelection()
+            }
+
+            // 视口框选虚线矩形覆盖层（仅在鼠标左键拖拽选区时显示，不拦截输入事件）
+            Canvas {
+                id: selectionBoxOverlay
+                objectName: "selectionBoxOverlay"
+                anchors.fill: parent
+                visible: glViewport.selectionDragging &&
+                         glViewport.selectionRect.width > 1 &&
+                         glViewport.selectionRect.height > 1
+                z: 10
+
+                readonly property rect boxRect: glViewport.selectionRect
+                onBoxRectChanged: requestPaint()
+                onVisibleChanged: if (visible) requestPaint()
+
+                onPaint: {
+                    const ctx = getContext("2d")
+                    ctx.clearRect(0, 0, width, height)
+                    const r = boxRect
+                    if (r.width <= 1 || r.height <= 1) {
+                        return
+                    }
+                    ctx.save()
+                    ctx.fillStyle = Theme.isLight
+                                        ? "rgba(242, 107, 10, 0.14)"
+                                        : "rgba(255, 204, 41, 0.14)"
+                    ctx.fillRect(r.x, r.y, r.width, r.height)
+
+                    ctx.strokeStyle = Theme.isLight ? "#F26B0A" : "#FFCC29"
+                    ctx.lineWidth = 1.5
+                    ctx.setLineDash([6, 4])
+                    ctx.strokeRect(
+                        Math.floor(r.x) + 0.5,
+                        Math.floor(r.y) + 0.5,
+                        Math.max(1, Math.round(r.width)),
+                        Math.max(1, Math.round(r.height))
+                    )
+                    ctx.restore()
                 }
             }
 
             // 3D 视口实时操作提示（仅在左下角状态栏显示，零遮挡、不拦截相机拖拽与滚轮）
             AppTooltipArea {
-                statusHint: TooltipBus.text("status.viewport_3d")
+                statusHint: AppViewModel.selectionToolActive
+                                ? TooltipBus.text("status.viewport_3d_select")
+                                : TooltipBus.text("status.viewport_3d")
             }
 
             // 3D 可视窗口左上角高亮绿色当前时间戳 HUD
@@ -3533,6 +4382,34 @@ Window {
                     statusHint: TooltipBus.text("status.side_view_button")
                     onClicked: AppViewModel.setCameraViewMode("side_ortho")
                 }
+
+                Rectangle {
+                    width: viewButtonsColumn.modeButtonWidth
+                    height: 1
+                    color: Theme.borderSubtle
+                }
+
+                AppButton {
+                    id: selectToolButton
+                    objectName: "viewportSelectButton"
+                    text: "Select"
+                    horizontalPadding: 6
+                    width: viewButtonsColumn.modeButtonWidth
+                    implicitWidth: viewButtonsColumn.modeButtonWidth
+                    active: AppViewModel.selectionToolActive
+                    enabled: AppViewModel.selectionCanUse
+                    tooltipText: TooltipBus.text("viewport.select_tool_button")
+                    statusHint: AppViewModel.selectionCanUse
+                                    ? TooltipBus.text("status.viewport_select_tool")
+                                    : TooltipBus.text("status.selection_paused_only")
+                    onClicked: {
+                        const nextActive = !AppViewModel.selectionToolActive
+                        AppViewModel.setSelectionToolActive(nextActive)
+                        if (nextActive && !AppViewModel.selectionPanelVisible) {
+                            AppViewModel.setSelectionPanelVisible(true)
+                        }
+                    }
+                }
             }
 
             // 右下角：仅当发生真实相机移动/旋转/缩放（偏离已保存视角）时显示 Reset View
@@ -3596,7 +4473,7 @@ Window {
             }
         }
 
-        // 右侧多停靠容器（任意多个 Logs 面板与 Debug 面板均支持独立停靠或弹出，所有停靠态面板按数量上下等分）
+        // 右侧多停靠容器（Details / Images / 任意多个 Logs / Debug 均支持独立停靠或弹出，所有停靠态面板按数量上下等分）
         Item {
             id: rightDockArea
             anchors.top: parent.top
@@ -3606,7 +4483,14 @@ Window {
 
             property int dockedLogsCount: 0
             property var dockedSlotMap: ({})
-            readonly property int totalDockedCount: dockedLogsCount + (probeDrawer.isDockedVisible ? 1 : 0)
+            readonly property int detailsSlot: 0
+            readonly property int imagesSlot: detailsPanel.isDockedVisible ? 1 : 0
+            readonly property int logSlotOffset: (detailsPanel.isDockedVisible ? 1 : 0) +
+                                                 (imagesPanel.isDockedVisible ? 1 : 0)
+            readonly property int debugSlot: logSlotOffset + dockedLogsCount
+            readonly property int totalDockedCount: logSlotOffset +
+                                                    dockedLogsCount +
+                                                    (probeDrawer.isDockedVisible ? 1 : 0)
             visible: totalDockedCount > 0
 
             function refreshDockedLayout() {
@@ -3653,6 +4537,80 @@ Window {
 
             Component.onCompleted: refreshDockedLayout()
 
+            // 右侧 Details 键值文本面板（默认停靠右侧边栏）
+            DetailsPanelView {
+                id: detailsPanel
+                panelVisible: AppViewModel.detailsPanelVisible
+                showTopDivider: false
+                uiDebugActive: mainWindow.uiDebugSecondaryActive
+                uiDebugShowLabels: mainWindow.uiDebugShowLabels
+                defaultDetachedWidth: Math.max(360, mainWindow.rightPanelWidth)
+                popupController: mainWindow
+
+                x: 0
+                width: rightDockArea.width
+                y: isDockedVisible ? rightDockArea.slotY(rightDockArea.detailsSlot, rightDockArea.totalDockedCount) : 0
+                height: isDockedVisible ? rightDockArea.slotHeight(rightDockArea.detailsSlot, rightDockArea.totalDockedCount) : 0
+
+                onDetachRequested: mainWindow.closePopup()
+                onDetachedChanged: {
+                    if (detailsPanel.detached) {
+                        mainWindow.detailsPosition = "float"
+                    }
+                    mainWindow.logPanelLayoutRevision++
+                    mainWindow.syncOpenDetachedWindowsModel()
+                    mainWindow.customMenuRevision++
+                }
+                onDocked: {
+                    mainWindow.detailsPosition = "dock"
+                    mainWindow.customMenuRevision++
+                }
+                onStatusBarVisibleChanged: mainWindow.customMenuRevision++
+                onPanelVisibleChanged: {
+                    mainWindow.logPanelLayoutRevision++
+                    mainWindow.syncOpenDetachedWindowsModel()
+                    mainWindow.customMenuRevision++
+                }
+                onCloseRequested: AppViewModel.closeDetailsPanel()
+            }
+
+            // 右侧 Images 键值图片面板（默认停靠右侧边栏）
+            ImagesPanelView {
+                id: imagesPanel
+                panelVisible: AppViewModel.imagesPanelVisible
+                showTopDivider: rightDockArea.imagesSlot > 0
+                uiDebugActive: mainWindow.uiDebugSecondaryActive
+                uiDebugShowLabels: mainWindow.uiDebugShowLabels
+                defaultDetachedWidth: Math.max(380, mainWindow.rightPanelWidth)
+                popupController: mainWindow
+
+                x: 0
+                width: rightDockArea.width
+                y: isDockedVisible ? rightDockArea.slotY(rightDockArea.imagesSlot, rightDockArea.totalDockedCount) : 0
+                height: isDockedVisible ? rightDockArea.slotHeight(rightDockArea.imagesSlot, rightDockArea.totalDockedCount) : 0
+
+                onDetachRequested: mainWindow.closePopup()
+                onDetachedChanged: {
+                    if (imagesPanel.detached) {
+                        mainWindow.imagesPosition = "float"
+                    }
+                    mainWindow.logPanelLayoutRevision++
+                    mainWindow.syncOpenDetachedWindowsModel()
+                    mainWindow.customMenuRevision++
+                }
+                onDocked: {
+                    mainWindow.imagesPosition = "dock"
+                    mainWindow.customMenuRevision++
+                }
+                onStatusBarVisibleChanged: mainWindow.customMenuRevision++
+                onPanelVisibleChanged: {
+                    mainWindow.logPanelLayoutRevision++
+                    mainWindow.syncOpenDetachedWindowsModel()
+                    mainWindow.customMenuRevision++
+                }
+                onCloseRequested: AppViewModel.closeImagesPanel()
+            }
+
             Repeater {
                 id: logPanelsRepeater
                 model: logViewsListModel
@@ -3665,8 +4623,8 @@ Window {
                     required property var model
 
                     readonly property int dockedSlot: (rightDockArea.dockedSlotMap[index] !== undefined)
-                                                          ? rightDockArea.dockedSlotMap[index]
-                                                          : 0
+                                                          ? (rightDockArea.logSlotOffset + rightDockArea.dockedSlotMap[index])
+                                                          : rightDockArea.logSlotOffset
 
                     rendererId: model.rendererId
                     rendererName: model.logName
@@ -3716,9 +4674,9 @@ Window {
 
             Rectangle {
                 id: debugTopDivider
-                visible: probeDrawer.isDockedVisible && rightDockArea.dockedLogsCount > 0
+                visible: probeDrawer.isDockedVisible && rightDockArea.debugSlot > 0
                 x: 0
-                y: rightDockArea.slotY(rightDockArea.dockedLogsCount, rightDockArea.totalDockedCount)
+                y: rightDockArea.slotY(rightDockArea.debugSlot, rightDockArea.totalDockedCount)
                 width: rightDockArea.width
                 height: 1
                 color: Theme.borderSubtle
@@ -3729,12 +4687,12 @@ Window {
                 objectName: "debugPanel"
                 panelVisible: AppViewModel.debugPanelVisible
                 x: 0
-                y: rightDockArea.slotY(rightDockArea.dockedLogsCount, rightDockArea.totalDockedCount) +
+                y: rightDockArea.slotY(rightDockArea.debugSlot, rightDockArea.totalDockedCount) +
                    (debugTopDivider.visible ? 1 : 0)
                 width: rightDockArea.width
                 height: Math.max(
                     0,
-                    rightDockArea.slotHeight(rightDockArea.dockedLogsCount, rightDockArea.totalDockedCount) -
+                    rightDockArea.slotHeight(rightDockArea.debugSlot, rightDockArea.totalDockedCount) -
                     (debugTopDivider.visible ? 1 : 0)
                 )
                 title: "Debug Panel"
@@ -4518,5 +5476,6 @@ Window {
         message: AppViewModel.statusMessage
         level: AppViewModel.statusLevel
         rightInfo: AppViewModel.statusRightInfo
+    }
     }
 }

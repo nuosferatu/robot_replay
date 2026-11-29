@@ -161,6 +161,17 @@ void MinimizeNativeWindow(QWindow* window) {
     }
 }
 
+bool IsNativeWindowMaximized(QWindow* window) {
+    return window != nullptr && window->visibility() == QWindow::Maximized;
+}
+
+void RestoreNativeWindow(QWindow* window) {
+    if (window != nullptr &&
+        (window->visibility() == QWindow::Maximized || window->visibility() == QWindow::Minimized)) {
+        window->showNormal();
+    }
+}
+
 void ToggleZoomNativeWindow(QWindow* window) {
     if (window == nullptr) {
         return;

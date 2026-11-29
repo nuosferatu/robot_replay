@@ -17,7 +17,6 @@
 #include <QByteArray>
 #include <QGuiApplication>
 #include <QIcon>
-#include <QMetaObject>
 #include <QStyleHints>
 #include <QWindow>
 
@@ -27,13 +26,11 @@ namespace robot_replay {
 
 namespace {
 
-// Windows 10 20H1+ 与 Windows 11 的 DWM 沉浸式深色标题栏属性 ID（19 兼容早期 Win10 1903/1909）
+// Windows 10 20H1+ 与 Windows 11 的 DWM 沉浸式深色属性及圆角偏好属性 ID
 constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmwaUseImmersiveDarkModeBefore20H1 = 19;
-
-// 自定义 Win32 系统菜单命令 ID（必须小于 0xF000 且低 4 位为 0）
-constexpr UINT kSysCmdDockWindow = 0x1010;
-constexpr UINT kSysCmdToggleStatusBar = 0x1020;
+constexpr DWORD kDwmwaWindowCornerPreference = 33;
+constexpr DWORD kDwmwcpDoNotRound = 1;
 
 struct WindowTitlebarEntry {
     HWND hwnd = nullptr;
@@ -100,7 +97,7 @@ class WindowsNativeEventFilter final : public QAbstractNativeEventFilter {
 public:
     bool nativeEventFilter(const QByteArray& event_type,
                            void* message,
-                           qintptr* result) override {
+                           qintptr* /*result*/) override {
         if (message == nullptr ||
             (event_type != "windows_generic_MSG" && event_type != "windows_dispatcher_MSG")) {
             return false;
@@ -108,58 +105,7 @@ public:
 
         const auto* msg = static_cast<const MSG*>(message);
 
-        // 1. 弹出系统菜单前实时同步 Status Bar / Main Status Bar 勾选态
-        if (msg->message == WM_INITMENUPOPUP) {
-            for (const auto& kv : g_titlebar_entries) {
-                if (kv.second.hwnd == msg->hwnd &&
-                    !kv.second.config.status_bar_label.isEmpty() &&
-                    kv.second.config.is_status_bar_checked) {
-                    HMENU sys_menu = GetSystemMenu(msg->hwnd, FALSE);
-                    if (sys_menu != nullptr) {
-                        const bool checked = kv.second.config.is_status_bar_checked();
-                        CheckMenuItem(
-                            sys_menu,
-                            kSysCmdToggleStatusBar,
-                            MF_BYCOMMAND | (checked ? MF_CHECKED : MF_UNCHECKED)
-                        );
-                    }
-                    break;
-                }
-            }
-        }
-
-        // 2. 拦截原生标题栏右键系统菜单中的 Dock Window 与 Status Bar 切换命令
-        if (msg->message == WM_SYSCOMMAND) {
-            const UINT cmd = static_cast<UINT>(msg->wParam) & 0xFFF0u;
-            if (cmd == kSysCmdDockWindow || cmd == kSysCmdToggleStatusBar) {
-                for (const auto& kv : g_titlebar_entries) {
-                    if (kv.second.hwnd != msg->hwnd) {
-                        continue;
-                    }
-                    std::function<void()> cb;
-                    if (cmd == kSysCmdDockWindow && kv.second.config.has_dock) {
-                        cb = kv.second.config.on_dock_window;
-                    } else if (cmd == kSysCmdToggleStatusBar) {
-                        cb = kv.second.config.on_toggle_status_bar;
-                    }
-                    if (cb) {
-                        if (qGuiApp != nullptr) {
-                            QMetaObject::invokeMethod(
-                                qGuiApp,
-                                [cb = std::move(cb)]() { cb(); },
-                                Qt::QueuedConnection
-                            );
-                        }
-                        if (result != nullptr) {
-                            *result = 0;
-                        }
-                        return true;
-                    }
-                }
-            }
-        }
-
-        // 2. 监听 Windows 系统浅色/深色主题切换广播
+        // 监听 Windows 系统浅色/深色主题切换广播（标题栏与右键菜单已全平台统一由 QML 自绘托管）
         if (msg->message == WM_SETTINGCHANGE && msg->lParam != 0) {
             const auto* setting_name = reinterpret_cast<const wchar_t*>(msg->lParam);
             if (_wcsicmp(setting_name, L"ImmersiveColorSet") == 0) {
@@ -190,7 +136,7 @@ void RemoveNativeEventFilterIfUnused() {
     if (g_native_event_filter == nullptr) {
         return;
     }
-    if (!g_titlebar_entries.empty() || g_active_theme_observer != nullptr) {
+    if (g_active_theme_observer != nullptr) {
         return;
     }
     if (qGuiApp != nullptr) {
@@ -215,7 +161,7 @@ void ConfigurePlatformEnglishLocale() {
     // Windows 下由 main.cc 的 QLocale::setDefault 统一设定英文区域，无需额外系统持久化配置
 }
 
-void ConfigureNativeWindow(QWindow* window, bool only_close_button) {
+void ConfigureNativeWindow(QWindow* window, bool /*only_close_button*/) {
     if (window == nullptr) {
         return;
     }
@@ -229,26 +175,11 @@ void ConfigureNativeWindow(QWindow* window, bool only_close_button) {
         return;
     }
 
-    // 同步当前应用深浅色模式到 Windows 原生 DWM 标题栏
+    // 同步当前深浅色模式并强制关闭 Windows 11 DWM 自动圆角，确保全平台统一四角直角
     ApplyDwmDarkModeToHwnd(hwnd, ComputeEffectiveDarkMode());
-
-    // 模态弹窗严格移除最小化与最大化按钮，仅保留关闭按钮
-    if (only_close_button) {
-        const LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-        const LONG_PTR next_style = style & ~(WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
-        if (next_style != style) {
-            SetWindowLongPtrW(hwnd, GWL_STYLE, next_style);
-            SetWindowPos(
-                hwnd,
-                nullptr,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED
-            );
-        }
-    }
+    const DWORD corner_pref = kDwmwcpDoNotRound;
+    DwmSetWindowAttribute(
+        hwnd, kDwmwaWindowCornerPreference, &corner_pref, sizeof(corner_pref));
 }
 
 void RegisterWindowTitlebarMenu(QWindow* window, WindowTitlebarMenuConfig config) {
@@ -258,34 +189,6 @@ void RegisterWindowTitlebarMenu(QWindow* window, WindowTitlebarMenuConfig config
 
     HWND hwnd = ResolveHwnd(window);
     g_titlebar_entries[window] = WindowTitlebarEntry{hwnd, std::move(config)};
-    const auto& cfg = g_titlebar_entries[window].config;
-
-    if (hwnd != nullptr) {
-        // 先恢复系统默认菜单再按统一顺序在顶部插入 Dock Window / Status Bar
-        GetSystemMenu(hwnd, TRUE);
-        HMENU sys_menu = GetSystemMenu(hwnd, FALSE);
-        if (sys_menu != nullptr) {
-            UINT insert_pos = 0;
-            if (cfg.has_dock) {
-                InsertMenuW(sys_menu, insert_pos++, MF_BYPOSITION | MF_STRING, kSysCmdDockWindow, L"Dock Window");
-                InsertMenuW(sys_menu, insert_pos++, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
-            }
-            if (!cfg.status_bar_label.isEmpty()) {
-                const std::wstring wide_sb = cfg.status_bar_label.toStdWString();
-                const bool checked = cfg.is_status_bar_checked ? cfg.is_status_bar_checked() : false;
-                InsertMenuW(
-                    sys_menu,
-                    insert_pos++,
-                    MF_BYPOSITION | MF_STRING | (checked ? MF_CHECKED : MF_UNCHECKED),
-                    kSysCmdToggleStatusBar,
-                    wide_sb.c_str()
-                );
-                InsertMenuW(sys_menu, insert_pos++, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
-            }
-        }
-    }
-
-    EnsureNativeEventFilterInstalled();
 }
 
 void UnregisterWindowTitlebarMenu(QWindow* window) {
@@ -293,25 +196,11 @@ void UnregisterWindowTitlebarMenu(QWindow* window) {
         return;
     }
 
-    const auto it = g_titlebar_entries.find(window);
-    if (it != g_titlebar_entries.end()) {
-        if (it->second.hwnd != nullptr && IsWindow(it->second.hwnd)) {
-            GetSystemMenu(it->second.hwnd, TRUE);
-        }
-        g_titlebar_entries.erase(it);
-    }
-
-    RemoveNativeEventFilterIfUnused();
+    g_titlebar_entries.erase(window);
 }
 
 void ClearWindowTitlebarMenus() {
-    for (const auto& kv : g_titlebar_entries) {
-        if (kv.second.hwnd != nullptr && IsWindow(kv.second.hwnd)) {
-            GetSystemMenu(kv.second.hwnd, TRUE);
-        }
-    }
     g_titlebar_entries.clear();
-    RemoveNativeEventFilterIfUnused();
 }
 
 QStringList GetWindowTitlebarMenuItems(QWindow* window) {
@@ -451,6 +340,17 @@ void ActivateNativeWindow(QWindow* window) {
 void MinimizeNativeWindow(QWindow* window) {
     if (window != nullptr) {
         window->showMinimized();
+    }
+}
+
+bool IsNativeWindowMaximized(QWindow* window) {
+    return window != nullptr && window->visibility() == QWindow::Maximized;
+}
+
+void RestoreNativeWindow(QWindow* window) {
+    if (window != nullptr &&
+        (window->visibility() == QWindow::Maximized || window->visibility() == QWindow::Minimized)) {
+        window->showNormal();
     }
 }
 

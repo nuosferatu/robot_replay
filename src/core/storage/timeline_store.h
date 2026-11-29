@@ -134,8 +134,13 @@ public:
                              const std::string& topic,
                              int64_t decay_window_ms);
 
-    // 按需组装给定时刻 t 的轻量世界快照（零数据拷贝）
+    // 按需组装给定时刻 t 的轻量世界快照（零数据拷贝，同时按各数据帧自身时间戳预解析历史同步位姿）
     WorldSnapshot BuildSnapshot(int64_t timestamp_ms) const;
+
+    // 查询指定轨道在 <= target_ts_ms 时的最新一条有效记录（用于精确回溯任意数据时间戳对应的历史位姿）
+    std::optional<DataRecord> FindLatestRecordAtOrBefore(DataType data_type,
+                                                         const std::string& topic,
+                                                         int64_t target_ts_ms) const;
 
     // 查询截至 timestamp_ms 的最新 N 条文本日志（支持 "All" / "Tagged" / 具体原始 tag，零拷贝复用载荷）
     std::vector<DataRecord> QueryLogsUpTo(const std::string& topic,

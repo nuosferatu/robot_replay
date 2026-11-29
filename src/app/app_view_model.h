@@ -42,7 +42,10 @@ class AppViewModel : public QObject {
     Q_PROPERTY(bool cameraExpanded READ CameraExpanded NOTIFY stateChanged)
     Q_PROPERTY(bool statusBarVisible READ StatusBarVisible NOTIFY stateChanged)
     Q_PROPERTY(bool debugPanelVisible READ DebugPanelVisible NOTIFY stateChanged)
+    Q_PROPERTY(bool selectionPanelVisible READ SelectionPanelVisible NOTIFY stateChanged)
     Q_PROPERTY(bool logPanelVisible READ LogPanelVisible NOTIFY stateChanged)
+    Q_PROPERTY(bool detailsPanelVisible READ DetailsPanelVisible NOTIFY stateChanged)
+    Q_PROPERTY(bool imagesPanelVisible READ ImagesPanelVisible NOTIFY stateChanged)
     Q_PROPERTY(bool settingsWindowOpen READ SettingsWindowOpen NOTIFY stateChanged)
     Q_PROPERTY(bool configWindowOpen READ ConfigWindowOpen NOTIFY stateChanged)
     Q_PROPERTY(QVariantList workspaceConfigGroups READ WorkspaceConfigGroups NOTIFY stateChanged)
@@ -96,6 +99,25 @@ class AppViewModel : public QObject {
     Q_PROPERTY(bool logViewShowTag READ LogViewShowTag NOTIFY stateChanged)
     Q_PROPERTY(bool logViewFollow READ LogViewFollow NOTIFY stateChanged)
 
+    // Details 与 Images 面板数据及统一运行期 Decay（默认 100ms，不计入工作区布局）
+    Q_PROPERTY(double detailsDecayMs READ DetailsDecayMs NOTIFY stateChanged)
+    Q_PROPERTY(double imagesDecayMs READ ImagesDecayMs NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList detailsGroupsModel READ DetailsGroupsModel NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList imagesGroupsModel READ ImagesGroupsModel NOTIFY stateChanged)
+
+    // 3D 视口框选与 Selection 面板只读属性
+    Q_PROPERTY(bool selectionToolActive READ SelectionToolActive NOTIFY stateChanged)
+    Q_PROPERTY(bool selectionCanUse READ SelectionCanUse NOTIFY stateChanged)
+    Q_PROPERTY(QString selectionGranularity READ SelectionGranularityString NOTIFY stateChanged)
+    Q_PROPERTY(QString selectionContainment READ SelectionContainmentString NOTIFY stateChanged)
+    Q_PROPERTY(QString selectionOcclusion READ SelectionOcclusionString NOTIFY stateChanged)
+    Q_PROPERTY(QString selectionHighlightStyle READ SelectionHighlightStyleString NOTIFY stateChanged)
+    Q_PROPERTY(bool hasSelection READ HasSelection NOTIFY stateChanged)
+    Q_PROPERTY(int selectionCount READ SelectionCount NOTIFY stateChanged)
+    Q_PROPERTY(int selectionTotalMatchedCount READ SelectionTotalMatchedCount NOTIFY stateChanged)
+    Q_PROPERTY(QString selectionCapturedTsText READ SelectionCapturedTsText NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList selectionItemsModel READ SelectionItemsModel NOTIFY selectionItemsChanged)
+
     // 当前活动顶层窗口（用于 Window 菜单选中对勾与最小化/最大化/全屏操作）
     Q_PROPERTY(QWindow* activeAppWindow READ ActiveAppWindow NOTIFY activeAppWindowChanged)
 
@@ -107,6 +129,7 @@ class AppViewModel : public QObject {
     Q_PROPERTY(QString memoryStatsJson READ MemoryStatsJson NOTIFY stateChanged)
     Q_PROPERTY(QString traceEventsJson READ TraceEventsJson NOTIFY stateChanged)
     Q_PROPERTY(QString capabilitiesJson READ CapabilitiesJson NOTIFY stateChanged)
+    Q_PROPERTY(int windowStateRevision READ WindowStateRevision NOTIFY windowStateRevisionChanged)
 
 public:
     explicit AppViewModel(AppController& controller,
@@ -133,7 +156,10 @@ public:
     bool CameraExpanded() const;
     bool StatusBarVisible() const;
     bool DebugPanelVisible() const;
+    bool SelectionPanelVisible() const;
     bool LogPanelVisible() const;
+    bool DetailsPanelVisible() const;
+    bool ImagesPanelVisible() const;
     bool SettingsWindowOpen() const;
     bool ConfigWindowOpen() const;
     QVariantList WorkspaceConfigGroups() const;
@@ -184,6 +210,21 @@ public:
     bool LogViewRainbowColors() const;
     bool LogViewShowTag() const;
     bool LogViewFollow() const;
+    double DetailsDecayMs() const;
+    double ImagesDecayMs() const;
+    QVariantList DetailsGroupsModel() const;
+    QVariantList ImagesGroupsModel() const;
+    bool SelectionToolActive() const;
+    bool SelectionCanUse() const;
+    QString SelectionGranularityString() const;
+    QString SelectionContainmentString() const;
+    QString SelectionOcclusionString() const;
+    QString SelectionHighlightStyleString() const;
+    bool HasSelection() const;
+    int SelectionCount() const;
+    int SelectionTotalMatchedCount() const;
+    QString SelectionCapturedTsText() const;
+    QVariantList SelectionItemsModel() const;
     QWindow* ActiveAppWindow() const;
 
     QString ProbeStateJson() const;
@@ -193,6 +234,7 @@ public:
     QString MemoryStatsJson() const;
     QString TraceEventsJson() const;
     QString CapabilitiesJson() const;
+    int WindowStateRevision() const { return window_state_revision_; }
 
     // 原有基础 UI 与视口命令入口
     Q_INVOKABLE void setTheme(const QString& theme);
@@ -203,6 +245,20 @@ public:
     Q_INVOKABLE void setLeftPanelVisible(bool visible);
     Q_INVOKABLE void setStatusBarVisible(bool visible);
     Q_INVOKABLE void setDebugPanelVisible(bool visible);
+    Q_INVOKABLE void setSelectionPanelVisible(bool visible);
+    Q_INVOKABLE void setSelectionToolActive(bool active);
+    Q_INVOKABLE void setSelectionGranularity(const QString& granularity);
+    Q_INVOKABLE void setSelectionContainment(const QString& containment);
+    Q_INVOKABLE void setSelectionOcclusion(const QString& occlusion);
+    Q_INVOKABLE void setSelectionHighlightStyle(const QString& style);
+    Q_INVOKABLE void performBoxSelect(double x0,
+                                      double y0,
+                                      double x1,
+                                      double y1,
+                                      double viewport_width,
+                                      double viewport_height);
+    Q_INVOKABLE void clearSelection();
+    Q_INVOKABLE void setSelectionItemExpanded(const QString& key, bool expanded);
     Q_INVOKABLE void setSettingsWindowOpen(bool open);
     Q_INVOKABLE void setConfigWindowOpen(bool open);
     Q_INVOKABLE void setWorkspaceConfigBool(const QString& group,
@@ -234,6 +290,10 @@ public:
     Q_INVOKABLE bool triggerWindowTitlebarClose(QWindow* window);
     Q_INVOKABLE void bringAllWindowsToFront(QWindow* main_window);
     Q_INVOKABLE void activateWindow(QWindow* window);
+    Q_INVOKABLE void minimizeWindow(QWindow* window);
+    Q_INVOKABLE void zoomWindow(QWindow* window);
+    Q_INVOKABLE void restoreWindow(QWindow* window);
+    Q_INVOKABLE bool isWindowMaximized(QWindow* window) const;
     Q_INVOKABLE void minimizeActiveWindow(QWindow* fallback_window = nullptr);
     Q_INVOKABLE void toggleZoomActiveWindow(QWindow* fallback_window = nullptr);
     Q_INVOKABLE void toggleFullScreenActiveWindow(QWindow* fallback_window = nullptr);
@@ -265,6 +325,7 @@ public:
     Q_INVOKABLE void setRendererExpanded(const QString& id, bool expanded);
     Q_INVOKABLE void setRendererName(const QString& id, const QString& name);
     Q_INVOKABLE void setRendererTopic(const QString& id, const QString& topic);
+    Q_INVOKABLE void setRendererDecayMs(const QString& id, double decay_ms);
     Q_INVOKABLE void setRendererSyncPoseType(const QString& id, const QString& pose_type);
     Q_INVOKABLE void setRendererSyncPoseTopic(const QString& id, const QString& pose_topic);
     Q_INVOKABLE void setRendererColor(const QString& id, const QString& color_name);
@@ -282,22 +343,41 @@ public:
     Q_INVOKABLE void setRendererHeadRatio(const QString& id, double ratio);
     Q_INVOKABLE void setRendererHeadRadius(const QString& id, double radius);
     Q_INVOKABLE void setRendererOriginRadius(const QString& id, double radius);
+    Q_INVOKABLE void setRendererRobotColor(const QString& id, const QString& color_name);
+    Q_INVOKABLE void setRendererRobotRadius(const QString& id, double radius);
+    Q_INVOKABLE void setRendererRobotHeight(const QString& id, double height);
     Q_INVOKABLE void setRendererColorMode(const QString& id, const QString& mode);
     Q_INVOKABLE void setRendererColorChannel(const QString& id, const QString& channel);
     Q_INVOKABLE void setRendererColormap(const QString& id, const QString& colormap);
     Q_INVOKABLE void setRendererColorRange(const QString& id, double min_val, double max_val);
     Q_INVOKABLE void setRendererPoseStyle(const QString& id, const QString& style);
     Q_INVOKABLE void setRendererLength(const QString& id, double length);
+    Q_INVOKABLE void setRendererLineWidth(const QString& id, double line_width);
+    Q_INVOKABLE void setRendererShowOrientation(const QString& id, bool show_orientation);
+    Q_INVOKABLE void setRendererArrowLength(const QString& id, double length);
+    Q_INVOKABLE void setRendererArrowLineRadius(const QString& id, double radius);
+    Q_INVOKABLE void setRendererArrowHeadRatio(const QString& id, double ratio);
+    Q_INVOKABLE void setRendererArrowHeadRadius(const QString& id, double radius);
+    Q_INVOKABLE void setRendererAlpha(const QString& id, double alpha);
+    Q_INVOKABLE void setRendererRenderMode(const QString& id, const QString& render_mode);
     Q_INVOKABLE void setRendererTagFilter(const QString& id, const QString& tag_filter);
     Q_INVOKABLE void setRendererRainbowColors(const QString& id, bool rainbow_colors);
     Q_INVOKABLE void setRendererShowTag(const QString& id, bool show_tag);
     Q_INVOKABLE void setRendererFollow(const QString& id, bool follow);
     Q_INVOKABLE void setLogPanelVisible(bool visible);
     Q_INVOKABLE void closeLogPanel();
+    Q_INVOKABLE void setDetailsPanelVisible(bool visible);
+    Q_INVOKABLE void closeDetailsPanel();
+    Q_INVOKABLE void setImagesPanelVisible(bool visible);
+    Q_INVOKABLE void closeImagesPanel();
+    Q_INVOKABLE void setDetailsDecayMs(double decay_ms);
+    Q_INVOKABLE void setImagesDecayMs(double decay_ms);
 
 signals:
     void stateChanged();
+    void selectionItemsChanged();
     void activeAppWindowChanged();
+    void windowStateRevisionChanged();
 
 private:
     QVariantList BuildVisibleLogsForConfig(const LogViewRendererConfig& log_cfg) const;
@@ -323,6 +403,8 @@ private:
     bool system_is_dark_ = true;
     void* platform_theme_observer_ = nullptr;
     int scene_revision_ = 0;
+    int window_state_revision_ = 0;
+    uint64_t applied_selection_revision_ = 0;
     QPointer<QWindow> last_active_window_;
 
     QTimer playback_timer_;

@@ -3,11 +3,11 @@ import QtQuick.Window
 import RobotReplay
 import RobotReplay.App 1.0
 
-// 工作区独立参数配置模态窗口：
+// 工作区独立参数配置模态窗口（统一无边框直角外壳 + 1px 外框 + 自绘标题栏）：
 // - 内容完全由当前工作区的 C++ ConfigSchema 动态驱动，config.json 仅负责保存纯数据键值；
 // - 支持 Checkbox、Dropdown（含内置顶层防裁切弹出菜单）、Radio、TextInput 四类控件及同组条件显隐；
-// - 适度加宽固定尺寸，底部内置 3 行实时状态栏展示当前悬浮参数的完整说明（无需悬浮气泡遮挡参数项）；
-// - 应用模态 + 可自由拖动 + 标题居中 + 仅保留系统关闭按钮。
+// - 底部内置 3 行实时状态栏展示当前悬浮参数的完整说明；
+// - 右上角与标题栏右键菜单均仅提供 Maximize 与 Close。
 Window {
     id: configWindow
     objectName: "configWindow"
@@ -19,12 +19,12 @@ Window {
     readonly property int rowWidth: 440
     readonly property int controlColWidth: 188
     readonly property int statusBarHeight: 60
-    readonly property int targetWidth: rowWidth + contentPadding * 2
+    readonly property int targetWidth: rowWidth + contentPadding * 2 + 2
     readonly property int maxWindowHeight: 580
     readonly property int targetHeight: Math.min(
         maxWindowHeight,
         Math.max(180, contentColumn.implicitHeight + contentPadding * 2 + statusBarHeight)
-    )
+    ) + Theme.titleBarHeight + 2
 
     // 窗口内顶层下拉菜单托管状态，确保下拉列表不被 Flickable 裁切
     property bool popupOpen: false
@@ -40,14 +40,12 @@ Window {
     width: targetWidth
     height: targetHeight
     minimumWidth: targetWidth
-    minimumHeight: targetHeight
-    maximumWidth: targetWidth
-    maximumHeight: targetHeight
+    minimumHeight: Math.min(260, targetHeight)
 
     title: "Configuration - " + AppViewModel.activeWorkspace
     color: Theme.bgSurface
     modality: Qt.ApplicationModal
-    flags: Qt.Dialog | Qt.CustomizeWindowHint | Qt.WindowTitleHint | Qt.WindowCloseButtonHint
+    flags: Qt.Window | Qt.FramelessWindowHint
     visible: AppViewModel.configWindowOpen
 
     function closePopup() {
@@ -57,6 +55,7 @@ Window {
     }
 
     function openDropdownPopup(tag, anchorItem, options, currentVal, onSelect) {
+        configWindowFrame.closeContextMenu()
         if (popupOpen && activePopupTag === tag) {
             closePopup()
             return
@@ -93,11 +92,13 @@ Window {
     onVisibleChanged: {
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(configWindow.contentItem)
+        configWindowFrame.closeContextMenu()
         if (visible) {
             closePopup()
-            AppViewModel.configureWindow(configWindow, true)
+            AppViewModel.configureWindow(configWindow, false)
         } else {
             closePopup()
+            AppViewModel.restoreWindow(configWindow)
         }
     }
 
@@ -105,19 +106,45 @@ Window {
         void closeEvent
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(configWindow.contentItem)
+        configWindowFrame.closeContextMenu()
         closePopup()
         if (AppViewModel.configWindowOpen) {
             AppViewModel.setConfigWindowOpen(false)
         }
     }
 
-    Flickable {
-        anchors.top: parent.top
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: configStatusBar.top
-        anchors.margins: configWindow.contentPadding
-        contentWidth: width
+    AppWindowFrame {
+        id: configWindowFrame
+        objectName: "configWindowFrame"
+        anchors.fill: parent
+        targetWindow: configWindow
+        title: configWindow.title
+        backgroundColor: Theme.bgSurface
+        resizable: true
+        showMaximize: true
+        showClose: true
+        titleBarContextMenuItems: [
+            { id: "maximize", label: configWindowFrame.isMaximized ? "Restore" : "Maximize" },
+            { id: "close", label: "Close" }
+        ]
+        onTitleBarContextMenuAboutToOpen: configWindow.closePopup()
+        onMaximizeRequested: AppViewModel.zoomWindow(configWindow)
+        onCloseRequested: AppViewModel.setConfigWindowOpen(false)
+        onContextMenuActionTriggered: function(actionId) {
+            if (actionId === "maximize") {
+                AppViewModel.zoomWindow(configWindow)
+            } else if (actionId === "close") {
+                AppViewModel.setConfigWindowOpen(false)
+            }
+        }
+
+        Flickable {
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: configStatusBar.top
+            anchors.margins: configWindow.contentPadding
+            contentWidth: width
         contentHeight: contentColumn.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -436,6 +463,7 @@ Window {
                        ? Theme.textPrimary
                        : Theme.textMuted
         }
+    }
     }
 
     // 窗口内顶层下拉弹出菜单层

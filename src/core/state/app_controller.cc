@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "core/selection/scene_picker.h"
+
 namespace robot_replay {
 
 namespace {
@@ -114,6 +116,7 @@ void AppController::ApplyWorkspaceConfig(const WorkspaceConfig& ws) {
     state_.right_panel_width = ws.right_panel_width;
     state_.status_bar_visible = ws.status_bar_visible;
     state_.debug_panel_visible = ws.debug_panel_visible;
+    state_.selection_panel_visible = ws.selection_panel_visible;
     state_.renderers = CloneRendererList(ws.renderers);
 
     // 同步递增渲染器 ID 序列号，避免后续新增/复制渲染器产生重名 ID
@@ -148,6 +151,7 @@ WorkspaceConfig AppController::CaptureWorkspaceConfig() const {
     ws.right_panel_width = state_.right_panel_width;
     ws.status_bar_visible = state_.status_bar_visible;
     ws.debug_panel_visible = state_.debug_panel_visible;
+    ws.selection_panel_visible = state_.selection_panel_visible;
     ws.renderers = CloneRendererList(state_.renderers);
     return ws;
 }
@@ -250,7 +254,8 @@ CommandResult AppController::ExecuteCommand(const std::string& name, const JsonV
             name == "viewport.reset_camera" ||
             name.rfind("renderer.", 0) == 0 ||
             name == "ui.set_left_panel_visible" || name == "ui.set_status_bar_visible" ||
-            name == "ui.set_debug_panel_visible" || name == "ui.set_panel_widths" ||
+            name == "ui.set_debug_panel_visible" || name == "ui.set_selection_panel_visible" ||
+            name == "ui.set_panel_widths" ||
             name == "ui.set_camera_expanded" || name == "workspace.set_config_bool" ||
             name == "workspace.set_config_value") {
             RefreshWorkspaceModifiedFlag();
@@ -984,8 +989,9 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure(
                     "Cannot start playback: log directory is missing or unreadable");
             }
-            // 开始播放时自动关闭工作区参数配置窗口，避免播放期间修改配置
+            // 开始播放时自动关闭工作区参数配置窗口与框选工具（已选元素的冻结残影保持不变）
             state_.config_window_open = false;
+            state_.selection.tool_active = false;
             state_.status_message = "Playing";
             state_.status_level = "info";
             return CommandResult::Success(playback_.GetState().ToJson());
@@ -1014,6 +1020,7 @@ void AppController::RegisterBuiltinCommands() {
         },
         [this](const JsonValue& /*args*/) -> CommandResult {
             playback_.Stop();
+            state_.selection.tool_active = false;
             state_.status_message = "Stopped";
             state_.status_level = "info";
             return CommandResult::Success(playback_.GetState().ToJson());
@@ -1138,12 +1145,13 @@ void AppController::RegisterBuiltinCommands() {
     commands_.RegisterCommand(
         CommandDescriptor{
             "renderer.add",
-            "Add a new layer renderer (grid, axes, point_cloud, pose, or log_view) to the sidebar.",
+            "Add a new layer renderer (grid, axes, point_cloud, pose_2d, pose_3d, path, marker_array, log_view, details, or images) to the sidebar.",
             {
-                {"kind", "string", "Renderer kind: grid, axes, point_cloud, pose, or log_view.", true},
+                {"kind", "string", "Renderer kind: grid, axes, point_cloud, pose_2d, pose_3d, path, marker_array, log_view, details, or images.", true},
                 {"name", "string", "Optional display name.", false},
                 {"topic", "string", "Optional bound topic.", false},
-                {"sync_pose_type", "string", "Optional sync pose type: None, pose_2d, or pose_3d.", false},
+                {"decay_ms", "int", "Optional decay window in milliseconds (default 100; 0 requires exact timestamp match; PointCloud / Pose2D / Pose3D / Path / MarkerArray).", false},
+                {"sync_pose_type", "string", "Optional sync pose type: None, pose_2d, or pose_3d (PointCloud / Path / MarkerArray).", false},
                 {"sync_pose_topic", "string", "Optional pose topic for map synchronization.", false},
                 {"color_name", "string", "Optional color preset.", false},
                 {"point_size", "number", "Optional point size, arrow scale, or axis length.", false}
@@ -1296,10 +1304,19 @@ void AppController::RegisterBuiltinCommands() {
                 {"name", "string", "Updated display name.", false},
                 {"enabled", "bool", "Enable or disable rendering.", false},
                 {"expanded", "bool", "Expand or collapse sidebar card.", false},
-                {"topic", "string", "Bound data topic (PointCloud / Pose / LogView).", false},
-                {"sync_pose_type", "string", "Unique sync pose type (PointCloud).", false},
-                {"sync_pose_topic", "string", "Bound sync pose topic (PointCloud).", false},
-                {"color_name", "string", "Color preset name (Grid / Axes / PointCloud / Pose).", false},
+                {"topic", "string", "Bound data topic (PointCloud / Pose / Path / MarkerArray / LogView / Details / Images).", false},
+                {"decay_ms", "int", "Display decay window in milliseconds (0 requires exact timestamp match; PointCloud / Pose2D / Pose3D / Path / MarkerArray).", false},
+                {"sync_pose_type", "string", "Unique sync pose type (PointCloud / Path / MarkerArray).", false},
+                {"sync_pose_topic", "string", "Bound sync pose topic (PointCloud / Path / MarkerArray).", false},
+                {"color_name", "string", "Color preset name (Grid / Axes / PointCloud / Pose / Path / MarkerArray).", false},
+                {"line_width", "number", "Line width in meters (Path / MarkerArray).", false},
+                {"show_orientation", "bool", "Render heading arrows at path waypoints (Path).", false},
+                {"arrow_length", "number", "Heading arrow length in meters (Path).", false},
+                {"arrow_line_radius", "number", "Heading arrow shaft radius in meters (Path).", false},
+                {"arrow_head_ratio", "number", "Heading arrow head length ratio in [0, 1] (Path).", false},
+                {"arrow_head_radius", "number", "Heading arrow head cone radius in meters (Path).", false},
+                {"alpha", "number", "Opacity in [0.05, 1.0] (MarkerArray).", false},
+                {"render_mode", "string", "Render style: fill or wireframe (MarkerArray).", false},
                 {"color_mode", "string", "Color mode: solid/colormap (PointCloud) or rgb/solid/custom (Axes).", false},
                 {"color_channel", "string", "Colormap field channel (PointCloud, e.g. intensity).", false},
                 {"colormap", "string", "Colormap palette: jet, turbo, viridis, plasma, rainbow, grayscale (PointCloud).", false},
@@ -1314,6 +1331,9 @@ void AppController::RegisterBuiltinCommands() {
                 {"head_ratio", "number", "Arrowhead length ratio in [0, 1] (Axes / Pose2D / Pose3D).", false},
                 {"head_radius", "number", "Arrowhead cone/triangle radius in meters (Axes / Pose2D / Pose3D).", false},
                 {"origin_radius", "number", "Origin circle/sphere radius in meters for ray mode (Pose2D / Pose3D).", false},
+                {"robot_color", "string", "Robot body color preset for robot mode (Pose2D / Pose3D).", false},
+                {"robot_radius", "number", "Robot circle/cylinder radius in meters for robot mode (Pose2D / Pose3D).", false},
+                {"robot_height", "number", "Robot cylinder height in meters for robot mode (Pose3D).", false},
                 {"arrow_scale", "number", "Legacy alias for Pose length.", false},
                 {"grid_resolution", "number", "Grid minor cell resolution in meters (Grid).", false},
                 {"grid_subdivisions", "int", "Minor cells per major grid cell (Grid).", false},
@@ -1350,6 +1370,296 @@ void AppController::RegisterBuiltinCommands() {
             }
 
             return CommandResult::Success((*it)->ToJson());
+        }
+    );
+
+    // Details / Images 窗口统一 Decay 配置（纯运行期状态，不计入 layout.json，也不触发未保存脏标记）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "details.set_decay_ms",
+            "Set unified runtime decay window in milliseconds for the Details panel (not saved to workspace layout).",
+            {{"decay_ms", "int", "Decay window in milliseconds (default 100; 0 requires exact timestamp match).", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("decay_ms");
+            if (field == nullptr) {
+                return CommandResult::Failure("Missing parameter: decay_ms");
+            }
+            int64_t next_val = state_.details_decay_ms;
+            if (const auto iv = field->AsInt(); iv.has_value()) {
+                next_val = *iv;
+            } else if (const auto dv = field->AsDouble(); dv.has_value() && std::isfinite(*dv)) {
+                const double clamped_d =
+                    ClampValue(*dv, 0.0, static_cast<double>(RendererConfig::MAX_DECAY_MS));
+                next_val = static_cast<int64_t>(std::llround(clamped_d));
+            } else {
+                return CommandResult::Failure("Invalid numeric parameter: decay_ms");
+            }
+            state_.details_decay_ms = std::max<int64_t>(
+                0, std::min<int64_t>(next_val, RendererConfig::MAX_DECAY_MS));
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("details_decay_ms", state_.details_decay_ms);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "images.set_decay_ms",
+            "Set unified runtime decay window in milliseconds for the Images panel (not saved to workspace layout).",
+            {{"decay_ms", "int", "Decay window in milliseconds (default 100; 0 requires exact timestamp match).", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("decay_ms");
+            if (field == nullptr) {
+                return CommandResult::Failure("Missing parameter: decay_ms");
+            }
+            int64_t next_val = state_.images_decay_ms;
+            if (const auto iv = field->AsInt(); iv.has_value()) {
+                next_val = *iv;
+            } else if (const auto dv = field->AsDouble(); dv.has_value() && std::isfinite(*dv)) {
+                const double clamped_d =
+                    ClampValue(*dv, 0.0, static_cast<double>(RendererConfig::MAX_DECAY_MS));
+                next_val = static_cast<int64_t>(std::llround(clamped_d));
+            } else {
+                return CommandResult::Failure("Invalid numeric parameter: decay_ms");
+            }
+            state_.images_decay_ms = std::max<int64_t>(
+                0, std::min<int64_t>(next_val, RendererConfig::MAX_DECAY_MS));
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("images_decay_ms", state_.images_decay_ms);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // -------------------- 3D 视口框选与 Selection 面板 AI-Native 命令 --------------------
+
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_selection_panel_visible",
+            "Show or hide the dockable Selection inspector panel.",
+            {{"visible", "bool", "Whether the Selection panel is visible.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("visible");
+            if (field == nullptr || !field->AsBool().has_value()) {
+                return CommandResult::Failure("Missing boolean parameter: visible");
+            }
+
+            state_.selection_panel_visible = *field->AsBool();
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("selection_panel_visible", state_.selection_panel_visible);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "selection.set_tool_active",
+            "Enable or disable the 3D viewport box-selection tool (only allowed while playback is paused).",
+            {{"active", "bool", "Whether box-selection drag mode is active.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("active");
+            if (field == nullptr || !field->AsBool().has_value()) {
+                return CommandResult::Failure("Missing boolean parameter: active");
+            }
+
+            const bool target_active = *field->AsBool();
+            if (target_active && playback_.GetState().status != PlaybackStatus::Paused) {
+                state_.selection.tool_active = false;
+                return CommandResult::Failure(
+                    "Box selection can only be activated while playback is paused");
+            }
+
+            state_.selection.tool_active = target_active;
+            return CommandResult::Success(state_.selection.ToJson(false));
+        }
+    );
+
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "selection.set_options",
+            "Configure 3D viewport selection options (granularity, containment, occlusion, and highlight_style).",
+            {
+                {"granularity", "string", "Selection level: 'object' (message-level) or 'element' (primitive-level).", false},
+                {"containment", "string", "Box match rule: 'intersect' or 'contain'.", false},
+                {"occlusion", "string", "Depth rule: 'pass_through' or 'visible_only'.", false},
+                {"highlight_style", "string", "Highlight rendering strategy: 'outline', 'translucent_tint', or 'bounding_box'.", false}
+            }
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            SelectionOptions next = state_.selection.options;
+            if (const auto* v = args.FindField("granularity"); v && v->AsString()) {
+                if (!TryParseSelectionGranularity(*v->AsString(), next.granularity)) {
+                    return CommandResult::Failure("Invalid selection granularity: " + *v->AsString());
+                }
+            }
+            if (const auto* v = args.FindField("containment"); v && v->AsString()) {
+                if (!TryParseSelectionContainment(*v->AsString(), next.containment)) {
+                    return CommandResult::Failure("Invalid selection containment: " + *v->AsString());
+                }
+            }
+            if (const auto* v = args.FindField("occlusion"); v && v->AsString()) {
+                if (!TryParseSelectionOcclusion(*v->AsString(), next.occlusion)) {
+                    return CommandResult::Failure("Invalid selection occlusion: " + *v->AsString());
+                }
+            }
+            if (const auto* v = args.FindField("highlight_style"); v && v->AsString()) {
+                if (!TryParseSelectionHighlightStyle(*v->AsString(), next.highlight_style)) {
+                    return CommandResult::Failure("Invalid selection highlight_style: " + *v->AsString());
+                }
+            }
+
+            const bool style_changed = (state_.selection.options.highlight_style != next.highlight_style);
+            state_.selection.options = next;
+            if (style_changed) {
+                ++state_.selection.revision;
+                state_.selection.highlight_snapshot.revision = state_.selection.revision;
+                state_.selection.highlight_snapshot.highlight_style = next.highlight_style;
+            }
+            return CommandResult::Success(state_.selection.ToJson(false));
+        }
+    );
+
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "selection.box_select",
+            "Execute a 3D viewport box selection while paused using either pixel rect (x0,y0,x1,y1,viewport_width,viewport_height) or NDC rect (ndc_x_min,ndc_y_min,ndc_x_max,ndc_y_max).",
+            {
+                {"x0", "number", "Start X in viewport pixels.", false},
+                {"y0", "number", "Start Y in viewport pixels.", false},
+                {"x1", "number", "End X in viewport pixels.", false},
+                {"y1", "number", "End Y in viewport pixels.", false},
+                {"viewport_width", "number", "Viewport width in pixels.", false},
+                {"viewport_height", "number", "Viewport height in pixels.", false},
+                {"ndc_x_min", "number", "Normalized OpenGL NDC min X in [-1, 1].", false},
+                {"ndc_y_min", "number", "Normalized OpenGL NDC min Y in [-1, 1].", false},
+                {"ndc_x_max", "number", "Normalized OpenGL NDC max X in [-1, 1].", false},
+                {"ndc_y_max", "number", "Normalized OpenGL NDC max Y in [-1, 1].", false}
+            }
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            if (playback_.GetState().status != PlaybackStatus::Paused) {
+                return CommandResult::Failure(
+                    "Box selection is only available while playback is paused");
+            }
+
+            ScreenSelectionBox box;
+            const auto* nx0 = args.FindField("ndc_x_min");
+            const auto* ny0 = args.FindField("ndc_y_min");
+            const auto* nx1 = args.FindField("ndc_x_max");
+            const auto* ny1 = args.FindField("ndc_y_max");
+            if (nx0 && ny0 && nx1 && ny1 &&
+                nx0->AsDouble() && ny0->AsDouble() && nx1->AsDouble() && ny1->AsDouble()) {
+                box.use_ndc = true;
+                box.x0 = *nx0->AsDouble();
+                box.y0 = *ny0->AsDouble();
+                box.x1 = *nx1->AsDouble();
+                box.y1 = *ny1->AsDouble();
+                if (const auto* vw = args.FindField("viewport_width"); vw && vw->AsDouble()) {
+                    box.viewport_width = std::max(1.0, *vw->AsDouble());
+                } else {
+                    box.viewport_width = 1280.0;
+                }
+                if (const auto* vh = args.FindField("viewport_height"); vh && vh->AsDouble()) {
+                    box.viewport_height = std::max(1.0, *vh->AsDouble());
+                } else {
+                    box.viewport_height = 720.0;
+                }
+            } else {
+                const auto* x0 = args.FindField("x0");
+                const auto* y0 = args.FindField("y0");
+                const auto* x1 = args.FindField("x1");
+                const auto* y1 = args.FindField("y1");
+                const auto* vw = args.FindField("viewport_width");
+                const auto* vh = args.FindField("viewport_height");
+                if (!x0 || !y0 || !x1 || !y1 || !vw || !vh ||
+                    !x0->AsDouble() || !y0->AsDouble() || !x1->AsDouble() || !y1->AsDouble() ||
+                    !vw->AsDouble() || !vh->AsDouble()) {
+                    return CommandResult::Failure(
+                        "Missing box parameters: provide (x0,y0,x1,y1,viewport_width,viewport_height) or NDC bounds");
+                }
+                box.use_ndc = false;
+                box.x0 = *x0->AsDouble();
+                box.y0 = *y0->AsDouble();
+                box.x1 = *x1->AsDouble();
+                box.y1 = *y1->AsDouble();
+                box.viewport_width = std::max(1.0, *vw->AsDouble());
+                box.viewport_height = std::max(1.0, *vh->AsDouble());
+            }
+
+            const WorldSnapshot snapshot = playback_.GetCurrentSnapshot();
+            BoxSelectionResult picked = ExecuteBoxSelection(
+                snapshot,
+                state_.renderers,
+                state_.viewport.coord_frame,
+                state_.camera,
+                box,
+                state_.selection.options
+            );
+
+            state_.selection.items = std::move(picked.items);
+            state_.selection.total_matched_count = picked.total_matched_count;
+            state_.selection.captured_snapshot_ts_ms = picked.snapshot_ts_ms;
+            ++state_.selection.revision;
+            picked.highlight_snapshot.revision = state_.selection.revision;
+            state_.selection.highlight_snapshot = std::move(picked.highlight_snapshot);
+
+            if (state_.selection.total_matched_count > 0) {
+                state_.status_message =
+                    "Selected " + std::to_string(state_.selection.total_matched_count) +
+                    (state_.selection.options.granularity == SelectionGranularity::Object
+                         ? " object(s)"
+                         : " element(s)");
+            } else {
+                state_.status_message = "Selection empty";
+            }
+            state_.status_level = "info";
+
+            return CommandResult::Success(state_.selection.ToJson(true));
+        }
+    );
+
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "selection.clear",
+            "Clear all currently selected objects/elements and remove frozen viewport highlight outlines.",
+            {}
+        },
+        [this](const JsonValue& /*args*/) -> CommandResult {
+            state_.selection.ClearSelection();
+            return CommandResult::Success(state_.selection.ToJson(false));
+        }
+    );
+
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "selection.set_item_expanded",
+            "Expand or collapse a selected item's read-only inspector card in the Selection panel.",
+            {
+                {"key", "string", "Stable provenance key of the selected item.", true},
+                {"expanded", "bool", "Whether the card should be expanded.", true}
+            }
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const auto* key_field = args.FindField("key");
+            const auto* exp_field = args.FindField("expanded");
+            if (!key_field || !key_field->AsString() || !exp_field || !exp_field->AsBool()) {
+                return CommandResult::Failure("Missing required parameters: key, expanded");
+            }
+            const std::string key = *key_field->AsString();
+            const bool expanded = *exp_field->AsBool();
+            for (auto& item : state_.selection.items) {
+                if (item.id.key == key) {
+                    item.expanded = expanded;
+                    ++state_.selection.revision;
+                    return CommandResult::Success(item.ToJson());
+                }
+            }
+            return CommandResult::Failure("Unknown selected item key: " + key);
         }
     );
 }
@@ -1507,6 +1817,16 @@ void AppController::RegisterBuiltinProbes() {
             root.SetField("workspace", state_.active_workspace);
             root.SetField("config", state_.workspace_config);
             return ProbeResult::Success(std::move(root));
+        }
+    );
+
+    probes_.RegisterProbe(
+        ProbeDescriptor{
+            "selection.state",
+            "Inspect active viewport selection tool state, options, and full traceable metadata of all selected objects/elements."
+        },
+        [this](const JsonValue& /*query*/) -> ProbeResult {
+            return ProbeResult::Success(state_.selection.ToJson(true));
         }
     );
 }

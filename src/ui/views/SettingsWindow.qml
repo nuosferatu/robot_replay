@@ -3,10 +3,10 @@ import QtQuick.Window
 import RobotReplay
 import RobotReplay.App 1.0
 
-// 工业风模态偏好设置窗口：
-// - 适度加宽固定尺寸，底部内置 3 行实时状态栏展示当前悬浮设置项的完整说明（无需悬浮气泡遮挡选项）；
+// 工业风模态偏好设置窗口（统一无边框直角外壳 + 1px 外框 + 自绘标题栏）：
+// - 固定尺寸，底部内置 3 行实时状态栏展示当前悬浮设置项的完整说明；
 // - 每行设置项名称在左、可选项目在右；
-// - 应用模态 + 标题居中 + 禁用最大化与最小化（仅关闭按钮可用）。
+// - 右上角与标题栏右键菜单均仅提供 Close。
 Window {
     id: settingsWindow
     objectName: "settingsWindow"
@@ -19,8 +19,8 @@ Window {
     readonly property int themeOptionWidth: 74
     readonly property int iconOptionWidth: 113
     readonly property int statusBarHeight: 60
-    readonly property int targetWidth: rowWidth + contentPadding * 2
-    readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2 + statusBarHeight
+    readonly property int targetWidth: rowWidth + contentPadding * 2 + 2
+    readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2 + statusBarHeight + Theme.titleBarHeight + 2
 
     width: targetWidth
     height: targetHeight
@@ -32,13 +32,13 @@ Window {
     title: "Preferences"
     color: Theme.bgSurface
     modality: Qt.ApplicationModal
-    flags: Qt.Dialog | Qt.CustomizeWindowHint | Qt.WindowTitleHint | Qt.WindowCloseButtonHint
+    flags: Qt.Dialog | Qt.FramelessWindowHint
     visible: AppViewModel.settingsWindowOpen
 
-    // 窗口显示时应用原生标题居中并禁用最大化/最小化按钮；隐藏/关闭时清理本窗口实时状态提示
     onVisibleChanged: {
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(settingsWindow.contentItem)
+        settingsWindowFrame.closeContextMenu()
         if (visible) {
             AppViewModel.configureWindow(settingsWindow, true)
         }
@@ -48,19 +48,39 @@ Window {
         void closeEvent
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(settingsWindow.contentItem)
+        settingsWindowFrame.closeContextMenu()
         if (AppViewModel.settingsWindowOpen) {
             AppViewModel.setSettingsWindowOpen(false)
         }
     }
 
-    Column {
-        id: contentColumn
-        objectName: "settingsContent"
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: settingsWindow.contentPadding
-        spacing: Theme.spacingSm
+    AppWindowFrame {
+        id: settingsWindowFrame
+        objectName: "settingsWindowFrame"
+        anchors.fill: parent
+        targetWindow: settingsWindow
+        title: settingsWindow.title
+        backgroundColor: Theme.bgSurface
+        resizable: false
+        showClose: true
+        titleBarContextMenuItems: [
+            { id: "close", label: "Close" }
+        ]
+        onCloseRequested: AppViewModel.setSettingsWindowOpen(false)
+        onContextMenuActionTriggered: function(actionId) {
+            if (actionId === "close") {
+                AppViewModel.setSettingsWindowOpen(false)
+            }
+        }
+
+        Column {
+            id: contentColumn
+            objectName: "settingsContent"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: settingsWindow.contentPadding
+            spacing: Theme.spacingSm
 
         // 设置项 1：主题模式（左标签，右可选项：System / Dark / Light）
         Item {
@@ -240,6 +260,12 @@ Window {
                        ? Theme.textPrimary
                        : Theme.textMuted
         }
+    }
+    }
+
+    // 独立窗口内点击穿透悬浮提示层
+    AppTooltipLayer {
+        anchors.fill: parent
     }
 
     // 独立窗口内点击穿透 UI 布局调试叠加层

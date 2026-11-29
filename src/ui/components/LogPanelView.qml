@@ -96,30 +96,45 @@ Item {
         const secondaryIdx = movingUp ? activeLogLastIndex : activeLogFirstIndex
         const primaryIdx = movingUp ? activeLogFirstIndex : activeLogLastIndex
 
+        logListView.cancelFlick()
         logListView.forceLayout()
         if (secondaryIdx !== primaryIdx) {
             logListView.positionViewAtIndex(secondaryIdx, ListView.Contain)
         }
         logListView.positionViewAtIndex(primaryIdx, ListView.Contain)
+
+        // 变高多行代理在首次实例化或滚动触发 refill 后会更新真实高度与 originY/contentHeight，
+        // 迭代收口直至目标行与视口边界精确对齐（0 像素偏差）
+        for (let pass = 0; pass < 6; ++pass) {
+            logListView.forceLayout()
+
+            const item = logListView.itemAtIndex(primaryIdx)
+            if (!item) {
+                return
+            }
+
+            const viewTop = logListView.contentY
+            const viewBottom = viewTop + logListView.height
+            const itemTop = item.y
+            const itemBottom = item.y + item.height
+            const minY = logListView.originY
+            const maxY = Math.max(minY, logListView.originY + logListView.contentHeight - logListView.height)
+
+            let targetY = viewTop
+            if (itemBottom > viewBottom) {
+                targetY = Math.max(minY, Math.min(maxY, itemBottom - logListView.height))
+            } else if (itemTop < viewTop) {
+                targetY = Math.max(minY, Math.min(maxY, itemTop))
+            } else {
+                break
+            }
+
+            if (Math.abs(targetY - viewTop) < 0.5) {
+                break
+            }
+            logListView.contentY = targetY
+        }
         logListView.forceLayout()
-
-        const item = logListView.itemAtIndex(primaryIdx)
-        if (!item) {
-            return
-        }
-
-        const viewTop = logListView.contentY
-        const viewBottom = viewTop + logListView.height
-        const itemTop = item.y
-        const itemBottom = item.y + item.height
-        const minY = logListView.originY
-        const maxY = Math.max(minY, logListView.originY + logListView.contentHeight - logListView.height)
-
-        if (itemBottom > viewBottom) {
-            logListView.contentY = Math.max(minY, Math.min(maxY, itemBottom - logListView.height))
-        } else if (itemTop < viewTop) {
-            logListView.contentY = Math.max(minY, Math.min(maxY, itemTop))
-        }
     }
 
     function applyLogFollowScroll() {
@@ -130,20 +145,68 @@ Item {
     }
 
     function locateActiveLog() {
-        if (!root.panelEnabled || !root.logModel || root.logModel.count === 0) {
+        if (!root.panelEnabled || !root.logModel || root.logModel.count === 0 ||
+            logListView.height <= 0) {
             return
         }
 
-        let targetIdx = activeLogFirstIndex
-        if (targetIdx < 0) {
-            targetIdx = root.logModel.findLastIndexAtOrBefore(AppViewModel.currentTsMs)
-            if (targetIdx < 0) {
-                targetIdx = 0
+        let firstIdx = activeLogFirstIndex
+        let lastIdx = activeLogLastIndex
+        if (firstIdx < 0) {
+            let fallbackIdx = root.logModel.findLastIndexAtOrBefore(AppViewModel.currentTsMs)
+            if (fallbackIdx < 0) {
+                fallbackIdx = 0
             }
+            firstIdx = fallbackIdx
+            lastIdx = fallbackIdx
+        } else if (lastIdx < firstIdx) {
+            lastIdx = firstIdx
         }
 
+        logListView.cancelFlick()
         logListView.forceLayout()
-        logListView.positionViewAtIndex(targetIdx, ListView.Center)
+        if (lastIdx !== firstIdx) {
+            logListView.positionViewAtIndex(lastIdx, ListView.Center)
+            logListView.forceLayout()
+        }
+        logListView.positionViewAtIndex(firstIdx, ListView.Center)
+
+        // positionViewAtIndex 在首次实例化变高多行代理时会基于估算平均行高计算 contentY，
+        // 后续 forceLayout 展开真实行高后会导致 contentY 滞后数像素；
+        // 按实测 item.y / item.height 与 originY / contentHeight 迭代收口至精确对齐。
+        for (let pass = 0; pass < 6; ++pass) {
+            logListView.forceLayout()
+
+            const firstItem = logListView.itemAtIndex(firstIdx)
+            const lastItem = (lastIdx === firstIdx) ? firstItem : logListView.itemAtIndex(lastIdx)
+            if (!firstItem && !lastItem) {
+                break
+            }
+
+            const viewH = logListView.height
+            const minY = logListView.originY
+            const maxY = Math.max(minY, logListView.originY + logListView.contentHeight - viewH)
+
+            let desiredY = logListView.contentY
+            if (firstItem && lastItem) {
+                const rangeTop = firstItem.y
+                const rangeBottom = lastItem.y + lastItem.height
+                const rangeHeight = rangeBottom - rangeTop
+                desiredY = (rangeHeight <= viewH)
+                               ? (rangeTop + (rangeHeight - viewH) * 0.5)
+                               : rangeTop
+            } else if (firstItem) {
+                desiredY = firstItem.y
+            } else {
+                desiredY = lastItem.y + lastItem.height - viewH
+            }
+
+            const targetY = Math.max(minY, Math.min(maxY, desiredY))
+            if (Math.abs(targetY - logListView.contentY) < 0.5) {
+                break
+            }
+            logListView.contentY = targetY
+        }
         logListView.forceLayout()
     }
 

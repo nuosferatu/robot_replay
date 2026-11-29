@@ -11,7 +11,8 @@ Rectangle {
     property var menus: []
     // 弹层挂载父节点（默认挂载到父容器，通常即主窗口根内容项）
     property Item overlayParent: null
-    property int barHeight: 28
+    property bool embeddedInTitleBar: false
+    property int barHeight: Theme.titleBarHeight
     property int overlayZ: 320
     property int minMenuWidth: 164
     property int maxMenuWidth: 320
@@ -39,8 +40,9 @@ Rectangle {
     signal aboutToOpen()
     signal itemTriggered(string itemId)
 
+    implicitWidth: topBarRow.implicitWidth + Theme.spacingSm * 2
     height: visible ? barHeight : 0
-    color: Theme.bgSurface
+    color: embeddedInTitleBar ? "transparent" : Theme.bgSurface
     z: overlayZ + 5
 
     Component.onCompleted: syncTopMenusModel()
@@ -239,8 +241,9 @@ Rectangle {
         onActivated: root.closeMenu()
     }
 
-    // 菜单栏空白区域点击：展开状态下点击右侧空白即收起当前菜单
+    // 菜单栏空白区域点击：独立模式下点击右侧空白即收起当前菜单（嵌入标题栏模式由标题栏统一处理拖动/右键/收起）
     MouseArea {
+        visible: !root.embeddedInTitleBar
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         onClicked: {
@@ -325,8 +328,9 @@ Rectangle {
         }
     }
 
-    // 底部 1px 硬分隔线
+    // 底部 1px 硬分隔线（嵌入标题栏模式由外层标题栏绘制通栏底线）
     Rectangle {
+        visible: !root.embeddedInTitleBar
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom

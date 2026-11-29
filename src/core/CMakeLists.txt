@@ -28,6 +28,9 @@ add_library(robot_replay_core STATIC
     workspace/default_workspace.cc
     workspace/workspace_registry.h
     workspace/workspace_registry.cc
+    selection/selection_types.h
+    selection/scene_picker.h
+    selection/scene_picker.cc
     state/renderer_config.h
     state/app_state.h
     state/app_controller.h

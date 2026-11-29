@@ -3,8 +3,15 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <string>
+#include <unordered_map>
+#include <variant>
 #include <vector>
 
+#include <QCursor>
+#include <QFont>
+#include <QFontMetricsF>
+#include <QImage>
 #include <QMouseEvent>
 #include <QOpenGLBuffer>
 #include <QOpenGLFramebufferObject>
@@ -12,7 +19,12 @@
 #include <QOpenGLFunctions_3_3_Core>
 #include <QOpenGLShaderProgram>
 #include <QOpenGLVertexArrayObject>
+#include <QPainter>
 #include <QQuickOpenGLUtils>
+#include <QQuickWindow>
+#include <QStringList>
+#include <QVector2D>
+#include <QVector4D>
 #include <QWheelEvent>
 
 #include "render/camera_math.h"
@@ -35,6 +47,7 @@ struct ColoredVertex {
     float r;
     float g;
     float b;
+    float a = 1.0f;
 };
 
 struct ShadedVertex {
@@ -47,6 +60,15 @@ struct ShadedVertex {
     float r;
     float g;
     float b;
+    float a = 1.0f;
+};
+
+struct TextQuadVertex {
+    float x;
+    float y;
+    float z;
+    float u;
+    float v;
 };
 
 struct ColorRgb {
@@ -64,6 +86,19 @@ struct Vec3f {
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
+};
+
+// 2D 地面文本与 3D 朝向相机文本的统一绘制项（锚点均为单行首行 / 多行最后一行左下角）
+struct TextDrawItem {
+    std::string text;
+    Vec3f anchor;
+    Vec3f ground_right{1.0f, 0.0f, 0.0f};
+    Vec3f ground_up{0.0f, 1.0f, 0.0f};
+    float line_height_m = 0.4f;
+    bool is_billboard = false;
+    bool wireframe_box = false;
+    ColorRgb color;
+    float alpha = 1.0f;
 };
 
 Vec3f operator+(const Vec3f& a, const Vec3f& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
@@ -258,12 +293,12 @@ ColorRgb BlendMinorGridColor(const ColorRgb& major, bool light_theme) {
 
 const char* VERTEX_SHADER_SOURCE = R"(#version 330 core
 layout(location = 0) in vec3 in_position;
-layout(location = 1) in vec3 in_color;
+layout(location = 1) in vec4 in_color;
 
 uniform mat4 u_mvp;
 uniform float u_point_size;
 
-out vec3 frag_color;
+out vec4 frag_color;
 
 void main() {
     gl_Position = u_mvp * vec4(in_position, 1.0);
@@ -273,23 +308,23 @@ void main() {
 )";
 
 const char* FRAGMENT_SHADER_SOURCE = R"(#version 330 core
-in vec3 frag_color;
+in vec4 frag_color;
 out vec4 out_color;
 
 void main() {
-    out_color = vec4(frag_color, 1.0);
+    out_color = frag_color;
 }
 )";
 
 const char* MESH_VERTEX_SHADER_SOURCE = R"(#version 330 core
 layout(location = 0) in vec3 in_position;
 layout(location = 1) in vec3 in_normal;
-layout(location = 2) in vec3 in_color;
+layout(location = 2) in vec4 in_color;
 
 uniform mat4 u_mvp;
 
 out vec3 frag_normal;
-out vec3 frag_color;
+out vec4 frag_color;
 
 void main() {
     gl_Position = u_mvp * vec4(in_position, 1.0);
@@ -300,13 +335,13 @@ void main() {
 
 const char* MESH_FRAGMENT_SHADER_SOURCE = R"(#version 330 core
 in vec3 frag_normal;
-in vec3 frag_color;
+in vec4 frag_color;
 out vec4 out_color;
 
 void main() {
     float nlen = length(frag_normal);
     if (nlen < 0.01) {
-        out_color = vec4(frag_color, 1.0);
+        out_color = frag_color;
         return;
     }
     vec3 n = frag_normal / nlen;
@@ -315,9 +350,135 @@ void main() {
     float d1 = max(dot(n, l1), 0.0);
     float d2 = max(dot(n, l2), 0.0);
     float shade = 0.52 + 0.40 * d1 + 0.14 * d2;
-    out_color = vec4(clamp(frag_color * shade, 0.0, 1.0), 1.0);
+    out_color = vec4(clamp(frag_color.rgb * shade, 0.0, 1.0), frag_color.a);
 }
 )";
+
+// 2D 地面文本与 3D 朝向相机文本纹理着色器
+const char* TEXT_VERTEX_SHADER_SOURCE = R"(#version 330 core
+layout(location = 0) in vec3 in_position;
+layout(location = 1) in vec2 in_uv;
+
+uniform mat4 u_mvp;
+
+out vec2 frag_uv;
+
+void main() {
+    gl_Position = u_mvp * vec4(in_position, 1.0);
+    frag_uv = in_uv;
+}
+)";
+
+const char* TEXT_FRAGMENT_SHADER_SOURCE = R"(#version 330 core
+in vec2 frag_uv;
+
+uniform sampler2D u_tex;
+uniform vec4 u_color;
+
+out vec4 out_color;
+
+void main() {
+    vec4 texel = texture(u_tex, frag_uv);
+    float a = texel.a * u_color.a;
+    if (a < 0.01) {
+        discard;
+    }
+    out_color = vec4(u_color.rgb * texel.rgb, a);
+}
+)";
+
+// 选中高亮着色器（网格/线段外围轮廓描边、半透明混合色、3D 包围盒共用）
+const char* HIGHLIGHT_MESH_VERTEX_SHADER = R"(#version 330 core
+layout(location = 0) in vec3 in_position;
+
+uniform mat4 u_mvp;
+uniform vec2 u_clip_offset;
+uniform float u_depth_bias;
+
+void main() {
+    vec4 pos = u_mvp * vec4(in_position, 1.0);
+    pos.xy += u_clip_offset * pos.w;
+    pos.z -= u_depth_bias * pos.w;
+    gl_Position = pos;
+}
+)";
+
+const char* HIGHLIGHT_MESH_FRAGMENT_SHADER = R"(#version 330 core
+uniform vec4 u_color;
+out vec4 out_color;
+
+void main() {
+    out_color = u_color;
+}
+)";
+
+// 选中点云空心描边环着色器（通过 gl_PointCoord 绘制外圈，内部镂空形成 3D 残影圆环）
+const char* HIGHLIGHT_POINT_VERTEX_SHADER = R"(#version 330 core
+layout(location = 0) in vec3 in_position;
+layout(location = 1) in float in_point_size;
+
+uniform mat4 u_mvp;
+
+void main() {
+    vec4 pos = u_mvp * vec4(in_position, 1.0);
+    pos.z -= 0.0004 * pos.w;
+    gl_Position = pos;
+    gl_PointSize = in_point_size;
+}
+)";
+
+const char* HIGHLIGHT_POINT_FRAGMENT_SHADER = R"(#version 330 core
+uniform vec4 u_color;
+uniform int u_hollow_ring;
+out vec4 out_color;
+
+void main() {
+    vec2 d = gl_PointCoord - vec2(0.5, 0.5);
+    float r = length(d);
+    if (r > 0.5) {
+        discard;
+    }
+    if (u_hollow_ring != 0 && r < 0.27) {
+        discard;
+    }
+    out_color = u_color;
+}
+)";
+
+struct HighlightPosVertex {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+struct HighlightPointVertex {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float size = 8.0f;
+};
+
+void AppendAabbWireframeLines(std::vector<HighlightPosVertex>& out_lines,
+                              const PickAabb3f& b) {
+    if (!b.valid) {
+        return;
+    }
+    const HighlightPosVertex c000{b.min_pt.x, b.min_pt.y, b.min_pt.z};
+    const HighlightPosVertex c100{b.max_pt.x, b.min_pt.y, b.min_pt.z};
+    const HighlightPosVertex c010{b.min_pt.x, b.max_pt.y, b.min_pt.z};
+    const HighlightPosVertex c110{b.max_pt.x, b.max_pt.y, b.min_pt.z};
+    const HighlightPosVertex c001{b.min_pt.x, b.min_pt.y, b.max_pt.z};
+    const HighlightPosVertex c101{b.max_pt.x, b.min_pt.y, b.max_pt.z};
+    const HighlightPosVertex c011{b.min_pt.x, b.max_pt.y, b.max_pt.z};
+    const HighlightPosVertex c111{b.max_pt.x, b.max_pt.y, b.max_pt.z};
+
+    const HighlightPosVertex edges[24] = {
+        c000, c100, c100, c110, c110, c010, c010, c000,
+        c001, c101, c101, c111, c111, c011, c011, c001,
+        c000, c001, c100, c101, c110, c111, c010, c011
+    };
+    out_lines.insert(out_lines.end(), std::begin(edges), std::end(edges));
+}
 
 // -------------------- 3D / 2D 网格几何体构建工具 --------------------
 
@@ -330,16 +491,29 @@ void PushTri(std::vector<ShadedVertex>& out_tris,
              const Vec3f& nb,
              const Vec3f& nc,
              const ColorRgb& color,
-             bool unlit = false) {
+             bool unlit = false,
+             float alpha = 1.0f) {
     const Vec3f wa = tf.ApplyPoint(a);
     const Vec3f wb = tf.ApplyPoint(b);
     const Vec3f wc = tf.ApplyPoint(c);
     const Vec3f wna = unlit ? Vec3f{0.0f, 0.0f, 0.0f} : tf.RotateDir(na);
     const Vec3f wnb = unlit ? Vec3f{0.0f, 0.0f, 0.0f} : tf.RotateDir(nb);
     const Vec3f wnc = unlit ? Vec3f{0.0f, 0.0f, 0.0f} : tf.RotateDir(nc);
-    out_tris.push_back({wa.x, wa.y, wa.z, wna.x, wna.y, wna.z, color.r, color.g, color.b});
-    out_tris.push_back({wb.x, wb.y, wb.z, wnb.x, wnb.y, wnb.z, color.r, color.g, color.b});
-    out_tris.push_back({wc.x, wc.y, wc.z, wnc.x, wnc.y, wnc.z, color.r, color.g, color.b});
+    out_tris.push_back({wa.x, wa.y, wa.z, wna.x, wna.y, wna.z, color.r, color.g, color.b, alpha});
+    out_tris.push_back({wb.x, wb.y, wb.z, wnb.x, wnb.y, wnb.z, color.r, color.g, color.b, alpha});
+    out_tris.push_back({wc.x, wc.y, wc.z, wnc.x, wnc.y, wnc.z, color.r, color.g, color.b, alpha});
+}
+
+void PushLineSeg(std::vector<ColoredVertex>& out_lines,
+                 const RigidTransform3D& tf,
+                 const Vec3f& a,
+                 const Vec3f& b,
+                 const ColorRgb& color,
+                 float alpha = 1.0f) {
+    const Vec3f wa = tf.ApplyPoint(a);
+    const Vec3f wb = tf.ApplyPoint(b);
+    out_lines.push_back({wa.x, wa.y, wa.z, color.r, color.g, color.b, alpha});
+    out_lines.push_back({wb.x, wb.y, wb.z, color.r, color.g, color.b, alpha});
 }
 
 void MakeOrthonormalBasis(const Vec3f& axis_unit, Vec3f& out_u, Vec3f& out_v) {
@@ -357,7 +531,8 @@ void AppendCylinder3D(std::vector<ShadedVertex>& out_tris,
                       const ColorRgb& color,
                       int segments = 16,
                       bool cap_start = true,
-                      bool cap_end = true) {
+                      bool cap_end = true,
+                      float alpha = 1.0f) {
     const Vec3f delta = p1 - p0;
     const float len = std::sqrt(Dot(delta, delta));
     if (len < 1e-5f || radius < 1e-5f) {
@@ -378,15 +553,15 @@ void AppendCylinder3D(std::vector<ShadedVertex>& out_tris,
         const Vec3f t0 = p1 + n0 * radius;
         const Vec3f t1 = p1 + n1 * radius;
 
-        PushTri(out_tris, tf, b0, b1, t1, n0, n1, n1, color);
-        PushTri(out_tris, tf, b0, t1, t0, n0, n1, n0, color);
+        PushTri(out_tris, tf, b0, b1, t1, n0, n1, n1, color, false, alpha);
+        PushTri(out_tris, tf, b0, t1, t0, n0, n1, n0, color, false, alpha);
 
         if (cap_start) {
             const Vec3f neg_axis = axis * -1.0f;
-            PushTri(out_tris, tf, p0, b1, b0, neg_axis, neg_axis, neg_axis, color);
+            PushTri(out_tris, tf, p0, b1, b0, neg_axis, neg_axis, neg_axis, color, false, alpha);
         }
         if (cap_end) {
-            PushTri(out_tris, tf, p1, t0, t1, axis, axis, axis, color);
+            PushTri(out_tris, tf, p1, t0, t1, axis, axis, axis, color, false, alpha);
         }
     }
 }
@@ -398,7 +573,8 @@ void AppendCone3D(std::vector<ShadedVertex>& out_tris,
                   float base_radius,
                   const ColorRgb& color,
                   int segments = 16,
-                  bool cap_base = true) {
+                  bool cap_base = true,
+                  float alpha = 1.0f) {
     const Vec3f delta = tip - base_center;
     const float len = std::sqrt(Dot(delta, delta));
     if (len < 1e-5f || base_radius < 1e-5f) {
@@ -424,11 +600,11 @@ void AppendCone3D(std::vector<ShadedVertex>& out_tris,
         const Vec3f b0 = base_center + r0 * base_radius;
         const Vec3f b1 = base_center + r1 * base_radius;
 
-        PushTri(out_tris, tf, b0, b1, tip, n0, n1, nm, color);
+        PushTri(out_tris, tf, b0, b1, tip, n0, n1, nm, color, false, alpha);
 
         if (cap_base) {
             const Vec3f neg_axis = axis * -1.0f;
-            PushTri(out_tris, tf, base_center, b1, b0, neg_axis, neg_axis, neg_axis, color);
+            PushTri(out_tris, tf, base_center, b1, b0, neg_axis, neg_axis, neg_axis, color, false, alpha);
         }
     }
 }
@@ -439,7 +615,8 @@ void AppendSphere3D(std::vector<ShadedVertex>& out_tris,
                     float radius,
                     const ColorRgb& color,
                     int stacks = 10,
-                    int slices = 16) {
+                    int slices = 16,
+                    float alpha = 1.0f) {
     if (radius < 1e-5f) {
         return;
     }
@@ -468,70 +645,38 @@ void AppendSphere3D(std::vector<ShadedVertex>& out_tris,
             const Vec3f p11 = center + n11 * radius;
 
             if (st > 0) {
-                PushTri(out_tris, tf, p00, p10, p11, n00, n10, n11, color);
+                PushTri(out_tris, tf, p00, p10, p11, n00, n10, n11, color, false, alpha);
             }
             if (st + 1 < stacks) {
-                PushTri(out_tris, tf, p00, p11, p01, n00, n11, n01, color);
+                PushTri(out_tris, tf, p00, p11, p01, n00, n11, n01, color, false, alpha);
             }
         }
     }
 }
 
-void AppendBox3D(std::vector<ShadedVertex>& out_tris,
-                 const RigidTransform3D& tf,
-                 float cx,
-                 float cy,
-                 float cz,
-                 float sx,
-                 float sy,
-                 float sz,
-                 const ColorRgb& color) {
-    const float hx = sx * 0.5f;
-    const float hy = sy * 0.5f;
-    const float hz = sz * 0.5f;
-    const Vec3f v000{cx - hx, cy - hy, cz - hz};
-    const Vec3f v100{cx + hx, cy - hy, cz - hz};
-    const Vec3f v110{cx + hx, cy + hy, cz - hz};
-    const Vec3f v010{cx - hx, cy + hy, cz - hz};
-    const Vec3f v001{cx - hx, cy - hy, cz + hz};
-    const Vec3f v101{cx + hx, cy - hy, cz + hz};
-    const Vec3f v111{cx + hx, cy + hy, cz + hz};
-    const Vec3f v011{cx - hx, cy + hy, cz + hz};
-
-    auto quad = [&](const Vec3f& a, const Vec3f& b, const Vec3f& c, const Vec3f& d, const Vec3f& n) {
-        PushTri(out_tris, tf, a, b, c, n, n, n, color);
-        PushTri(out_tris, tf, a, c, d, n, n, n, color);
-    };
-    quad(v001, v101, v111, v011, {0.0f, 0.0f, 1.0f});   // +Z
-    quad(v000, v010, v110, v100, {0.0f, 0.0f, -1.0f});  // -Z
-    quad(v100, v110, v111, v101, {1.0f, 0.0f, 0.0f});   // +X
-    quad(v000, v001, v011, v010, {-1.0f, 0.0f, 0.0f});  // -X
-    quad(v010, v011, v111, v110, {0.0f, 1.0f, 0.0f});   // +Y
-    quad(v000, v100, v101, v001, {0.0f, -1.0f, 0.0f});  // -Y
-}
-
 void AppendArrow3D(std::vector<ShadedVertex>& out_tris,
                    const RigidTransform3D& tf,
+                   const Vec3f& origin,
                    const Vec3f& dir_unit,
                    float length,
                    float line_radius,
                    float head_ratio,
                    float head_radius,
-                   const ColorRgb& color) {
-    const float clamped_len = std::max(0.05f, length);
+                   const ColorRgb& color,
+                   float alpha = 1.0f) {
+    const float clamped_len = std::max(0.01f, length);
     const float ratio = std::clamp(head_ratio, 0.0f, 1.0f);
     const float head_len = clamped_len * ratio;
     const float shaft_len = clamped_len - head_len;
 
-    const Vec3f origin{0.0f, 0.0f, 0.0f};
-    const Vec3f joint = dir_unit * shaft_len;
-    const Vec3f tip = dir_unit * clamped_len;
+    const Vec3f joint = origin + dir_unit * shaft_len;
+    const Vec3f tip = origin + dir_unit * clamped_len;
 
     if (shaft_len > 1e-4f) {
-        AppendCylinder3D(out_tris, tf, origin, joint, line_radius, color, 16, true, head_len <= 1e-4f);
+        AppendCylinder3D(out_tris, tf, origin, joint, line_radius, color, 16, true, head_len <= 1e-4f, alpha);
     }
     if (head_len > 1e-4f) {
-        AppendCone3D(out_tris, tf, joint, tip, head_radius, color, 16, true);
+        AppendCone3D(out_tris, tf, joint, tip, head_radius, color, 16, true, alpha);
     }
 }
 
@@ -542,14 +687,15 @@ void AppendQuad2D(std::vector<ShadedVertex>& out_tris,
                   float x1,
                   float y1,
                   float z,
-                  const ColorRgb& color) {
+                  const ColorRgb& color,
+                  float alpha = 1.0f) {
     const Vec3f a{x0, y0, z};
     const Vec3f b{x1, y0, z};
     const Vec3f c{x1, y1, z};
     const Vec3f d{x0, y1, z};
     const Vec3f n{0.0f, 0.0f, 0.0f};
-    PushTri(out_tris, tf, a, b, c, n, n, n, color, true);
-    PushTri(out_tris, tf, a, c, d, n, n, n, color, true);
+    PushTri(out_tris, tf, a, b, c, n, n, n, color, true, alpha);
+    PushTri(out_tris, tf, a, c, d, n, n, n, color, true, alpha);
 }
 
 void AppendDisc2D(std::vector<ShadedVertex>& out_tris,
@@ -559,7 +705,8 @@ void AppendDisc2D(std::vector<ShadedVertex>& out_tris,
                   float z,
                   float radius,
                   const ColorRgb& color,
-                  int segments = 24) {
+                  int segments = 24,
+                  float alpha = 1.0f) {
     if (radius < 1e-5f) {
         return;
     }
@@ -571,7 +718,7 @@ void AppendDisc2D(std::vector<ShadedVertex>& out_tris,
         const float a1 = TWO_PI * static_cast<float>(i + 1) / static_cast<float>(segments);
         const Vec3f p0{cx + radius * std::cos(a0), cy + radius * std::sin(a0), z};
         const Vec3f p1{cx + radius * std::cos(a1), cy + radius * std::sin(a1), z};
-        PushTri(out_tris, tf, center, p0, p1, n, n, n, color, true);
+        PushTri(out_tris, tf, center, p0, p1, n, n, n, color, true, alpha);
     }
 }
 
@@ -582,27 +729,29 @@ void AppendPose2DArrow(std::vector<ShadedVertex>& out_tris,
                        float line_radius,
                        float head_ratio,
                        float head_radius,
-                       const ColorRgb& color) {
-    const float clamped_len = std::max(0.05f, length);
+                       const ColorRgb& color,
+                       float z = 0.015f,
+                       float alpha = 1.0f) {
+    const float clamped_len = std::max(0.01f, length);
     const float ratio = std::clamp(head_ratio, 0.0f, 1.0f);
     const float head_len = clamped_len * ratio;
     const float shaft_len = clamped_len - head_len;
-    constexpr float Z = 0.015f;
 
     if (shaft_len > 1e-4f) {
-        AppendQuad2D(out_tris, tf, 0.0f, -line_radius, shaft_len, line_radius, Z, color);
+        AppendQuad2D(out_tris, tf, 0.0f, -line_radius, shaft_len, line_radius, z, color, alpha);
     }
     if (head_len > 1e-4f) {
         const Vec3f n{0.0f, 0.0f, 0.0f};
         PushTri(
             out_tris,
             tf,
-            {shaft_len, -head_radius, Z},
-            {clamped_len, 0.0f, Z},
-            {shaft_len, head_radius, Z},
+            {shaft_len, -head_radius, z},
+            {clamped_len, 0.0f, z},
+            {shaft_len, head_radius, z},
             n, n, n,
             color,
-            true
+            true,
+            alpha
         );
     }
 }
@@ -619,111 +768,66 @@ void AppendPose2DRay(std::vector<ShadedVertex>& out_tris,
     AppendQuad2D(out_tris, tf, 0.0f, -line_radius, std::max(0.05f, length), line_radius, Z, color);
 }
 
-// 2D 机器人俯视轮廓：带斜切车头、左右轮与前向指示三角
+// 2D 机器人样式：圆形主体 + 2D 方向箭头
 void AppendPose2DRobot(std::vector<ShadedVertex>& out_tris,
                        const RigidTransform3D& tf,
-                       float length,
-                       const ColorRgb& color,
-                       bool light_theme) {
-    const float L = std::max(0.1f, length);
-    const float W = L * 0.64f;
-    const float hx = L * 0.5f;
-    const float hy = W * 0.5f;
-    const float chamfer_x = L * 0.28f;
-    const float chamfer_y = W * 0.34f;
+                       float robot_radius,
+                       const ColorRgb& robot_color,
+                       float arrow_length,
+                       float line_radius,
+                       float head_ratio,
+                       float head_radius,
+                       const ColorRgb& arrow_color) {
     constexpr float Z = 0.015f;
-    const Vec3f n{0.0f, 0.0f, 0.0f};
-
-    // 左右轮子
-    const ColorRgb wheel_color = light_theme ? ColorRgb{0.20f, 0.23f, 0.28f}
-                                             : ColorRgb{0.16f, 0.19f, 0.24f};
-    const float wheel_w = L * 0.34f;
-    const float wheel_t = W * 0.14f;
-    AppendQuad2D(out_tris, tf, -wheel_w * 0.5f, hy, wheel_w * 0.5f, hy + wheel_t, Z - 0.002f, wheel_color);
-    AppendQuad2D(out_tris, tf, -wheel_w * 0.5f, -hy - wheel_t, wheel_w * 0.5f, -hy, Z - 0.002f, wheel_color);
-
-    // 车身主体矩形 + 车头斜切梯形
-    AppendQuad2D(out_tris, tf, -hx, -hy, chamfer_x, hy, Z, color);
-    PushTri(out_tris, tf, {chamfer_x, -hy, Z}, {hx, -chamfer_y, Z}, {hx, chamfer_y, Z}, n, n, n, color, true);
-    PushTri(out_tris, tf, {chamfer_x, -hy, Z}, {hx, chamfer_y, Z}, {chamfer_x, hy, Z}, n, n, n, color, true);
-
-    // 居中前向箭头指示
-    const ColorRgb accent = light_theme ? ColorRgb{0.97f, 0.98f, 0.99f}
-                                        : ColorRgb{0.10f, 0.12f, 0.15f};
-    PushTri(
+    AppendDisc2D(out_tris, tf, 0.0f, 0.0f, Z, std::max(0.01f, robot_radius), robot_color, 36);
+    AppendPose2DArrow(
         out_tris,
         tf,
-        {-hx * 0.25f, -hy * 0.36f, Z + 0.004f},
-        {hx * 0.72f, 0.0f, Z + 0.004f},
-        {-hx * 0.25f, hy * 0.36f, Z + 0.004f},
-        n, n, n,
-        accent,
-        true
+        arrow_length,
+        line_radius,
+        head_ratio,
+        head_radius,
+        arrow_color,
+        Z + 0.004f
     );
 }
 
-// 3D 机器人立体模型：底盘、四轮、顶部激光雷达圆盘与前向指示器
+// 3D 机器人样式：圆柱体主体 + 中部高度 3D 方向箭头
 void AppendPose3DRobot(std::vector<ShadedVertex>& out_tris,
                        const RigidTransform3D& tf,
-                       float length,
-                       const ColorRgb& color,
-                       bool light_theme) {
-    const float L = std::max(0.1f, length);
-    const float W = L * 0.62f;
-    const float H = L * 0.26f;
-    const float wheel_r = L * 0.11f;
-    const float wheel_w = W * 0.16f;
-    const float body_z = wheel_r + H * 0.5f;
-
-    const ColorRgb dark_part = light_theme ? ColorRgb{0.22f, 0.25f, 0.30f}
-                                           : ColorRgb{0.20f, 0.23f, 0.28f};
-    const ColorRgb bright_part = light_theme ? ColorRgb{0.96f, 0.97f, 0.99f}
-                                             : ColorRgb{0.92f, 0.95f, 0.98f};
-
-    // 主底盘
-    AppendBox3D(out_tris, tf, 0.0f, 0.0f, body_z, L * 0.86f, W, H, color);
-    // 车头保险杠
-    AppendBox3D(out_tris, tf, L * 0.45f, 0.0f, body_z - H * 0.12f, L * 0.10f, W * 0.76f, H * 0.55f, bright_part);
-
-    // 四个圆柱车轮
-    const float wx_offsets[2] = {-L * 0.26f, L * 0.26f};
-    const float wy_signs[2] = {-1.0f, 1.0f};
-    for (float wx : wx_offsets) {
-        for (float s : wy_signs) {
-            const float y0 = s * (W * 0.5f);
-            const float y1 = s * (W * 0.5f + wheel_w);
-            AppendCylinder3D(
-                out_tris,
-                tf,
-                {wx, std::min(y0, y1), wheel_r},
-                {wx, std::max(y0, y1), wheel_r},
-                wheel_r,
-                dark_part,
-                14
-            );
-        }
-    }
-
-    // 顶部传感器塔（圆柱）+ 前向指向圆锥小标
-    const float top_z = body_z + H * 0.5f;
-    const float sensor_h = H * 0.45f;
+                       float robot_radius,
+                       float robot_height,
+                       const ColorRgb& robot_color,
+                       float arrow_length,
+                       float line_radius,
+                       float head_ratio,
+                       float head_radius,
+                       const ColorRgb& arrow_color) {
+    const float radius = std::max(0.01f, robot_radius);
+    const float height = std::max(0.01f, robot_height);
     AppendCylinder3D(
         out_tris,
         tf,
-        {L * 0.12f, 0.0f, top_z},
-        {L * 0.12f, 0.0f, top_z + sensor_h},
-        W * 0.18f,
-        dark_part,
-        16
+        {0.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f, height},
+        radius,
+        robot_color,
+        32,
+        true,
+        true
     );
-    AppendCone3D(
+
+    const float arrow_z = height * 0.5f;
+    AppendArrow3D(
         out_tris,
         tf,
-        {L * 0.22f, 0.0f, top_z + sensor_h * 0.5f},
-        {L * 0.46f, 0.0f, top_z + sensor_h * 0.5f},
-        H * 0.22f,
-        bright_part,
-        12
+        {0.0f, 0.0f, arrow_z},
+        {1.0f, 0.0f, 0.0f},
+        arrow_length,
+        line_radius,
+        head_ratio,
+        head_radius,
+        arrow_color
     );
 }
 
@@ -792,6 +896,7 @@ void AppendAxesRenderer(std::vector<ShadedVertex>& out_tris,
             AppendArrow3D(
                 out_tris,
                 tf,
+                {0.0f, 0.0f, 0.0f},
                 dirs[i],
                 len,
                 radius,
@@ -805,15 +910,729 @@ void AppendAxesRenderer(std::vector<ShadedVertex>& out_tris,
     }
 }
 
-// 统一遍历所有启用的渲染器（Grid / Axes / PointCloud / Pose2D / Pose3D）组装本帧 OpenGL 绘制批次
+// -------------------- Path & MarkerArray 几何构建与位姿同步工具 --------------------
+
+// 统一解析与数据帧自身时间戳 matched_ts_ms 对应的同步位姿变换（Decay 期间严格不随更新后的位姿漂移）
+RigidTransform3D ResolveSyncTransform(const ViewportSceneData& scene,
+                                      DataType source_type,
+                                      const std::string& sync_pose_type,
+                                      const std::string& sync_pose_topic,
+                                      int64_t data_ts_ms) {
+    if (scene.coord_frame != CoordFrame::Map || sync_pose_type.empty() || sync_pose_topic.empty()) {
+        return RigidTransform3D::Identity();
+    }
+    DataType expected_pose_type = DataType::Unknown;
+    if (!TryParseDataType(sync_pose_type, expected_pose_type) ||
+        !IsSyncCompatible(source_type, expected_pose_type)) {
+        return RigidTransform3D::Identity();
+    }
+    const DataRecord* pose_rec =
+        scene.snapshot.FindSyncedPose(expected_pose_type, sync_pose_topic, data_ts_ms);
+    if (pose_rec == nullptr || !pose_rec->payload) {
+        return RigidTransform3D::Identity();
+    }
+    if (expected_pose_type == DataType::Pose2D) {
+        if (const auto* p2 = dynamic_cast<const Pose2DPayload*>(pose_rec->payload.get())) {
+            return RigidTransform3D::FromPose2D(p2->x, p2->y, p2->yaw_rad);
+        }
+    } else if (expected_pose_type == DataType::Pose3D) {
+        if (const auto* p3 = dynamic_cast<const Pose3DPayload*>(pose_rec->payload.get())) {
+            return RigidTransform3D::FromPose3D(*p3);
+        }
+    }
+    return RigidTransform3D::Identity();
+}
+
+// 欧拉角（ZYX：Roll-Pitch-Yaw）旋转三维向量
+Vec3f RotateRpy(const Vec3f& v, float roll, float pitch, float yaw) {
+    const float cr = std::cos(roll);
+    const float sr = std::sin(roll);
+    const float cp = std::cos(pitch);
+    const float sp = std::sin(pitch);
+    const float cy = std::cos(yaw);
+    const float sy = std::sin(yaw);
+
+    // Rx(roll)
+    const float x1 = v.x;
+    const float y1 = cr * v.y - sr * v.z;
+    const float z1 = sr * v.y + cr * v.z;
+    // Ry(pitch)
+    const float x2 = cp * x1 + sp * z1;
+    const float y2 = y1;
+    const float z2 = -sp * x1 + cp * z1;
+    // Rz(yaw)
+    return {cy * x2 - sy * y2, sy * x2 + cy * y2, z2};
+}
+
+// 2D 简单多边形耳切三角化（同时支持凸多边形与凹多边形；退化时回退扇形剖分）
+std::vector<std::array<size_t, 3>> TriangulatePolygon2D(
+    const std::vector<std::pair<float, float>>& pts) {
+    std::vector<std::array<size_t, 3>> tris;
+    const size_t n = pts.size();
+    if (n < 3) {
+        return tris;
+    }
+    if (n == 3) {
+        tris.push_back({0, 1, 2});
+        return tris;
+    }
+
+    auto cross2 = [](const std::pair<float, float>& a,
+                     const std::pair<float, float>& b,
+                     const std::pair<float, float>& c) -> float {
+        return (b.first - a.first) * (c.second - a.second) -
+               (b.second - a.second) * (c.first - a.first);
+    };
+
+    float signed_area2 = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const auto& a = pts[i];
+        const auto& b = pts[(i + 1) % n];
+        signed_area2 += a.first * b.second - b.first * a.second;
+    }
+    const bool ccw = (signed_area2 >= 0.0f);
+
+    std::vector<size_t> remaining(n);
+    for (size_t i = 0; i < n; ++i) {
+        remaining[i] = ccw ? i : (n - 1 - i);
+    }
+
+    auto point_in_tri = [&](const std::pair<float, float>& p,
+                            const std::pair<float, float>& a,
+                            const std::pair<float, float>& b,
+                            const std::pair<float, float>& c) -> bool {
+        const float c1 = cross2(a, b, p);
+        const float c2 = cross2(b, c, p);
+        const float c3 = cross2(c, a, p);
+        return c1 >= -1e-6f && c2 >= -1e-6f && c3 >= -1e-6f;
+    };
+
+    size_t guard = 0;
+    const size_t max_iters = n * n + 16;
+    while (remaining.size() > 3 && guard++ < max_iters) {
+        bool ear_found = false;
+        const size_t m = remaining.size();
+        for (size_t i = 0; i < m; ++i) {
+            const size_t i_prev = remaining[(i + m - 1) % m];
+            const size_t i_curr = remaining[i];
+            const size_t i_next = remaining[(i + 1) % m];
+            if (cross2(pts[i_prev], pts[i_curr], pts[i_next]) <= 1e-7f) {
+                continue;
+            }
+            bool contains_other = false;
+            for (size_t j = 0; j < m; ++j) {
+                const size_t idx = remaining[j];
+                if (idx == i_prev || idx == i_curr || idx == i_next) {
+                    continue;
+                }
+                if (point_in_tri(pts[idx], pts[i_prev], pts[i_curr], pts[i_next])) {
+                    contains_other = true;
+                    break;
+                }
+            }
+            if (!contains_other) {
+                tris.push_back({i_prev, i_curr, i_next});
+                remaining.erase(remaining.begin() + static_cast<std::ptrdiff_t>(i));
+                ear_found = true;
+                break;
+            }
+        }
+        if (!ear_found) {
+            break;
+        }
+    }
+
+    if (remaining.size() == 3) {
+        tris.push_back({remaining[0], remaining[1], remaining[2]});
+    } else if (remaining.size() > 3) {
+        for (size_t i = 1; i + 1 < remaining.size(); ++i) {
+            tris.push_back({remaining[0], remaining[i], remaining[i + 1]});
+        }
+    }
+    return tris;
+}
+
+void AppendBox3D(std::vector<ShadedVertex>& out_tris,
+                 std::vector<ColoredVertex>& out_lines,
+                 const RigidTransform3D& tf,
+                 const MarkerCube3D& cube,
+                 const ColorRgb& color,
+                 float alpha,
+                 bool wireframe) {
+    const float hx = static_cast<float>(std::max(1e-4, cube.size_x * 0.5));
+    const float hy = static_cast<float>(std::max(1e-4, cube.size_y * 0.5));
+    const float hz = static_cast<float>(std::max(1e-4, cube.size_z * 0.5));
+    const Vec3f center{
+        static_cast<float>(cube.x),
+        static_cast<float>(cube.y),
+        static_cast<float>(cube.z)
+    };
+    const float r = static_cast<float>(cube.roll_rad);
+    const float p = static_cast<float>(cube.pitch_rad);
+    const float y = static_cast<float>(cube.yaw_rad);
+
+    const Vec3f local_corners[8] = {
+        {-hx, -hy, -hz}, {hx, -hy, -hz}, {hx, hy, -hz}, {-hx, hy, -hz},
+        {-hx, -hy, hz},  {hx, -hy, hz},  {hx, hy, hz},  {-hx, hy, hz}
+    };
+    Vec3f c[8];
+    for (int i = 0; i < 8; ++i) {
+        c[i] = center + RotateRpy(local_corners[i], r, p, y);
+    }
+
+    if (wireframe) {
+        static constexpr int EDGES[12][2] = {
+            {0, 1}, {1, 2}, {2, 3}, {3, 0},
+            {4, 5}, {5, 6}, {6, 7}, {7, 4},
+            {0, 4}, {1, 5}, {2, 6}, {3, 7}
+        };
+        for (const auto& e : EDGES) {
+            PushLineSeg(out_lines, tf, c[e[0]], c[e[1]], color, alpha);
+        }
+        return;
+    }
+
+    struct FaceSpec {
+        int idx[4];
+        Vec3f local_normal;
+    };
+    static constexpr FaceSpec FACES[6] = {
+        {{0, 3, 2, 1}, {0.0f, 0.0f, -1.0f}},
+        {{4, 5, 6, 7}, {0.0f, 0.0f, 1.0f}},
+        {{0, 1, 5, 4}, {0.0f, -1.0f, 0.0f}},
+        {{2, 3, 7, 6}, {0.0f, 1.0f, 0.0f}},
+        {{1, 2, 6, 5}, {1.0f, 0.0f, 0.0f}},
+        {{3, 0, 4, 7}, {-1.0f, 0.0f, 0.0f}}
+    };
+    for (const auto& f : FACES) {
+        const Vec3f n = Normalize(RotateRpy(f.local_normal, r, p, y));
+        PushTri(out_tris, tf, c[f.idx[0]], c[f.idx[1]], c[f.idx[2]], n, n, n, color, false, alpha);
+        PushTri(out_tris, tf, c[f.idx[0]], c[f.idx[2]], c[f.idx[3]], n, n, n, color, false, alpha);
+    }
+}
+
+void AppendSphereWireframe3D(std::vector<ColoredVertex>& out_lines,
+                             const RigidTransform3D& tf,
+                             const Vec3f& center,
+                             float radius,
+                             const ColorRgb& color,
+                             float alpha) {
+    if (radius < 1e-5f) {
+        return;
+    }
+    constexpr float PI = 3.14159265358979323846f;
+    constexpr float TWO_PI = 6.2831853071795864769f;
+    constexpr int RING_SEGMENTS = 24;
+    // 5 条纬线
+    for (int r = 1; r <= 5; ++r) {
+        const float phi = -0.5f * PI + PI * static_cast<float>(r) / 6.0f;
+        const float cp = std::cos(phi);
+        const float sp = std::sin(phi);
+        for (int i = 0; i < RING_SEGMENTS; ++i) {
+            const float a0 = TWO_PI * static_cast<float>(i) / static_cast<float>(RING_SEGMENTS);
+            const float a1 = TWO_PI * static_cast<float>(i + 1) / static_cast<float>(RING_SEGMENTS);
+            const Vec3f p0 = center + Vec3f{cp * std::cos(a0), cp * std::sin(a0), sp} * radius;
+            const Vec3f p1 = center + Vec3f{cp * std::cos(a1), cp * std::sin(a1), sp} * radius;
+            PushLineSeg(out_lines, tf, p0, p1, color, alpha);
+        }
+    }
+    // 8 条经线
+    constexpr int MERIDIANS = 8;
+    constexpr int MERIDIAN_STEPS = 16;
+    for (int m = 0; m < MERIDIANS; ++m) {
+        const float th = PI * static_cast<float>(m) / static_cast<float>(MERIDIANS);
+        const float ct = std::cos(th);
+        const float st = std::sin(th);
+        for (int s = 0; s < MERIDIAN_STEPS; ++s) {
+            const float phi0 = TWO_PI * static_cast<float>(s) / static_cast<float>(MERIDIAN_STEPS);
+            const float phi1 = TWO_PI * static_cast<float>(s + 1) / static_cast<float>(MERIDIAN_STEPS);
+            const Vec3f p0 = center + Vec3f{std::cos(phi0) * ct, std::cos(phi0) * st, std::sin(phi0)} * radius;
+            const Vec3f p1 = center + Vec3f{std::cos(phi1) * ct, std::cos(phi1) * st, std::sin(phi1)} * radius;
+            PushLineSeg(out_lines, tf, p0, p1, color, alpha);
+        }
+    }
+}
+
+void AppendCylinderWireframe3D(std::vector<ColoredVertex>& out_lines,
+                               const RigidTransform3D& tf,
+                               const Vec3f& p0,
+                               const Vec3f& p1,
+                               float radius,
+                               const ColorRgb& color,
+                               float alpha) {
+    const Vec3f delta = p1 - p0;
+    const float len = std::sqrt(Dot(delta, delta));
+    if (len < 1e-5f || radius < 1e-5f) {
+        return;
+    }
+    const Vec3f axis = delta * (1.0f / len);
+    Vec3f u, v;
+    MakeOrthonormalBasis(axis, u, v);
+
+    constexpr float TWO_PI = 6.2831853071795864769f;
+    constexpr int SEGMENTS = 24;
+    for (int i = 0; i < SEGMENTS; ++i) {
+        const float a0 = TWO_PI * static_cast<float>(i) / static_cast<float>(SEGMENTS);
+        const float a1 = TWO_PI * static_cast<float>(i + 1) / static_cast<float>(SEGMENTS);
+        const Vec3f d0 = (u * std::cos(a0) + v * std::sin(a0)) * radius;
+        const Vec3f d1 = (u * std::cos(a1) + v * std::sin(a1)) * radius;
+        PushLineSeg(out_lines, tf, p0 + d0, p0 + d1, color, alpha);
+        PushLineSeg(out_lines, tf, p1 + d0, p1 + d1, color, alpha);
+        if (i % 3 == 0) {
+            PushLineSeg(out_lines, tf, p0 + d0, p1 + d0, color, alpha);
+        }
+    }
+}
+
+void AppendConeWireframe3D(std::vector<ColoredVertex>& out_lines,
+                           const RigidTransform3D& tf,
+                           const Vec3f& base_center,
+                           const Vec3f& tip,
+                           float base_radius,
+                           const ColorRgb& color,
+                           float alpha) {
+    const Vec3f delta = tip - base_center;
+    const float len = std::sqrt(Dot(delta, delta));
+    if (len < 1e-5f || base_radius < 1e-5f) {
+        return;
+    }
+    const Vec3f axis = delta * (1.0f / len);
+    Vec3f u, v;
+    MakeOrthonormalBasis(axis, u, v);
+
+    constexpr float TWO_PI = 6.2831853071795864769f;
+    constexpr int SEGMENTS = 24;
+    for (int i = 0; i < SEGMENTS; ++i) {
+        const float a0 = TWO_PI * static_cast<float>(i) / static_cast<float>(SEGMENTS);
+        const float a1 = TWO_PI * static_cast<float>(i + 1) / static_cast<float>(SEGMENTS);
+        const Vec3f b0 = base_center + (u * std::cos(a0) + v * std::sin(a0)) * base_radius;
+        const Vec3f b1 = base_center + (u * std::cos(a1) + v * std::sin(a1)) * base_radius;
+        PushLineSeg(out_lines, tf, b0, b1, color, alpha);
+        if (i % 3 == 0) {
+            PushLineSeg(out_lines, tf, b0, tip, color, alpha);
+        }
+    }
+}
+
+void AppendPathRenderer(std::vector<ShadedVertex>& out_tris,
+                        const PathRendererConfig& cfg,
+                        const PathPayload& payload,
+                        const RigidTransform3D& tf,
+                        bool light_theme) {
+    const ColorRgb color = ResolvePresetColor(cfg.color_name, light_theme);
+    const float seg_radius = std::max(0.001f, cfg.line_width * 0.5f);
+
+    for (const auto& single_path : payload.paths) {
+        const auto& pts = single_path.points;
+        if (pts.empty()) {
+            continue;
+        }
+        // 绘制完整路径折线段（使用圆柱管段保证在 macOS OpenGL 3.3 Core 下线宽严格生效）
+        for (size_t i = 0; i + 1 < pts.size(); ++i) {
+            const Vec3f p0{
+                static_cast<float>(pts[i].x),
+                static_cast<float>(pts[i].y),
+                static_cast<float>(pts[i].z)
+            };
+            const Vec3f p1{
+                static_cast<float>(pts[i + 1].x),
+                static_cast<float>(pts[i + 1].y),
+                static_cast<float>(pts[i + 1].z)
+            };
+            AppendCylinder3D(out_tris, tf, p0, p1, seg_radius, color, 8, true, true, 1.0f);
+        }
+
+        // 可选：在每个带有效 XYZ 朝向向量的航点处绘制方向箭头
+        if (cfg.show_orientation) {
+            for (const auto& pt : pts) {
+                const Vec3f dir{
+                    static_cast<float>(pt.dir_x),
+                    static_cast<float>(pt.dir_y),
+                    static_cast<float>(pt.dir_z)
+                };
+                const float dir_len = std::sqrt(Dot(dir, dir));
+                if (dir_len < 1e-5f) {
+                    continue;
+                }
+                const Vec3f pos{
+                    static_cast<float>(pt.x),
+                    static_cast<float>(pt.y),
+                    static_cast<float>(pt.z)
+                };
+                AppendArrow3D(
+                    out_tris,
+                    tf,
+                    pos,
+                    dir * (1.0f / dir_len),
+                    cfg.arrow_length,
+                    cfg.arrow_line_radius,
+                    cfg.arrow_head_ratio,
+                    cfg.arrow_head_radius,
+                    color,
+                    1.0f
+                );
+            }
+        }
+    }
+}
+
+void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
+                               std::vector<ShadedVertex>& out_tris,
+                               std::vector<TextDrawItem>& out_texts,
+                               const MarkerArrayRendererConfig& cfg,
+                               const MarkerArrayPayload& payload,
+                               const RigidTransform3D& tf,
+                               bool light_theme) {
+    const ColorRgb color = ResolvePresetColor(cfg.color_name, light_theme);
+    const float alpha = std::clamp(cfg.alpha, 0.05f, 1.0f);
+    const bool wireframe = (cfg.render_mode == "wireframe");
+    const float line_w = std::max(0.002f, cfg.line_width);
+    const float line_r = line_w * 0.5f;
+    constexpr float Z_2D = 0.008f;
+    constexpr float TWO_PI = 6.2831853071795864769f;
+
+    for (const auto& primitive : payload.markers) {
+        std::visit(
+            [&](const auto& m) {
+                using T = std::decay_t<decltype(m)>;
+
+                // 1. 2D 方块
+                if constexpr (std::is_same_v<T, MarkerRect2D>) {
+                    const float cx = static_cast<float>(m.x);
+                    const float cy = static_cast<float>(m.y);
+                    const float hw = static_cast<float>(std::max(1e-4, m.width * 0.5));
+                    const float hh = static_cast<float>(std::max(1e-4, m.height * 0.5));
+                    const float c = static_cast<float>(std::cos(m.yaw_rad));
+                    const float s = static_cast<float>(std::sin(m.yaw_rad));
+                    auto rot2 = [&](float lx, float ly) -> Vec3f {
+                        return {cx + lx * c - ly * s, cy + lx * s + ly * c, Z_2D};
+                    };
+                    const Vec3f p0 = rot2(-hw, -hh);
+                    const Vec3f p1 = rot2(hw, -hh);
+                    const Vec3f p2 = rot2(hw, hh);
+                    const Vec3f p3 = rot2(-hw, hh);
+                    if (wireframe) {
+                        PushLineSeg(out_lines, tf, p0, p1, color, alpha);
+                        PushLineSeg(out_lines, tf, p1, p2, color, alpha);
+                        PushLineSeg(out_lines, tf, p2, p3, color, alpha);
+                        PushLineSeg(out_lines, tf, p3, p0, color, alpha);
+                    } else {
+                        const Vec3f n{0.0f, 0.0f, 0.0f};
+                        PushTri(out_tris, tf, p0, p1, p2, n, n, n, color, true, alpha);
+                        PushTri(out_tris, tf, p0, p2, p3, n, n, n, color, true, alpha);
+                    }
+                }
+                // 2. 2D 圆
+                else if constexpr (std::is_same_v<T, MarkerCircle2D>) {
+                    const float cx = static_cast<float>(m.x);
+                    const float cy = static_cast<float>(m.y);
+                    const float r = static_cast<float>(std::max(1e-4, m.radius));
+                    constexpr int SEGMENTS = 32;
+                    if (wireframe) {
+                        for (int i = 0; i < SEGMENTS; ++i) {
+                            const float a0 = TWO_PI * static_cast<float>(i) / static_cast<float>(SEGMENTS);
+                            const float a1 = TWO_PI * static_cast<float>(i + 1) / static_cast<float>(SEGMENTS);
+                            PushLineSeg(
+                                out_lines, tf,
+                                {cx + r * std::cos(a0), cy + r * std::sin(a0), Z_2D},
+                                {cx + r * std::cos(a1), cy + r * std::sin(a1), Z_2D},
+                                color, alpha
+                            );
+                        }
+                    } else {
+                        AppendDisc2D(out_tris, tf, cx, cy, Z_2D, r, color, SEGMENTS, alpha);
+                    }
+                }
+                // 3. 2D 线段
+                else if constexpr (std::is_same_v<T, MarkerLine2D>) {
+                    const Vec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), Z_2D + 0.002f};
+                    const Vec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), Z_2D + 0.002f};
+                    if (wireframe) {
+                        PushLineSeg(out_lines, tf, p0, p1, color, alpha);
+                    } else {
+                        const float dx = p1.x - p0.x;
+                        const float dy = p1.y - p0.y;
+                        const float len = std::hypot(dx, dy);
+                        if (len > 1e-5f) {
+                            const float nx = (-dy / len) * line_r;
+                            const float ny = (dx / len) * line_r;
+                            const Vec3f a{p0.x + nx, p0.y + ny, p0.z};
+                            const Vec3f b{p0.x - nx, p0.y - ny, p0.z};
+                            const Vec3f c{p1.x - nx, p1.y - ny, p1.z};
+                            const Vec3f d{p1.x + nx, p1.y + ny, p1.z};
+                            const Vec3f n{0.0f, 0.0f, 0.0f};
+                            PushTri(out_tris, tf, a, b, c, n, n, n, color, true, alpha);
+                            PushTri(out_tris, tf, a, c, d, n, n, n, color, true, alpha);
+                        }
+                    }
+                }
+                // 4. 2D 箭头
+                else if constexpr (std::is_same_v<T, MarkerArrow2D>) {
+                    const float dx = static_cast<float>(m.x1 - m.x0);
+                    const float dy = static_cast<float>(m.y1 - m.y0);
+                    const float len = std::hypot(dx, dy);
+                    if (len > 1e-5f) {
+                        const float ux = dx / len;
+                        const float uy = dy / len;
+                        const float head_len = std::clamp(len * 0.28f, line_w * 1.5f, len * 0.55f);
+                        const float shaft_len = std::max(0.0f, len - head_len);
+                        const float head_half_w = std::max(line_w * 1.4f, head_len * 0.45f);
+                        const float z = Z_2D + 0.003f;
+                        const Vec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), z};
+                        const Vec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), z};
+                        const Vec3f joint{p0.x + ux * shaft_len, p0.y + uy * shaft_len, z};
+                        const Vec3f left{joint.x - uy * head_half_w, joint.y + ux * head_half_w, z};
+                        const Vec3f right{joint.x + uy * head_half_w, joint.y - ux * head_half_w, z};
+
+                        if (wireframe) {
+                            PushLineSeg(out_lines, tf, p0, joint, color, alpha);
+                            PushLineSeg(out_lines, tf, left, p1, color, alpha);
+                            PushLineSeg(out_lines, tf, p1, right, color, alpha);
+                            PushLineSeg(out_lines, tf, right, left, color, alpha);
+                        } else {
+                            const Vec3f n{0.0f, 0.0f, 0.0f};
+                            if (shaft_len > 1e-4f) {
+                                const float nx = -uy * line_r;
+                                const float ny = ux * line_r;
+                                const Vec3f s0{p0.x + nx, p0.y + ny, z};
+                                const Vec3f s1{p0.x - nx, p0.y - ny, z};
+                                const Vec3f s2{joint.x - nx, joint.y - ny, z};
+                                const Vec3f s3{joint.x + nx, joint.y + ny, z};
+                                PushTri(out_tris, tf, s0, s1, s2, n, n, n, color, true, alpha);
+                                PushTri(out_tris, tf, s0, s2, s3, n, n, n, color, true, alpha);
+                            }
+                            PushTri(out_tris, tf, right, p1, left, n, n, n, color, true, alpha);
+                        }
+                    }
+                }
+                // 5. 2D 地面文本（z=0 平面，左下角锚定）
+                else if constexpr (std::is_same_v<T, MarkerText2D>) {
+                    if (!m.text.empty()) {
+                        const float c = static_cast<float>(std::cos(m.yaw_rad));
+                        const float s = static_cast<float>(std::sin(m.yaw_rad));
+                        TextDrawItem item;
+                        item.text = m.text;
+                        item.anchor = tf.ApplyPoint(
+                            {static_cast<float>(m.x), static_cast<float>(m.y), Z_2D + 0.004f}
+                        );
+                        item.ground_right = Normalize(tf.RotateDir({c, s, 0.0f}));
+                        item.ground_up = Normalize(tf.RotateDir({-s, c, 0.0f}));
+                        item.line_height_m = static_cast<float>(std::max(0.05, m.height));
+                        item.is_billboard = false;
+                        item.wireframe_box = wireframe;
+                        item.color = color;
+                        item.alpha = alpha;
+                        out_texts.push_back(std::move(item));
+                    }
+                }
+                // 6. 2D 三角形
+                else if constexpr (std::is_same_v<T, MarkerTriangle2D>) {
+                    const Vec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), Z_2D};
+                    const Vec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), Z_2D};
+                    const Vec3f p2{static_cast<float>(m.x2), static_cast<float>(m.y2), Z_2D};
+                    if (wireframe) {
+                        PushLineSeg(out_lines, tf, p0, p1, color, alpha);
+                        PushLineSeg(out_lines, tf, p1, p2, color, alpha);
+                        PushLineSeg(out_lines, tf, p2, p0, color, alpha);
+                    } else {
+                        const Vec3f n{0.0f, 0.0f, 0.0f};
+                        PushTri(out_tris, tf, p0, p1, p2, n, n, n, color, true, alpha);
+                    }
+                }
+                // 7. 2D 多边形
+                else if constexpr (std::is_same_v<T, MarkerPolygon2D>) {
+                    const size_t n_pts = m.vertices.size();
+                    if (n_pts >= 3) {
+                        if (wireframe) {
+                            for (size_t i = 0; i < n_pts; ++i) {
+                                const auto& a = m.vertices[i];
+                                const auto& b = m.vertices[(i + 1) % n_pts];
+                                PushLineSeg(
+                                    out_lines, tf,
+                                    {static_cast<float>(a.x), static_cast<float>(a.y), Z_2D},
+                                    {static_cast<float>(b.x), static_cast<float>(b.y), Z_2D},
+                                    color, alpha
+                                );
+                            }
+                        } else {
+                            std::vector<std::pair<float, float>> pts2d;
+                            pts2d.reserve(n_pts);
+                            for (const auto& v : m.vertices) {
+                                pts2d.emplace_back(static_cast<float>(v.x), static_cast<float>(v.y));
+                            }
+                            const auto tris = TriangulatePolygon2D(pts2d);
+                            const Vec3f n{0.0f, 0.0f, 0.0f};
+                            for (const auto& tri : tris) {
+                                PushTri(
+                                    out_tris, tf,
+                                    {pts2d[tri[0]].first, pts2d[tri[0]].second, Z_2D},
+                                    {pts2d[tri[1]].first, pts2d[tri[1]].second, Z_2D},
+                                    {pts2d[tri[2]].first, pts2d[tri[2]].second, Z_2D},
+                                    n, n, n, color, true, alpha
+                                );
+                            }
+                        }
+                    }
+                }
+                // 8. 3D 球体
+                else if constexpr (std::is_same_v<T, MarkerSphere3D>) {
+                    const Vec3f center{
+                        static_cast<float>(m.x), static_cast<float>(m.y), static_cast<float>(m.z)
+                    };
+                    const float radius = static_cast<float>(std::max(1e-4, m.radius));
+                    if (wireframe) {
+                        AppendSphereWireframe3D(out_lines, tf, center, radius, color, alpha);
+                    } else {
+                        AppendSphere3D(out_tris, tf, center, radius, color, 12, 20, alpha);
+                    }
+                }
+                // 9. 3D 立方体
+                else if constexpr (std::is_same_v<T, MarkerCube3D>) {
+                    AppendBox3D(out_tris, out_lines, tf, m, color, alpha, wireframe);
+                }
+                // 10. 3D 圆锥
+                else if constexpr (std::is_same_v<T, MarkerCone3D>) {
+                    const Vec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), static_cast<float>(m.z0)};
+                    const Vec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), static_cast<float>(m.z1)};
+                    const float r = static_cast<float>(std::max(1e-4, m.base_radius));
+                    if (wireframe) {
+                        AppendConeWireframe3D(out_lines, tf, p0, p1, r, color, alpha);
+                    } else {
+                        AppendCone3D(out_tris, tf, p0, p1, r, color, 20, true, alpha);
+                    }
+                }
+                // 11. 3D 圆柱
+                else if constexpr (std::is_same_v<T, MarkerCylinder3D>) {
+                    const Vec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), static_cast<float>(m.z0)};
+                    const Vec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), static_cast<float>(m.z1)};
+                    const float r = static_cast<float>(std::max(1e-4, m.radius));
+                    if (wireframe) {
+                        AppendCylinderWireframe3D(out_lines, tf, p0, p1, r, color, alpha);
+                    } else {
+                        AppendCylinder3D(out_tris, tf, p0, p1, r, color, 20, true, true, alpha);
+                    }
+                }
+                // 12. 3D 线段
+                else if constexpr (std::is_same_v<T, MarkerLine3D>) {
+                    const Vec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), static_cast<float>(m.z0)};
+                    const Vec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), static_cast<float>(m.z1)};
+                    if (wireframe) {
+                        PushLineSeg(out_lines, tf, p0, p1, color, alpha);
+                    } else {
+                        AppendCylinder3D(out_tris, tf, p0, p1, line_r, color, 8, true, true, alpha);
+                    }
+                }
+                // 13. 3D 箭头
+                else if constexpr (std::is_same_v<T, MarkerArrow3D>) {
+                    const Vec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), static_cast<float>(m.z0)};
+                    const Vec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), static_cast<float>(m.z1)};
+                    const Vec3f delta = p1 - p0;
+                    const float len = std::sqrt(Dot(delta, delta));
+                    if (len > 1e-5f) {
+                        const Vec3f dir = delta * (1.0f / len);
+                        const float head_ratio = 0.28f;
+                        const float head_len = len * head_ratio;
+                        const float head_radius = std::clamp(
+                            std::max(line_w * 1.6f, head_len * 0.42f), line_r, len * 0.35f
+                        );
+                        if (wireframe) {
+                            const Vec3f joint = p0 + dir * (len - head_len);
+                            PushLineSeg(out_lines, tf, p0, joint, color, alpha);
+                            AppendConeWireframe3D(out_lines, tf, joint, p1, head_radius, color, alpha);
+                        } else {
+                            AppendArrow3D(
+                                out_tris, tf, p0, dir, len, line_r, head_ratio, head_radius, color, alpha
+                            );
+                        }
+                    }
+                }
+                // 14. 3D 朝向相机文本（始终面向相机，单行首行 / 多行最后一行左下角锚定在 (x, y, z)）
+                else if constexpr (std::is_same_v<T, MarkerText3D>) {
+                    if (!m.text.empty()) {
+                        TextDrawItem item;
+                        item.text = m.text;
+                        item.anchor = tf.ApplyPoint(
+                            {static_cast<float>(m.x), static_cast<float>(m.y), static_cast<float>(m.z)}
+                        );
+                        item.line_height_m = static_cast<float>(std::max(0.05, m.height));
+                        item.is_billboard = true;
+                        item.wireframe_box = wireframe;
+                        item.color = color;
+                        item.alpha = alpha;
+                        out_texts.push_back(std::move(item));
+                    }
+                }
+                // 15. 3D 多边形
+                else if constexpr (std::is_same_v<T, MarkerPolygon3D>) {
+                    const size_t n_pts = m.vertices.size();
+                    if (n_pts >= 3) {
+                        std::vector<Vec3f> pts3d;
+                        pts3d.reserve(n_pts);
+                        for (const auto& v : m.vertices) {
+                            pts3d.push_back(
+                                {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}
+                            );
+                        }
+                        if (wireframe) {
+                            for (size_t i = 0; i < n_pts; ++i) {
+                                PushLineSeg(out_lines, tf, pts3d[i], pts3d[(i + 1) % n_pts], color, alpha);
+                            }
+                        } else {
+                            // 使用 Newell 法计算多边形最佳拟合平面法向，并投影到该平面进行耳切三角化
+                            Vec3f normal{0.0f, 0.0f, 0.0f};
+                            Vec3f centroid{0.0f, 0.0f, 0.0f};
+                            for (size_t i = 0; i < n_pts; ++i) {
+                                const Vec3f& curr = pts3d[i];
+                                const Vec3f& next = pts3d[(i + 1) % n_pts];
+                                normal.x += (curr.y - next.y) * (curr.z + next.z);
+                                normal.y += (curr.z - next.z) * (curr.x + next.x);
+                                normal.z += (curr.x - next.x) * (curr.y + next.y);
+                                centroid = centroid + curr;
+                            }
+                            centroid = centroid * (1.0f / static_cast<float>(n_pts));
+                            const float nlen = std::sqrt(Dot(normal, normal));
+                            const Vec3f unit_n =
+                                (nlen > 1e-6f) ? (normal * (1.0f / nlen)) : Vec3f{0.0f, 0.0f, 1.0f};
+                            Vec3f u, v;
+                            MakeOrthonormalBasis(unit_n, u, v);
+                            std::vector<std::pair<float, float>> proj;
+                            proj.reserve(n_pts);
+                            for (const auto& pt : pts3d) {
+                                const Vec3f rel = pt - centroid;
+                                proj.emplace_back(Dot(rel, u), Dot(rel, v));
+                            }
+                            const auto tris = TriangulatePolygon2D(proj);
+                            for (const auto& tri : tris) {
+                                PushTri(
+                                    out_tris, tf,
+                                    pts3d[tri[0]], pts3d[tri[1]], pts3d[tri[2]],
+                                    unit_n, unit_n, unit_n, color, false, alpha
+                                );
+                            }
+                        }
+                    }
+                }
+            },
+            primitive
+        );
+    }
+}
+
+// 统一遍历所有启用的渲染器（Grid / Axes / PointCloud / Pose2D / Pose3D / Path / MarkerArray）组装本帧 OpenGL 绘制批次
 void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
                                bool light_theme,
                                std::vector<PointCloudDrawBatch>& out_clouds,
                                std::vector<ColoredVertex>& out_lines,
-                               std::vector<ShadedVertex>& out_tris) {
+                               std::vector<ColoredVertex>& out_translucent_lines,
+                               std::vector<ShadedVertex>& out_tris,
+                               std::vector<ShadedVertex>& out_translucent_tris,
+                               std::vector<TextDrawItem>& out_texts) {
     out_clouds.clear();
     out_lines.clear();
+    out_translucent_lines.clear();
     out_tris.clear();
+    out_translucent_tris.clear();
+    out_texts.clear();
 
     for (const auto& renderer_ptr : scene.renderers) {
         if (!renderer_ptr || !renderer_ptr->enabled) {
@@ -836,7 +1655,7 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
             continue;
         }
 
-        // 3. 点云渲染器（支持纯色模式与基于 intensity 的色彩映射模式）
+        // 3. 点云渲染器（支持纯色模式、intensity 色彩映射以及按数据帧时间戳严格绑定的位姿同步）
         if (const auto* cloud_cfg =
                 dynamic_cast<const PointCloudRendererConfig*>(renderer_ptr.get())) {
             if (cloud_cfg->topic.empty()) {
@@ -844,7 +1663,8 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
             }
             const TopicSlice* slice =
                 scene.snapshot.FindTopic(DataType::PointCloud3D, cloud_cfg->topic);
-            if (slice == nullptr || slice->expired_by_decay) {
+            if (slice == nullptr ||
+                slice->IsExpiredAt(scene.snapshot.timestamp_ms, cloud_cfg->decay_ms)) {
                 continue;
             }
             const DataRecord* latest = slice->LatestRecord();
@@ -863,58 +1683,20 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
             const float range_min = cloud_cfg->min_value;
             const float range_span = cloud_cfg->max_value - cloud_cfg->min_value;
 
-            const Pose2DPayload* sync_pose_2d = nullptr;
-            const Pose3DPayload* sync_pose_3d = nullptr;
-            float cos_y = 1.0f;
-            float sin_y = 0.0f;
-
-            if (scene.coord_frame == CoordFrame::Map &&
-                !cloud_cfg->sync_pose_type.empty() &&
-                !cloud_cfg->sync_pose_topic.empty()) {
-                DataType expected_pose_type = DataType::Unknown;
-                if (TryParseDataType(cloud_cfg->sync_pose_type, expected_pose_type) &&
-                    IsSyncCompatible(DataType::PointCloud3D, expected_pose_type)) {
-                    const TopicSlice* pose_slice =
-                        scene.snapshot.FindTopic(expected_pose_type, cloud_cfg->sync_pose_topic);
-                    if (pose_slice != nullptr && !pose_slice->expired_by_decay) {
-                        const DataRecord* pose_rec = pose_slice->LatestRecord();
-                        if (pose_rec != nullptr && pose_rec->payload) {
-                            if (expected_pose_type == DataType::Pose2D) {
-                                sync_pose_2d =
-                                    dynamic_cast<const Pose2DPayload*>(pose_rec->payload.get());
-                                if (sync_pose_2d != nullptr) {
-                                    cos_y = static_cast<float>(std::cos(sync_pose_2d->yaw_rad));
-                                    sin_y = static_cast<float>(std::sin(sync_pose_2d->yaw_rad));
-                                }
-                            } else if (expected_pose_type == DataType::Pose3D) {
-                                sync_pose_3d =
-                                    dynamic_cast<const Pose3DPayload*>(pose_rec->payload.get());
-                            }
-                        }
-                    }
-                }
-            }
+            const RigidTransform3D sync_tf = ResolveSyncTransform(
+                scene,
+                DataType::PointCloud3D,
+                cloud_cfg->sync_pose_type,
+                cloud_cfg->sync_pose_topic,
+                slice->matched_ts_ms
+            );
 
             PointCloudDrawBatch batch;
             batch.point_size = cloud_cfg->point_size;
             batch.vertices.reserve(cloud_payload->points.size());
 
             for (const auto& pt : cloud_payload->points) {
-                float wx = pt.x;
-                float wy = pt.y;
-                float wz = pt.z;
-                if (sync_pose_2d != nullptr) {
-                    wx = pt.x * cos_y - pt.y * sin_y + static_cast<float>(sync_pose_2d->x);
-                    wy = pt.x * sin_y + pt.y * cos_y + static_cast<float>(sync_pose_2d->y);
-                } else if (sync_pose_3d != nullptr) {
-                    double rx = 0.0;
-                    double ry = 0.0;
-                    double rz = 0.0;
-                    sync_pose_3d->RotateVector(pt.x, pt.y, pt.z, rx, ry, rz);
-                    wx = static_cast<float>(rx + sync_pose_3d->x);
-                    wy = static_cast<float>(ry + sync_pose_3d->y);
-                    wz = static_cast<float>(rz + sync_pose_3d->z);
-                }
+                const Vec3f wp = sync_tf.ApplyPoint({pt.x, pt.y, pt.z});
 
                 ColorRgb pt_color = solid_color;
                 if (use_colormap) {
@@ -924,7 +1706,7 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
                     pt_color = SampleColormap(cloud_cfg->colormap, norm);
                 }
 
-                batch.vertices.push_back({wx, wy, wz, pt_color.r, pt_color.g, pt_color.b});
+                batch.vertices.push_back({wp.x, wp.y, wp.z, pt_color.r, pt_color.g, pt_color.b, 1.0f});
             }
 
             out_clouds.push_back(std::move(batch));
@@ -939,7 +1721,8 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
             }
             const TopicSlice* slice =
                 scene.snapshot.FindTopic(DataType::Pose2D, pose2d_cfg->topic);
-            if (slice == nullptr || slice->expired_by_decay) {
+            if (slice == nullptr ||
+                slice->IsExpiredAt(scene.snapshot.timestamp_ms, pose2d_cfg->decay_ms)) {
                 continue;
             }
             const DataRecord* latest = slice->LatestRecord();
@@ -963,7 +1746,13 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
                     pose2d_cfg->origin_radius, color
                 );
             } else if (pose2d_cfg->pose_style == "robot") {
-                AppendPose2DRobot(out_tris, tf, pose2d_cfg->length, color, light_theme);
+                const ColorRgb robot_color =
+                    ResolvePresetColor(pose2d_cfg->robot_color, light_theme);
+                AppendPose2DRobot(
+                    out_tris, tf, pose2d_cfg->robot_radius, robot_color,
+                    pose2d_cfg->length, pose2d_cfg->line_radius,
+                    pose2d_cfg->head_ratio, pose2d_cfg->head_radius, color
+                );
             } else {
                 AppendPose2DArrow(
                     out_tris, tf, pose2d_cfg->length, pose2d_cfg->line_radius,
@@ -981,7 +1770,8 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
             }
             const TopicSlice* slice =
                 scene.snapshot.FindTopic(DataType::Pose3D, pose3d_cfg->topic);
-            if (slice == nullptr || slice->expired_by_decay) {
+            if (slice == nullptr ||
+                slice->IsExpiredAt(scene.snapshot.timestamp_ms, pose3d_cfg->decay_ms)) {
                 continue;
             }
             const DataRecord* latest = slice->LatestRecord();
@@ -1007,13 +1797,93 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
                     pose3d_cfg->line_radius, color, 16
                 );
             } else if (pose3d_cfg->pose_style == "robot") {
-                AppendPose3DRobot(out_tris, tf, pose3d_cfg->length, color, light_theme);
+                const ColorRgb robot_color =
+                    ResolvePresetColor(pose3d_cfg->robot_color, light_theme);
+                AppendPose3DRobot(
+                    out_tris, tf, pose3d_cfg->robot_radius, pose3d_cfg->robot_height, robot_color,
+                    pose3d_cfg->length, pose3d_cfg->line_radius,
+                    pose3d_cfg->head_ratio, pose3d_cfg->head_radius, color
+                );
             } else {
                 AppendArrow3D(
-                    out_tris, tf, {1.0f, 0.0f, 0.0f}, pose3d_cfg->length,
+                    out_tris, tf, {0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, pose3d_cfg->length,
                     pose3d_cfg->line_radius, pose3d_cfg->head_ratio, pose3d_cfg->head_radius, color
                 );
             }
+            continue;
+        }
+
+        // 6. 多路径渲染器（支持完整多路径线宽、可选 XYZ 朝向箭头、Decay 与位姿同步）
+        if (const auto* path_cfg =
+                dynamic_cast<const PathRendererConfig*>(renderer_ptr.get())) {
+            if (path_cfg->topic.empty()) {
+                continue;
+            }
+            const TopicSlice* slice = scene.snapshot.FindTopic(DataType::Path, path_cfg->topic);
+            if (slice == nullptr ||
+                slice->IsExpiredAt(scene.snapshot.timestamp_ms, path_cfg->decay_ms)) {
+                continue;
+            }
+            const DataRecord* latest = slice->LatestRecord();
+            if (latest == nullptr || !latest->payload || latest->data_type != DataType::Path) {
+                continue;
+            }
+            const auto* path_payload = dynamic_cast<const PathPayload*>(latest->payload.get());
+            if (path_payload == nullptr || path_payload->paths.empty()) {
+                continue;
+            }
+
+            const RigidTransform3D sync_tf = ResolveSyncTransform(
+                scene,
+                DataType::Path,
+                path_cfg->sync_pose_type,
+                path_cfg->sync_pose_topic,
+                slice->matched_ts_ms
+            );
+            AppendPathRenderer(out_tris, *path_cfg, *path_payload, sync_tf, light_theme);
+            continue;
+        }
+
+        // 7. 通用几何图元数组渲染器（支持 15 种 2D/3D 图元、填充/线框、透明度、Decay 与位姿同步）
+        if (const auto* marker_cfg =
+                dynamic_cast<const MarkerArrayRendererConfig*>(renderer_ptr.get())) {
+            if (marker_cfg->topic.empty()) {
+                continue;
+            }
+            const TopicSlice* slice =
+                scene.snapshot.FindTopic(DataType::MarkerArray, marker_cfg->topic);
+            if (slice == nullptr ||
+                slice->IsExpiredAt(scene.snapshot.timestamp_ms, marker_cfg->decay_ms)) {
+                continue;
+            }
+            const DataRecord* latest = slice->LatestRecord();
+            if (latest == nullptr || !latest->payload ||
+                latest->data_type != DataType::MarkerArray) {
+                continue;
+            }
+            const auto* marker_payload =
+                dynamic_cast<const MarkerArrayPayload*>(latest->payload.get());
+            if (marker_payload == nullptr || marker_payload->markers.empty()) {
+                continue;
+            }
+
+            const RigidTransform3D sync_tf = ResolveSyncTransform(
+                scene,
+                DataType::MarkerArray,
+                marker_cfg->sync_pose_type,
+                marker_cfg->sync_pose_topic,
+                slice->matched_ts_ms
+            );
+            const bool is_translucent = (marker_cfg->alpha < 0.999f);
+            AppendMarkerArrayRenderer(
+                is_translucent ? out_translucent_lines : out_lines,
+                is_translucent ? out_translucent_tris : out_tris,
+                out_texts,
+                *marker_cfg,
+                *marker_payload,
+                sync_tf,
+                light_theme
+            );
         }
     }
 }
@@ -1024,16 +1894,31 @@ public:
     GlViewportRenderer() = default;
 
     ~GlViewportRenderer() override {
+        for (const auto& [_, entry] : text_texture_cache_) {
+            if (entry.texture_id != 0) {
+                glDeleteTextures(1, &entry.texture_id);
+            }
+        }
+        text_texture_cache_.clear();
+        text_vbo_.destroy();
+        text_vao_.destroy();
         dynamic_vbo_.destroy();
         dynamic_vao_.destroy();
         mesh_vbo_.destroy();
         mesh_vao_.destroy();
+        hl_pos_vbo_.destroy();
+        hl_pos_vao_.destroy();
+        hl_pt_vbo_.destroy();
+        hl_pt_vao_.destroy();
     }
 
     void synchronize(QQuickFramebufferObject* item) override {
         const auto* viewport_item = static_cast<GlViewportItem*>(item);
         camera_ = viewport_item->GetCameraSnapshot();
         config_ = viewport_item->GetViewportConfigSnapshot();
+        device_pixel_ratio_ = (viewport_item->window() != nullptr)
+                                  ? static_cast<float>(viewport_item->window()->effectiveDevicePixelRatio())
+                                  : 1.0f;
 
         const ViewportSceneData scene = viewport_item->FetchSceneData();
         BuildUnifiedSceneGeometry(
@@ -1041,8 +1926,48 @@ public:
             config_.theme == ThemeMode::Light,
             cloud_batches_,
             line_vertices_,
-            mesh_vertices_
+            translucent_line_vertices_,
+            mesh_vertices_,
+            translucent_mesh_vertices_,
+            text_items_
         );
+
+        // 仅当选中高亮快照版本号、高亮样式或屏幕缩放比变化时更新冻结几何缓冲，播放过程中零重复拷贝
+        if (scene.selection_highlight.revision != highlight_revision_ ||
+            scene.selection_highlight.highlight_style != highlight_style_ ||
+            std::abs(device_pixel_ratio_ - highlight_dpr_) > 1e-3f) {
+            highlight_revision_ = scene.selection_highlight.revision;
+            highlight_style_ = scene.selection_highlight.highlight_style;
+            highlight_dpr_ = device_pixel_ratio_;
+
+            hl_tri_vertices_.clear();
+            hl_tri_vertices_.reserve(scene.selection_highlight.triangles.size() * 3);
+            for (const auto& tri : scene.selection_highlight.triangles) {
+                hl_tri_vertices_.push_back({tri.a.x, tri.a.y, tri.a.z});
+                hl_tri_vertices_.push_back({tri.b.x, tri.b.y, tri.b.z});
+                hl_tri_vertices_.push_back({tri.c.x, tri.c.y, tri.c.z});
+            }
+
+            hl_line_vertices_.clear();
+            hl_line_vertices_.reserve(scene.selection_highlight.lines.size() * 2);
+            for (const auto& seg : scene.selection_highlight.lines) {
+                hl_line_vertices_.push_back({seg.a.x, seg.a.y, seg.a.z});
+                hl_line_vertices_.push_back({seg.b.x, seg.b.y, seg.b.z});
+            }
+
+            hl_point_vertices_.clear();
+            hl_point_vertices_.reserve(scene.selection_highlight.points.size());
+            for (const auto& pt : scene.selection_highlight.points) {
+                const float ring_size = std::max(8.0f, pt.point_size + 5.0f) * device_pixel_ratio_;
+                hl_point_vertices_.push_back({pt.pos.x, pt.pos.y, pt.pos.z, ring_size});
+            }
+
+            hl_bbox_vertices_.clear();
+            hl_bbox_vertices_.reserve(scene.selection_highlight.item_bounds.size() * 24);
+            for (const auto& b : scene.selection_highlight.item_bounds) {
+                AppendAabbWireframeLines(hl_bbox_vertices_, b);
+            }
+        }
     }
 
     QOpenGLFramebufferObject* createFramebufferObject(const QSize& size) override {
@@ -1110,7 +2035,7 @@ public:
             shader_.release();
         }
 
-        // 3. 绘制所有 3D/2D 实体三角网格（坐标轴圆柱/圆锥、位姿箭头/射线/机器人模型）
+        // 3. 绘制所有不透明 3D/2D 实体三角网格（坐标轴、位姿、路径、不透明图元）
         if (mesh_shader_.isLinked() && !mesh_vertices_.empty()) {
             mesh_shader_.bind();
             mesh_shader_.setUniformValue("u_mvp", mvp);
@@ -1127,12 +2052,445 @@ public:
             mesh_shader_.release();
         }
 
+        // 4. 半透明图元阶段（透明线框与透明填充网格，开启 Alpha 混合并关闭深度写以免遮挡背景）
+        if (!translucent_line_vertices_.empty() || !translucent_mesh_vertices_.empty()) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+
+            if (shader_.isLinked() && !translucent_line_vertices_.empty()) {
+                shader_.bind();
+                shader_.setUniformValue("u_mvp", mvp);
+                shader_.setUniformValue("u_point_size", 1.0f);
+                dynamic_vao_.bind();
+                dynamic_vbo_.bind();
+                dynamic_vbo_.allocate(
+                    translucent_line_vertices_.data(),
+                    static_cast<int>(translucent_line_vertices_.size() * sizeof(ColoredVertex))
+                );
+                glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(translucent_line_vertices_.size()));
+                dynamic_vbo_.release();
+                dynamic_vao_.release();
+                shader_.release();
+            }
+
+            if (mesh_shader_.isLinked() && !translucent_mesh_vertices_.empty()) {
+                mesh_shader_.bind();
+                mesh_shader_.setUniformValue("u_mvp", mvp);
+                mesh_vao_.bind();
+                mesh_vbo_.bind();
+                mesh_vbo_.allocate(
+                    translucent_mesh_vertices_.data(),
+                    static_cast<int>(translucent_mesh_vertices_.size() * sizeof(ShadedVertex))
+                );
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(translucent_mesh_vertices_.size()));
+                mesh_vbo_.release();
+                mesh_vao_.release();
+                mesh_shader_.release();
+            }
+
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
+        }
+
+        // 5. 绘制 2D 地面文本与 3D 朝向相机文本（均以单行首行 / 多行最后一行左下角为锚点）
+        RenderTextItems(mvp);
+
+        // 6. 绘制冻结的选中高亮残影（可扩展策略：外围轮廓描边 / 半透明混合色 / 3D 包围盒）
+        RenderSelectionHighlight(mvp, fbo_size);
+
         glDisable(GL_PROGRAM_POINT_SIZE);
         glDisable(GL_DEPTH_TEST);
         QQuickOpenGLUtils::resetOpenGLState();
     }
 
 private:
+    struct CachedTextTexture {
+        GLuint texture_id = 0;
+        float img_width_px = 1.0f;
+        float img_height_px = 1.0f;
+        float single_line_height_px = 1.0f;
+    };
+
+    const CachedTextTexture* GetOrCreateTextTexture(const std::string& text) {
+        if (text.empty()) {
+            return nullptr;
+        }
+        if (const auto it = text_texture_cache_.find(text); it != text_texture_cache_.end()) {
+            return &it->second;
+        }
+
+        // 简单上限保护，避免异常日志下缓存无限增长
+        if (text_texture_cache_.size() >= 256) {
+            for (const auto& [_, entry] : text_texture_cache_) {
+                if (entry.texture_id != 0) {
+                    glDeleteTextures(1, &entry.texture_id);
+                }
+            }
+            text_texture_cache_.clear();
+        }
+
+        const QString qtext = QString::fromUtf8(text.c_str(), static_cast<qsizetype>(text.size()));
+        const QStringList lines = qtext.split(QLatin1Char('\n'));
+        if (lines.isEmpty()) {
+            return nullptr;
+        }
+
+        QFont font;
+        font.setPixelSize(48);
+        font.setWeight(QFont::Medium);
+        const QFontMetricsF fm(font);
+
+        const qreal line_h = std::max<qreal>(12.0, std::ceil(fm.height()));
+        const qreal line_step = std::max<qreal>(line_h, std::ceil(fm.lineSpacing()));
+        qreal max_w = 8.0;
+        for (const QString& ln : lines) {
+            max_w = std::max(max_w, std::ceil(fm.horizontalAdvance(ln)));
+        }
+
+        constexpr int PAD_PX = 2;
+        const int img_w = std::max(8, static_cast<int>(max_w) + PAD_PX * 2);
+        const int img_h = std::max(
+            8,
+            static_cast<int>(line_h + static_cast<qreal>(lines.size() - 1) * line_step) + PAD_PX * 2
+        );
+
+        QImage image(img_w, img_h, QImage::Format_RGBA8888);
+        image.fill(Qt::transparent);
+
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setRenderHint(QPainter::TextAntialiasing, true);
+        painter.setFont(font);
+        painter.setPen(QColor(255, 255, 255, 255));
+        for (int i = 0; i < lines.size(); ++i) {
+            const qreal baseline_y =
+                static_cast<qreal>(PAD_PX) + fm.ascent() + static_cast<qreal>(i) * line_step;
+            painter.drawText(QPointF(static_cast<qreal>(PAD_PX), baseline_y), lines[i]);
+        }
+        painter.end();
+
+        GLuint tex_id = 0;
+        glGenTextures(1, &tex_id);
+        glBindTexture(GL_TEXTURE_2D, tex_id);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(
+            GL_TEXTURE_2D,
+            0,
+            GL_RGBA,
+            image.width(),
+            image.height(),
+            0,
+            GL_RGBA,
+            GL_UNSIGNED_BYTE,
+            image.constBits()
+        );
+        glBindTexture(GL_TEXTURE_2D, 0);
+
+        CachedTextTexture entry;
+        entry.texture_id = tex_id;
+        entry.img_width_px = static_cast<float>(image.width());
+        entry.img_height_px = static_cast<float>(image.height());
+        entry.single_line_height_px = static_cast<float>(line_h);
+
+        auto [ins_it, _] = text_texture_cache_.emplace(text, entry);
+        return &ins_it->second;
+    }
+
+    void RenderTextItems(const QMatrix4x4& mvp) {
+        if (text_items_.empty() || !text_shader_.isLinked()) {
+            return;
+        }
+
+        QVector3D cam_right_q;
+        QVector3D cam_up_q;
+        ComputeCameraBasis(camera_, cam_right_q, cam_up_q);
+        const Vec3f cam_right{cam_right_q.x(), cam_right_q.y(), cam_right_q.z()};
+        const Vec3f cam_up{cam_up_q.x(), cam_up_q.y(), cam_up_q.z()};
+
+        std::vector<ColoredVertex> text_wireframe_lines;
+
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+
+        text_shader_.bind();
+        text_shader_.setUniformValue("u_mvp", mvp);
+        text_shader_.setUniformValue("u_tex", 0);
+        glActiveTexture(GL_TEXTURE0);
+
+        text_vao_.bind();
+        text_vbo_.bind();
+
+        for (const auto& item : text_items_) {
+            const CachedTextTexture* tex = GetOrCreateTextTexture(item.text);
+            if (tex == nullptr || tex->texture_id == 0) {
+                continue;
+            }
+
+            const float scale = item.line_height_m / std::max(1.0f, tex->single_line_height_px);
+            const float world_w = tex->img_width_px * scale;
+            const float world_h = tex->img_height_px * scale;
+
+            const Vec3f right_axis = item.is_billboard ? cam_right : item.ground_right;
+            const Vec3f up_axis = item.is_billboard ? cam_up : item.ground_up;
+
+            // 锚点 item.anchor 精确对应整块文本矩形的左下角：
+            // 单行时为第一行左下角；多行时为最后一行左下角。
+            const Vec3f bl = item.anchor;
+            const Vec3f br = item.anchor + right_axis * world_w;
+            const Vec3f tr = item.anchor + right_axis * world_w + up_axis * world_h;
+            const Vec3f tl = item.anchor + up_axis * world_h;
+
+            const TextQuadVertex quad[6] = {
+                {bl.x, bl.y, bl.z, 0.0f, 1.0f},
+                {br.x, br.y, br.z, 1.0f, 1.0f},
+                {tr.x, tr.y, tr.z, 1.0f, 0.0f},
+                {bl.x, bl.y, bl.z, 0.0f, 1.0f},
+                {tr.x, tr.y, tr.z, 1.0f, 0.0f},
+                {tl.x, tl.y, tl.z, 0.0f, 0.0f}
+            };
+
+            text_shader_.setUniformValue(
+                "u_color",
+                QVector4D(item.color.r, item.color.g, item.color.b, item.alpha)
+            );
+            glBindTexture(GL_TEXTURE_2D, tex->texture_id);
+            text_vbo_.allocate(quad, static_cast<int>(sizeof(quad)));
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+
+            if (item.wireframe_box) {
+                const RigidTransform3D id = RigidTransform3D::Identity();
+                PushLineSeg(text_wireframe_lines, id, bl, br, item.color, item.alpha);
+                PushLineSeg(text_wireframe_lines, id, br, tr, item.color, item.alpha);
+                PushLineSeg(text_wireframe_lines, id, tr, tl, item.color, item.alpha);
+                PushLineSeg(text_wireframe_lines, id, tl, bl, item.color, item.alpha);
+            }
+        }
+
+        glBindTexture(GL_TEXTURE_2D, 0);
+        text_vbo_.release();
+        text_vao_.release();
+        text_shader_.release();
+
+        if (!text_wireframe_lines.empty() && shader_.isLinked()) {
+            shader_.bind();
+            shader_.setUniformValue("u_mvp", mvp);
+            shader_.setUniformValue("u_point_size", 1.0f);
+            dynamic_vao_.bind();
+            dynamic_vbo_.bind();
+            dynamic_vbo_.allocate(
+                text_wireframe_lines.data(),
+                static_cast<int>(text_wireframe_lines.size() * sizeof(ColoredVertex))
+            );
+            glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(text_wireframe_lines.size()));
+            dynamic_vbo_.release();
+            dynamic_vao_.release();
+            shader_.release();
+        }
+
+        glDepthMask(GL_TRUE);
+        glDisable(GL_BLEND);
+    }
+    void RenderSelectionHighlight(const QMatrix4x4& mvp, const QSize& fbo_size) {
+        if (hl_tri_vertices_.empty() && hl_line_vertices_.empty() &&
+            hl_point_vertices_.empty() && hl_bbox_vertices_.empty()) {
+            return;
+        }
+
+        const bool is_light = (config_.theme == ThemeMode::Light);
+        const QVector4D hl_color = is_light
+                                       ? QVector4D(0.95f, 0.42f, 0.04f, 1.0f)
+                                       : QVector4D(1.00f, 0.80f, 0.16f, 1.0f);
+
+        // 策略 3：3D 包围盒线框高亮
+        if (highlight_style_ == SelectionHighlightStyle::BoundingBox) {
+            if (hl_mesh_shader_.isLinked() && !hl_bbox_vertices_.empty()) {
+                hl_mesh_shader_.bind();
+                hl_mesh_shader_.setUniformValue("u_mvp", mvp);
+                hl_mesh_shader_.setUniformValue("u_clip_offset", QVector2D(0.0f, 0.0f));
+                hl_mesh_shader_.setUniformValue("u_depth_bias", 0.0005f);
+                hl_mesh_shader_.setUniformValue("u_color", hl_color);
+
+                hl_pos_vao_.bind();
+                hl_pos_vbo_.bind();
+                hl_pos_vbo_.allocate(
+                    hl_bbox_vertices_.data(),
+                    static_cast<int>(hl_bbox_vertices_.size() * sizeof(HighlightPosVertex))
+                );
+                glDepthMask(GL_FALSE);
+                glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(hl_bbox_vertices_.size()));
+                glDepthMask(GL_TRUE);
+                hl_pos_vbo_.release();
+                hl_pos_vao_.release();
+                hl_mesh_shader_.release();
+            }
+            return;
+        }
+
+        // 策略 2：半透明混合色高亮
+        if (highlight_style_ == SelectionHighlightStyle::TranslucentTint) {
+            glEnable(GL_BLEND);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_FALSE);
+
+            if (hl_mesh_shader_.isLinked() && !hl_tri_vertices_.empty()) {
+                const QVector4D tint_color(hl_color.x(), hl_color.y(), hl_color.z(), 0.34f);
+                hl_mesh_shader_.bind();
+                hl_mesh_shader_.setUniformValue("u_mvp", mvp);
+                hl_mesh_shader_.setUniformValue("u_clip_offset", QVector2D(0.0f, 0.0f));
+                hl_mesh_shader_.setUniformValue("u_depth_bias", 0.0006f);
+                hl_mesh_shader_.setUniformValue("u_color", tint_color);
+
+                hl_pos_vao_.bind();
+                hl_pos_vbo_.bind();
+                hl_pos_vbo_.allocate(
+                    hl_tri_vertices_.data(),
+                    static_cast<int>(hl_tri_vertices_.size() * sizeof(HighlightPosVertex))
+                );
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(hl_tri_vertices_.size()));
+                hl_pos_vbo_.release();
+                hl_pos_vao_.release();
+                hl_mesh_shader_.release();
+            }
+
+            if (hl_point_shader_.isLinked() && !hl_point_vertices_.empty()) {
+                const QVector4D pt_tint(hl_color.x(), hl_color.y(), hl_color.z(), 0.72f);
+                hl_point_shader_.bind();
+                hl_point_shader_.setUniformValue("u_mvp", mvp);
+                hl_point_shader_.setUniformValue("u_color", pt_tint);
+                hl_point_shader_.setUniformValue("u_hollow_ring", 0);
+
+                hl_pt_vao_.bind();
+                hl_pt_vbo_.bind();
+                hl_pt_vbo_.allocate(
+                    hl_point_vertices_.data(),
+                    static_cast<int>(hl_point_vertices_.size() * sizeof(HighlightPointVertex))
+                );
+                glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(hl_point_vertices_.size()));
+                hl_pt_vbo_.release();
+                hl_pt_vao_.release();
+                hl_point_shader_.release();
+            }
+
+            glDepthMask(GL_TRUE);
+            glDisable(GL_BLEND);
+            return;
+        }
+
+        // 策略 1（默认）：模板遮罩 + 屏幕空间 8 向偏移外围轮廓描边（播放后原地保留空心 3D 残影轮廓）
+        if (hl_mesh_shader_.isLinked() && !hl_tri_vertices_.empty()) {
+            const float fbo_w = static_cast<float>(std::max(1, fbo_size.width()));
+            const float fbo_h = static_cast<float>(std::max(1, fbo_size.height()));
+            const float outline_px = 2.1f * std::max(1.0f, device_pixel_ratio_);
+            const float clip_dx = (2.0f * outline_px) / fbo_w;
+            const float clip_dy = (2.0f * outline_px) / fbo_h;
+
+            hl_mesh_shader_.bind();
+            hl_mesh_shader_.setUniformValue("u_mvp", mvp);
+
+            hl_pos_vao_.bind();
+            hl_pos_vbo_.bind();
+            hl_pos_vbo_.allocate(
+                hl_tri_vertices_.data(),
+                static_cast<int>(hl_tri_vertices_.size() * sizeof(HighlightPosVertex))
+            );
+
+            // Pass 1：仅写入模板缓冲，完整遮罩选中网格的投影内部区域（不写颜色、不写深度）
+            glClearStencil(0);
+            glClear(GL_STENCIL_BUFFER_BIT);
+            glEnable(GL_STENCIL_TEST);
+            glStencilMask(0xFF);
+            glStencilFunc(GL_ALWAYS, 1, 0xFF);
+            glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            glDepthMask(GL_FALSE);
+            glDisable(GL_DEPTH_TEST);
+
+            hl_mesh_shader_.setUniformValue("u_clip_offset", QVector2D(0.0f, 0.0f));
+            hl_mesh_shader_.setUniformValue("u_depth_bias", 0.0f);
+            hl_mesh_shader_.setUniformValue("u_color", hl_color);
+            glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(hl_tri_vertices_.size()));
+
+            // Pass 2：仅在模板值 != 1 的区域沿屏幕空间 8 方向轻微扩展绘制，呈现等宽平滑外围轮廓描边
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glStencilMask(0x00);
+            glStencilFunc(GL_NOTEQUAL, 1, 0xFF);
+            glEnable(GL_DEPTH_TEST);
+            glDepthFunc(GL_LEQUAL);
+
+            static constexpr float DIRS[8][2] = {
+                {1.0f, 0.0f}, {0.70710678f, 0.70710678f},
+                {0.0f, 1.0f}, {-0.70710678f, 0.70710678f},
+                {-1.0f, 0.0f}, {-0.70710678f, -0.70710678f},
+                {0.0f, -1.0f}, {0.70710678f, -0.70710678f}
+            };
+            hl_mesh_shader_.setUniformValue("u_depth_bias", 0.0005f);
+            for (int d = 0; d < 8; ++d) {
+                hl_mesh_shader_.setUniformValue(
+                    "u_clip_offset", QVector2D(DIRS[d][0] * clip_dx, DIRS[d][1] * clip_dy)
+                );
+                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(hl_tri_vertices_.size()));
+            }
+
+            glStencilMask(0xFF);
+            glDisable(GL_STENCIL_TEST);
+            glDepthFunc(GL_LESS);
+            glDepthMask(GL_TRUE);
+
+            hl_pos_vbo_.release();
+            hl_pos_vao_.release();
+            hl_mesh_shader_.release();
+        }
+
+        // 选中线段高亮（面向未来线段数据类型预留）
+        if (hl_mesh_shader_.isLinked() && !hl_line_vertices_.empty()) {
+            hl_mesh_shader_.bind();
+            hl_mesh_shader_.setUniformValue("u_mvp", mvp);
+            hl_mesh_shader_.setUniformValue("u_clip_offset", QVector2D(0.0f, 0.0f));
+            hl_mesh_shader_.setUniformValue("u_depth_bias", 0.0005f);
+            hl_mesh_shader_.setUniformValue("u_color", hl_color);
+
+            hl_pos_vao_.bind();
+            hl_pos_vbo_.bind();
+            hl_pos_vbo_.allocate(
+                hl_line_vertices_.data(),
+                static_cast<int>(hl_line_vertices_.size() * sizeof(HighlightPosVertex))
+            );
+            glDepthMask(GL_FALSE);
+            glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(hl_line_vertices_.size()));
+            glDepthMask(GL_TRUE);
+            hl_pos_vbo_.release();
+            hl_pos_vao_.release();
+            hl_mesh_shader_.release();
+        }
+
+        // 选中点云点：使用空心圆环描边着色器，播放后原地保留空心圆环残影
+        if (hl_point_shader_.isLinked() && !hl_point_vertices_.empty()) {
+            hl_point_shader_.bind();
+            hl_point_shader_.setUniformValue("u_mvp", mvp);
+            hl_point_shader_.setUniformValue("u_color", hl_color);
+            hl_point_shader_.setUniformValue("u_hollow_ring", 1);
+
+            hl_pt_vao_.bind();
+            hl_pt_vbo_.bind();
+            hl_pt_vbo_.allocate(
+                hl_point_vertices_.data(),
+                static_cast<int>(hl_point_vertices_.size() * sizeof(HighlightPointVertex))
+            );
+            glDepthMask(GL_FALSE);
+            glDrawArrays(GL_POINTS, 0, static_cast<GLsizei>(hl_point_vertices_.size()));
+            glDepthMask(GL_TRUE);
+            hl_pt_vbo_.release();
+            hl_pt_vao_.release();
+            hl_point_shader_.release();
+        }
+    }
+
     void InitializeGlResources() {
         initializeOpenGLFunctions();
 
@@ -1153,7 +2511,7 @@ private:
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(
             1,
-            3,
+            4,
             GL_FLOAT,
             GL_FALSE,
             sizeof(ColoredVertex),
@@ -1190,7 +2548,7 @@ private:
         glEnableVertexAttribArray(2);
         glVertexAttribPointer(
             2,
-            3,
+            4,
             GL_FLOAT,
             GL_FALSE,
             sizeof(ShadedVertex),
@@ -1200,16 +2558,89 @@ private:
         mesh_vbo_.release();
         mesh_vao_.release();
 
+        text_shader_.addShaderFromSourceCode(QOpenGLShader::Vertex, TEXT_VERTEX_SHADER_SOURCE);
+        text_shader_.addShaderFromSourceCode(QOpenGLShader::Fragment, TEXT_FRAGMENT_SHADER_SOURCE);
+        text_shader_.link();
+
+        text_vao_.create();
+        text_vao_.bind();
+        text_vbo_.create();
+        text_vbo_.setUsagePattern(QOpenGLBuffer::DynamicDraw);
+        text_vbo_.bind();
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(TextQuadVertex), nullptr);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(
+            1,
+            2,
+            GL_FLOAT,
+            GL_FALSE,
+            sizeof(TextQuadVertex),
+            reinterpret_cast<void*>(3 * sizeof(float))
+        );
+        text_vbo_.release();
+        text_vao_.release();
+
+        hl_mesh_shader_.addShaderFromSourceCode(QOpenGLShader::Vertex, HIGHLIGHT_MESH_VERTEX_SHADER);
+        hl_mesh_shader_.addShaderFromSourceCode(QOpenGLShader::Fragment, HIGHLIGHT_MESH_FRAGMENT_SHADER);
+        hl_mesh_shader_.link();
+
+        hl_pos_vao_.create();
+        hl_pos_vao_.bind();
+        hl_pos_vbo_.create();
+        hl_pos_vbo_.setUsagePattern(QOpenGLBuffer::DynamicDraw);
+        hl_pos_vbo_.bind();
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(HighlightPosVertex), nullptr);
+        hl_pos_vbo_.release();
+        hl_pos_vao_.release();
+
+        hl_point_shader_.addShaderFromSourceCode(QOpenGLShader::Vertex, HIGHLIGHT_POINT_VERTEX_SHADER);
+        hl_point_shader_.addShaderFromSourceCode(QOpenGLShader::Fragment, HIGHLIGHT_POINT_FRAGMENT_SHADER);
+        hl_point_shader_.link();
+
+        hl_pt_vao_.create();
+        hl_pt_vao_.bind();
+        hl_pt_vbo_.create();
+        hl_pt_vbo_.setUsagePattern(QOpenGLBuffer::DynamicDraw);
+        hl_pt_vbo_.bind();
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(HighlightPointVertex), nullptr);
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(
+            1,
+            1,
+            GL_FLOAT,
+            GL_FALSE,
+            sizeof(HighlightPointVertex),
+            reinterpret_cast<void*>(3 * sizeof(float))
+        );
+        hl_pt_vbo_.release();
+        hl_pt_vao_.release();
+
         initialized_ = true;
     }
 
     bool initialized_ = false;
     CameraState camera_;
     ViewportConfig config_;
+    float device_pixel_ratio_ = 1.0f;
 
     std::vector<PointCloudDrawBatch> cloud_batches_;
     std::vector<ColoredVertex> line_vertices_;
+    std::vector<ColoredVertex> translucent_line_vertices_;
     std::vector<ShadedVertex> mesh_vertices_;
+    std::vector<ShadedVertex> translucent_mesh_vertices_;
+    std::vector<TextDrawItem> text_items_;
+    std::unordered_map<std::string, CachedTextTexture> text_texture_cache_;
+
+    uint64_t highlight_revision_ = 0;
+    SelectionHighlightStyle highlight_style_ = SelectionHighlightStyle::Outline;
+    float highlight_dpr_ = 1.0f;
+    std::vector<HighlightPosVertex> hl_tri_vertices_;
+    std::vector<HighlightPosVertex> hl_line_vertices_;
+    std::vector<HighlightPointVertex> hl_point_vertices_;
+    std::vector<HighlightPosVertex> hl_bbox_vertices_;
 
     QOpenGLShaderProgram shader_;
     QOpenGLVertexArrayObject dynamic_vao_;
@@ -1218,6 +2649,18 @@ private:
     QOpenGLShaderProgram mesh_shader_;
     QOpenGLVertexArrayObject mesh_vao_;
     QOpenGLBuffer mesh_vbo_{QOpenGLBuffer::VertexBuffer};
+
+    QOpenGLShaderProgram text_shader_;
+    QOpenGLVertexArrayObject text_vao_;
+    QOpenGLBuffer text_vbo_{QOpenGLBuffer::VertexBuffer};
+
+    QOpenGLShaderProgram hl_mesh_shader_;
+    QOpenGLVertexArrayObject hl_pos_vao_;
+    QOpenGLBuffer hl_pos_vbo_{QOpenGLBuffer::VertexBuffer};
+
+    QOpenGLShaderProgram hl_point_shader_;
+    QOpenGLVertexArrayObject hl_pt_vao_;
+    QOpenGLBuffer hl_pt_vbo_{QOpenGLBuffer::VertexBuffer};
 };
 
 }  // namespace
@@ -1348,15 +2791,51 @@ void GlViewportItem::SetViewMode(const QString& mode) {
     update();
 }
 
+void GlViewportItem::SetSelectToolActive(bool active) {
+    if (select_tool_active_ == active) {
+        return;
+    }
+    select_tool_active_ = active;
+    if (select_tool_active_) {
+        setCursor(Qt::CrossCursor);
+    } else {
+        unsetCursor();
+        if (selection_dragging_ || drag_mode_ == DragMode::BoxSelect) {
+            selection_dragging_ = false;
+            selection_rect_ = QRectF();
+            if (drag_mode_ == DragMode::BoxSelect) {
+                drag_mode_ = DragMode::None;
+            }
+            emit selectionOverlayChanged();
+        }
+    }
+    emit selectionToolChanged();
+}
+
+void GlViewportItem::SetHasSelection(bool has_selection) {
+    if (has_selection_ == has_selection) {
+        return;
+    }
+    has_selection_ = has_selection;
+    emit selectionToolChanged();
+}
+
 void GlViewportItem::mousePressEvent(QMouseEvent* event) {
-    last_mouse_pos_ = event->position();
+    press_mouse_pos_ = event->position();
+    last_mouse_pos_ = press_mouse_pos_;
+    drag_moved_ = false;
 
     const bool shift_held = (event->modifiers() & Qt::ShiftModifier) != 0;
     if (event->button() == Qt::RightButton || event->button() == Qt::MiddleButton ||
         (event->button() == Qt::LeftButton && shift_held)) {
         drag_mode_ = DragMode::Pan;
     } else if (event->button() == Qt::LeftButton) {
-        drag_mode_ = DragMode::Orbit;
+        if (select_tool_active_) {
+            drag_mode_ = DragMode::BoxSelect;
+            selection_rect_ = QRectF(press_mouse_pos_, press_mouse_pos_);
+        } else {
+            drag_mode_ = DragMode::Orbit;
+        }
     }
 
     event->accept();
@@ -1368,6 +2847,28 @@ void GlViewportItem::mouseMoveEvent(QMouseEvent* event) {
     }
 
     const QPointF current_pos = event->position();
+    const double total_move = (current_pos - press_mouse_pos_).manhattanLength();
+    if (total_move >= 4.0) {
+        drag_moved_ = true;
+    }
+
+    if (drag_mode_ == DragMode::BoxSelect) {
+        const double clamped_x = std::clamp(current_pos.x(), 0.0, std::max(0.0, width()));
+        const double clamped_y = std::clamp(current_pos.y(), 0.0, std::max(0.0, height()));
+        const double x0 = std::min(press_mouse_pos_.x(), clamped_x);
+        const double y0 = std::min(press_mouse_pos_.y(), clamped_y);
+        const double x1 = std::max(press_mouse_pos_.x(), clamped_x);
+        const double y1 = std::max(press_mouse_pos_.y(), clamped_y);
+        selection_rect_ = QRectF(x0, y0, x1 - x0, y1 - y0);
+        if (drag_moved_) {
+            selection_dragging_ = true;
+            emit selectionOverlayChanged();
+        }
+        last_mouse_pos_ = current_pos;
+        event->accept();
+        return;
+    }
+
     const double dx = current_pos.x() - last_mouse_pos_.x();
     const double dy = current_pos.y() - last_mouse_pos_.y();
     last_mouse_pos_ = current_pos;
@@ -1424,7 +2925,38 @@ void GlViewportItem::mouseMoveEvent(QMouseEvent* event) {
 }
 
 void GlViewportItem::mouseReleaseEvent(QMouseEvent* event) {
+    const DragMode finished_mode = drag_mode_;
+    const bool was_moved = drag_moved_;
+    const QRectF finished_rect = selection_rect_;
+
     drag_mode_ = DragMode::None;
+    drag_moved_ = false;
+
+    if (selection_dragging_) {
+        selection_dragging_ = false;
+        selection_rect_ = QRectF();
+        emit selectionOverlayChanged();
+    }
+
+    if (finished_mode == DragMode::BoxSelect) {
+        if (was_moved && finished_rect.width() >= 2.0 && finished_rect.height() >= 2.0) {
+            emit boxSelectionCommitted(
+                finished_rect.left(),
+                finished_rect.top(),
+                finished_rect.right(),
+                finished_rect.bottom(),
+                std::max(1.0, width()),
+                std::max(1.0, height())
+            );
+        } else if (has_selection_) {
+            // 轻点视口取消当前选中
+            emit clearSelectionRequested();
+        }
+    } else if (finished_mode == DragMode::Orbit && !was_moved && has_selection_) {
+        // 浏览模式下左键单击屏幕（无拖拽旋转）同样取消当前选中
+        emit clearSelectionRequested();
+    }
+
     event->accept();
 }
 

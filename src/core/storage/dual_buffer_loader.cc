@@ -104,23 +104,23 @@ void DualBufferLoader::WorkerLoop(std::filesystem::path directory,
         }
     };
 
-    std::vector<std::filesystem::path> files;
+    std::vector<std::filesystem::path> entries;
     std::error_code ec;
     for (const auto& entry : std::filesystem::directory_iterator(directory, ec)) {
-        if (entry.is_regular_file()) {
-            files.push_back(entry.path());
+        if (entry.is_regular_file() || entry.is_directory()) {
+            entries.push_back(entry.path());
         }
     }
-    std::sort(files.begin(), files.end());
+    std::sort(entries.begin(), entries.end());
 
     std::vector<ActiveSource> sources;
-    for (const auto& file_path : files) {
+    for (const auto& entry_path : entries) {
         auto candidates = CreateBuiltinParsers();
         for (auto& parser : candidates) {
             if (!parser || !IsParserEnabledInConfig(workspace_config, parser->Name())) {
                 continue;
             }
-            if (parser->CanParse(file_path) && parser->Open(file_path)) {
+            if (parser->CanParse(entry_path) && parser->Open(entry_path)) {
                 ActiveSource src;
                 src.parser = std::move(parser);
                 sources.push_back(std::move(src));

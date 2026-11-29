@@ -71,6 +71,7 @@ int main(int argc, char* argv[]) {
         scene.snapshot = controller.Playback().GetCurrentSnapshot();
         scene.renderers = robot_replay::CloneRendererList(controller.GetState().renderers);
         scene.coord_frame = controller.GetState().viewport.coord_frame;
+        scene.selection_highlight = controller.GetState().selection.highlight_snapshot;
         return scene;
     });
 

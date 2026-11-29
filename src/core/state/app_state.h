@@ -7,6 +7,7 @@
 
 #include "core/api/json_value.h"
 #include "core/model/data_types.h"
+#include "core/selection/selection_types.h"
 #include "core/state/renderer_config.h"
 
 namespace robot_replay {
@@ -232,14 +233,18 @@ struct AppState {
     int right_panel_width = DEFAULT_RIGHT_PANEL_WIDTH;
     bool status_bar_visible = true;
     bool debug_panel_visible = false;
+    bool selection_panel_visible = false;
     std::vector<RendererConfigPtr> renderers;
+    SelectionState selection;
 
     // 当前视角是否已偏离本工作区保存的默认视角
     bool IsCameraModified() const {
         return !camera.Equals(default_camera);
     }
 
-    // 3. 运行时临时状态消息
+    // 3. 运行时临时状态消息与非布局持久化面板运行时配置（不计入 layout.json，也不触发未保存脏标记）
+    int64_t details_decay_ms = RendererConfig::DEFAULT_DECAY_MS;
+    int64_t images_decay_ms = RendererConfig::DEFAULT_DECAY_MS;
     std::string status_message = "";
     std::string status_level = "info";
 
@@ -271,11 +276,13 @@ struct AppState {
         root.SetField("right_panel_width", right_panel_width);
         root.SetField("status_bar_visible", status_bar_visible);
         root.SetField("debug_panel_visible", debug_panel_visible);
+        root.SetField("selection_panel_visible", selection_panel_visible);
         root.SetField("confirm_unsaved_workspace", confirm_unsaved_workspace);
         root.SetField("settings_window_open", settings_window_open);
         root.SetField("config_window_open", config_window_open);
         root.SetField("workspace_modified", workspace_modified);
         root.SetField("workspace_config", workspace_config);
+        root.SetField("selection", selection.ToJson(false));
 
         JsonValue renderer_list = JsonValue::MakeArray();
         for (const auto& r : renderers) {
@@ -285,6 +292,8 @@ struct AppState {
         }
         root.SetField("renderers", std::move(renderer_list));
 
+        root.SetField("details_decay_ms", details_decay_ms);
+        root.SetField("images_decay_ms", images_decay_ms);
         root.SetField("status_message", status_message);
         root.SetField("status_level", status_level);
         return root;

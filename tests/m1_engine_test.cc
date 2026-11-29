@@ -240,8 +240,15 @@ void TestSampleGenerationAndDualBufferOrdering() {
     controller.ExecuteCommand("playback.play");
     WaitUntilFullyEmitted(controller);
     const int64_t total_emitted_records = controller.Playback().Store().GetBounds().total_records;
-    ExpectTrue(total_emitted_records == stats.records_read,
-               "all staged records should be emitted into TimelineStore once played to end");
+    int64_t input_emitted_records = 0;
+    for (const auto& td : controller.Playback().Store().ListTopics()) {
+        if (td.topic.rfind("/input/", 0) == 0) {
+            input_emitted_records += td.record_count;
+        }
+    }
+    ExpectTrue(input_emitted_records == stats.records_read &&
+                   total_emitted_records >= stats.records_read,
+               "all staged /input/* records should be emitted into TimelineStore once played to end");
 
     // 6. 验证点云-位姿同步类型兼容性查询
     const auto compat = controller.Playback().Store().ListCompatibleSyncTopics(
@@ -292,6 +299,27 @@ void TestSampleGenerationAndDualBufferOrdering() {
                    "Pose2D track on shared topic name should expire independently");
         ExpectTrue(s3d != nullptr && !s3d->expired_by_decay && s3d->LatestRecord() != nullptr,
                    "Pose3D track on same topic name must remain valid and unaffected");
+
+        // 7b. 验证渲染器独立 Decay 窗口评估（严格向左回看过去 [t - decay, t]；decay=0 必须同毫秒精确匹配）
+        const auto snap_before = multi_store.BuildSnapshot(950);
+        ExpectTrue(snap_before.FindTopic(robot_replay::DataType::Pose3D, "POS_SHARED") == nullptr,
+                   "snapshot at 950ms must NEVER match future 1000ms record on the right side");
+        ExpectTrue(!s3d->IsExpiredAt(1000, 0),
+                   "decay_ms == 0 must show when timestamp matches exactly (1000 == 1000)");
+        ExpectTrue(s3d->IsExpiredAt(1001, 0),
+                   "decay_ms == 0 must hide when 1ms later (1001 - 1000 == 1 > 0)");
+        ExpectTrue(s3d->IsExpiredAt(999, 100),
+                   "future slice (matched_ts=1000 > query_ts=999) must never be shown even within 100ms");
+        ExpectTrue(!s3d->IsExpiredAt(1100, 100),
+                   "renderer decay_ms == 100 must remain valid at exact past boundary (1100 - 1000 == 100)");
+        ExpectTrue(s3d->IsExpiredAt(1101, 100),
+                   "renderer decay_ms == 100 must expire when age is 101ms");
+        ExpectTrue(!s3d->IsExpiredAt(snap_same_name.timestamp_ms, 50),
+                   "renderer decay_ms == 50 must remain valid at exact boundary (1050 - 1000 == 50)");
+        ExpectTrue(s3d->IsExpiredAt(snap_same_name.timestamp_ms, 49),
+                   "renderer decay_ms == 49 must expire when age is 50ms");
+        ExpectTrue(s2d->IsExpiredAt(snap_same_name.timestamp_ms, 100),
+                   "topic-level expired_by_decay flag must still take effect");
     }
 
     // 8. 验证 Stop 彻底清缓存，二次播放行为与首次完全一致
@@ -386,16 +414,26 @@ void TestSpeedAndRendererManagementCommands() {
     upd_pc_cmap.SetField("colormap", "viridis");
     upd_pc_cmap.SetField("min_value", 0.1);
     upd_pc_cmap.SetField("max_value", 2.5);
+    upd_pc_cmap.SetField("decay_ms", 250);
     const auto pc_cmap_res = controller.ExecuteCommand("renderer.update", upd_pc_cmap);
     ExpectTrue(pc_cmap_res.ok &&
                    *pc_cmap_res.data.FindField("color_mode")->AsString() == "colormap" &&
                    *pc_cmap_res.data.FindField("color_channel")->AsString() == "intensity" &&
                    *pc_cmap_res.data.FindField("colormap")->AsString() == "viridis" &&
                    std::abs(*pc_cmap_res.data.FindField("min_value")->AsDouble() - 0.1) < 1e-4 &&
-                   std::abs(*pc_cmap_res.data.FindField("max_value")->AsDouble() - 2.5) < 1e-4,
-               "renderer.update on point cloud colormap settings should succeed");
+                   std::abs(*pc_cmap_res.data.FindField("max_value")->AsDouble() - 2.5) < 1e-4 &&
+                   *pc_cmap_res.data.FindField("decay_ms")->AsInt() == 250,
+               "renderer.update on point cloud colormap and decay_ms settings should succeed");
 
-    // 测试 Pose3D 与 Pose2D 样式（arrow / ray / robot）及半径参数
+    // 验证负数 decay_ms 自动归零（0 表示仅同毫秒精确匹配）
+    robot_replay::JsonValue upd_pc_neg_decay = robot_replay::JsonValue::MakeObject();
+    upd_pc_neg_decay.SetField("id", default_cloud_id);
+    upd_pc_neg_decay.SetField("decay_ms", -50);
+    const auto pc_neg_res = controller.ExecuteCommand("renderer.update", upd_pc_neg_decay);
+    ExpectTrue(pc_neg_res.ok && *pc_neg_res.data.FindField("decay_ms")->AsInt() == 0,
+               "negative decay_ms should clamp to 0 (exact millisecond match)");
+
+    // 测试 Pose3D 与 Pose2D 样式（arrow / ray / robot）及圆柱/圆形机器人与箭头参数
     const std::string default_pose3d_id = controller.GetState().renderers[3]->id;
     robot_replay::JsonValue upd_p3d = robot_replay::JsonValue::MakeObject();
     upd_p3d.SetField("id", default_pose3d_id);
@@ -410,14 +448,52 @@ void TestSpeedAndRendererManagementCommands() {
                    std::abs(*p3d_res.data.FindField("origin_radius")->AsDouble() - 0.18) < 1e-4,
                "renderer.update on Pose3D ray style should succeed");
 
+    robot_replay::JsonValue upd_p3d_robot = robot_replay::JsonValue::MakeObject();
+    upd_p3d_robot.SetField("id", default_pose3d_id);
+    upd_p3d_robot.SetField("pose_style", "robot");
+    upd_p3d_robot.SetField("robot_color", "cyan");
+    upd_p3d_robot.SetField("robot_radius", 0.45);
+    upd_p3d_robot.SetField("robot_height", 0.8);
+    upd_p3d_robot.SetField("color_name", "red");
+    upd_p3d_robot.SetField("length", 1.4);
+    upd_p3d_robot.SetField("line_radius", 0.04);
+    upd_p3d_robot.SetField("head_ratio", 0.3);
+    upd_p3d_robot.SetField("head_radius", 0.14);
+    upd_p3d_robot.SetField("decay_ms", 400);
+    const auto p3d_robot_res = controller.ExecuteCommand("renderer.update", upd_p3d_robot);
+    ExpectTrue(p3d_robot_res.ok &&
+                   *p3d_robot_res.data.FindField("pose_style")->AsString() == "robot" &&
+                   *p3d_robot_res.data.FindField("robot_color")->AsString() == "cyan" &&
+                   std::abs(*p3d_robot_res.data.FindField("robot_radius")->AsDouble() - 0.45) < 1e-4 &&
+                   std::abs(*p3d_robot_res.data.FindField("robot_height")->AsDouble() - 0.8) < 1e-4 &&
+                   *p3d_robot_res.data.FindField("color_name")->AsString() == "red" &&
+                   std::abs(*p3d_robot_res.data.FindField("head_ratio")->AsDouble() - 0.3) < 1e-4 &&
+                   std::abs(*p3d_robot_res.data.FindField("head_radius")->AsDouble() - 0.14) < 1e-4 &&
+                   *p3d_robot_res.data.FindField("decay_ms")->AsInt() == 400,
+               "renderer.update on Pose3D robot cylinder, arrow, and decay_ms parameters should succeed");
+
     robot_replay::JsonValue add_p2d = robot_replay::JsonValue::MakeObject();
     add_p2d.SetField("kind", "pose_2d");
     add_p2d.SetField("pose_style", "robot");
+    add_p2d.SetField("robot_color", "green");
+    add_p2d.SetField("robot_radius", 0.4);
+    add_p2d.SetField("color_name", "amber");
     add_p2d.SetField("length", 1.5);
+    add_p2d.SetField("line_radius", 0.05);
+    add_p2d.SetField("head_ratio", 0.28);
+    add_p2d.SetField("head_radius", 0.15);
+    add_p2d.SetField("decay_ms", 150);
     const auto add_p2d_res = controller.ExecuteCommand("renderer.add", add_p2d);
     ExpectTrue(add_p2d_res.ok &&
-                   *add_p2d_res.data.FindField("pose_style")->AsString() == "robot",
-               "renderer.add(pose_2d) with robot style should succeed");
+                   *add_p2d_res.data.FindField("pose_style")->AsString() == "robot" &&
+                   *add_p2d_res.data.FindField("robot_color")->AsString() == "green" &&
+                   std::abs(*add_p2d_res.data.FindField("robot_radius")->AsDouble() - 0.4) < 1e-4 &&
+                   add_p2d_res.data.FindField("robot_height") == nullptr &&
+                   *add_p2d_res.data.FindField("color_name")->AsString() == "amber" &&
+                   std::abs(*add_p2d_res.data.FindField("head_ratio")->AsDouble() - 0.28) < 1e-4 &&
+                   std::abs(*add_p2d_res.data.FindField("head_radius")->AsDouble() - 0.15) < 1e-4 &&
+                   *add_p2d_res.data.FindField("decay_ms")->AsInt() == 150,
+               "renderer.add(pose_2d) with robot circle, arrow, and decay_ms parameters should succeed without height");
     const std::string p2d_id = *add_p2d_res.data.FindField("id")->AsString();
     robot_replay::JsonValue rm_p2d = robot_replay::JsonValue::MakeObject();
     rm_p2d.SetField("id", p2d_id);
@@ -445,12 +521,15 @@ void TestSpeedAndRendererManagementCommands() {
     const auto grid_json = controller.GetState().renderers.front()->ToJson();
     ExpectTrue(grid_json.FindField("grid_resolution") != nullptr &&
                    grid_json.FindField("topic") == nullptr &&
+                   grid_json.FindField("decay_ms") == nullptr &&
                    grid_json.FindField("axis_x_color") == nullptr,
                "GridRendererConfig JSON must only contain Grid-specific fields");
     ExpectTrue(default_pc_res.data.FindField("point_size") != nullptr &&
+                   default_pc_res.data.FindField("decay_ms") != nullptr &&
+                   *default_pc_res.data.FindField("decay_ms")->AsInt() == 100 &&
                    default_pc_res.data.FindField("grid_resolution") == nullptr &&
                    default_pc_res.data.FindField("axes_style") == nullptr,
-               "PointCloudRendererConfig JSON must not contain Grid or Axes fields");
+               "PointCloudRendererConfig JSON must default decay_ms to 100 and not contain Grid or Axes fields");
 
     // 再新增一个点云 -> Point Cloud(2)；删除 Point Cloud(1) 后再新增，应重新补齐占回 Point Cloud(1)
     const auto pc2_res = controller.ExecuteCommand("renderer.add", default_pc_args);
@@ -694,11 +773,12 @@ void TestPreferencesAndWorkspacePersistence() {
         ExpectTrue(add_res.ok, "add Saved Cloud");
         custom_renderer_id = *add_res.data.FindField("id")->AsString();
 
-        // 关闭该渲染器的 checkbox（enabled = false）并验证保存于渲染器自身
+        // 关闭该渲染器的 checkbox（enabled = false）并设置独立 decay_ms，验证随布局持久化
         robot_replay::JsonValue upd_pc = robot_replay::JsonValue::MakeObject();
         upd_pc.SetField("id", custom_renderer_id);
         upd_pc.SetField("enabled", false);
         upd_pc.SetField("expanded", false);
+        upd_pc.SetField("decay_ms", 350);
         ExpectTrue(c1.ExecuteCommand("renderer.update", upd_pc).ok, "update Saved Cloud");
 
         // 修改未保存提示偏好开关（默认应为 false，开启后持久化至 preferences.json）
@@ -803,8 +883,9 @@ void TestPreferencesAndWorkspacePersistence() {
                                             st.renderers.back().get());
         ExpectTrue(restored_pc != nullptr && restored_pc->name == "Saved Cloud" &&
                        !restored_pc->enabled && !restored_pc->expanded &&
-                       restored_pc->topic == "/lidar/saved",
-                   "restored renderer order, enabled checkbox, expanded and topic should match");
+                       restored_pc->topic == "/lidar/saved" &&
+                       restored_pc->decay_ms == 350,
+                   "restored renderer order, enabled checkbox, expanded, topic and decay_ms should match");
 
         // 3. 验证切换至新工作区后再切回 default，各自状态严格隔离
         robot_replay::JsonValue ws_alt = robot_replay::JsonValue::MakeObject();
@@ -1134,13 +1215,500 @@ void TestMultiFileWatermarkAlignmentAndMaxSpeed() {
     ExpectTrue(pb.loading_finished, "imbalanced multi-file dataset should finish loading");
     ExpectTrue(pb.staging_queue_records == 0 && controller.Playback().StagingQueue().Empty(),
                "PENDING QUEUE must be completely drained with zero stranded text logs");
-    ExpectTrue(controller.Playback().Store().GetBounds().total_records == stats.records_read,
-               "all records from cloud/pose/log must be emitted into TimelineStore");
+    int64_t input_records_emitted = 0;
+    for (const auto& td : controller.Playback().Store().ListTopics()) {
+        if (td.topic.rfind("/input/", 0) == 0) {
+            input_records_emitted += td.record_count;
+        }
+    }
+    ExpectTrue(input_records_emitted == stats.records_read,
+               "all /input/* records from cloud/pose/log must be emitted into TimelineStore");
     ExpectTrue(ticks <= 5,
                "budgeted MAX speed must finish 40s dataset within a few 100ms ticks (not 2 events/tick)");
 
     controller.ExecuteCommand("playback.stop");
     std::filesystem::remove_all(temp_dir, ec);
+}
+
+void TestDetailsAndImagesParsersDecayAndRuntimeState() {
+    const auto temp_dir = std::filesystem::temp_directory_path() / "robot_replay_details_images_test";
+    const auto cfg_dir = std::filesystem::temp_directory_path() / "robot_replay_details_images_cfg";
+    std::error_code ec;
+    std::filesystem::remove_all(temp_dir, ec);
+    std::filesystem::remove_all(cfg_dir, ec);
+    std::filesystem::create_directories(temp_dir / "cam_front", ec);
+    std::filesystem::create_directories(temp_dir / "cam_stereo", ec);
+
+    // 1. 写入多 Topic、变长 key-value 的 details.txt
+    {
+        std::ofstream out(temp_dir / "details.txt");
+        out << "# timestamp_ms|topic|k=v...\n";
+        out << "5000|/input/details/camera_params|fx=615.4|intrinsics=fx=615.4, fy=615.2\n";
+        out << "5000|/input/details/vehicle_state|mode=CRUISING|speed=0.75|battery=95%\n";
+        out << "5200|/input/details/vehicle_state|mode=TURNING|speed=0.60\n";
+    }
+
+    // 2. 写入单目图片目录 cam_front（含 1 个不合规干扰文件）
+    {
+        std::ofstream(temp_dir / "cam_front" / "5000_front.png") << "fake_png_1";
+        std::ofstream(temp_dir / "cam_front" / "5200_front.png") << "fake_png_2";
+        std::ofstream(temp_dir / "cam_front" / "ignored.txt") << "not_an_image";
+        std::ofstream(temp_dir / "cam_front" / "badname.png") << "missing_ts";
+    }
+
+    // 3. 写入双目图片目录 cam_stereo（5000 成对、5200 缺右图、5400 缺左图 + 干扰文件）
+    {
+        std::ofstream(temp_dir / "cam_stereo" / "5000_left.png") << "L0";
+        std::ofstream(temp_dir / "cam_stereo" / "5000_right.png") << "R0";
+        std::ofstream(temp_dir / "cam_stereo" / "5200_left.png") << "L1";
+        std::ofstream(temp_dir / "cam_stereo" / "5400_right.png") << "R2";
+        std::ofstream(temp_dir / "cam_stereo" / "junk.png") << "junk";
+    }
+
+    robot_replay::DualBufferConfig fast_cfg;
+    fast_cfg.front_window_capacity = 32;
+    fast_cfg.flush_ratio = 0.8;
+    fast_cfg.throttle_delay_ms = 0;
+
+    robot_replay::AppController controller(fast_cfg, cfg_dir);
+
+    // 验证 Details / Images 统一 Decay 默认值为 100ms，修改它们不触发 workspace_modified
+    ExpectTrue(controller.GetState().details_decay_ms == 100 &&
+                   controller.GetState().images_decay_ms == 100,
+               "Details and Images runtime decay must default to 100ms");
+    ExpectTrue(!controller.GetState().workspace_modified,
+               "fresh workspace must start clean");
+
+    robot_replay::JsonValue dec_args = robot_replay::JsonValue::MakeObject();
+    dec_args.SetField("decay_ms", 250);
+    ExpectTrue(controller.ExecuteCommand("details.set_decay_ms", dec_args).ok,
+               "details.set_decay_ms should succeed");
+    ExpectTrue(controller.ExecuteCommand("images.set_decay_ms", dec_args).ok,
+               "images.set_decay_ms should succeed");
+    ExpectTrue(controller.GetState().details_decay_ms == 250 &&
+                   controller.GetState().images_decay_ms == 250,
+               "details_decay_ms and images_decay_ms should update to 250ms");
+    ExpectTrue(!controller.GetState().workspace_modified,
+               "changing Details/Images runtime decay must NOT mark workspace_modified");
+
+    // 复位回 100ms 测试标准 Decay 语义
+    dec_args.SetField("decay_ms", 100);
+    controller.ExecuteCommand("details.set_decay_ms", dec_args);
+    controller.ExecuteCommand("images.set_decay_ms", dec_args);
+
+    // 验证 Logs 窗口内部选项（tag_filter / rainbow_colors / show_tag / follow）修改不计入布局且不标脏
+    std::string log_renderer_id;
+    for (const auto& r : controller.GetState().renderers) {
+        if (r && r->Kind() == robot_replay::RendererKind::LogView) {
+            log_renderer_id = r->id;
+            break;
+        }
+    }
+    ExpectTrue(!log_renderer_id.empty(), "default workspace should include a LogView renderer");
+    robot_replay::JsonValue log_upd = robot_replay::JsonValue::MakeObject();
+    log_upd.SetField("id", log_renderer_id);
+    log_upd.SetField("tag_filter", "ERROR");
+    log_upd.SetField("rainbow_colors", false);
+    log_upd.SetField("show_tag", false);
+    log_upd.SetField("follow", false);
+    ExpectTrue(controller.ExecuteCommand("renderer.update", log_upd).ok,
+               "updating LogView runtime display toggles should succeed");
+    ExpectTrue(!controller.GetState().workspace_modified,
+               "modifying LogView tag_filter/rainbow_colors/show_tag/follow must NOT mark workspace_modified");
+
+    // 验证新增 Details 与 Images 渲染器并持久化布局（同时验证 layout.json 不含 LogView 运行期字段）
+    robot_replay::JsonValue add_det = robot_replay::JsonValue::MakeObject();
+    add_det.SetField("kind", "details");
+    add_det.SetField("topic", "/input/details/vehicle_state");
+    const auto det_res = controller.ExecuteCommand("renderer.add", add_det);
+    ExpectTrue(det_res.ok, "renderer.add(details) should succeed");
+
+    robot_replay::JsonValue add_img = robot_replay::JsonValue::MakeObject();
+    add_img.SetField("kind", "images");
+    add_img.SetField("topic", "/input/camera/stereo");
+    const auto img_res = controller.ExecuteCommand("renderer.add", add_img);
+    ExpectTrue(img_res.ok, "renderer.add(images) should succeed");
+    ExpectTrue(controller.GetState().workspace_modified,
+               "adding Details/Images renderers in Displays must mark workspace_modified");
+    ExpectTrue(controller.ExecuteCommand("workspace.save_layout").ok, "save_layout should succeed");
+
+    // 读取落盘 layout.json 校验 LogView 绝不写入 tag_filter / follow / show_tag / rainbow_colors
+    {
+        std::ifstream in(cfg_dir / "workspaces" / "default" / "layout.json");
+        std::string layout_text((std::istreambuf_iterator<char>(in)),
+                                std::istreambuf_iterator<char>());
+        ExpectTrue(layout_text.find("tag_filter") == std::string::npos &&
+                       layout_text.find("rainbow_colors") == std::string::npos &&
+                       layout_text.find("show_tag") == std::string::npos &&
+                       layout_text.find("\"follow\"") == std::string::npos &&
+                       layout_text.find("details_decay_ms") == std::string::npos &&
+                       layout_text.find("images_decay_ms") == std::string::npos,
+                   "layout.json must exclude LogView runtime controls and Details/Images decay");
+    }
+
+    // 加载测试目录并播放，验证 3 个新解析器、双目缺图不丢弃以及 100ms Decay 语义
+    robot_replay::JsonValue dir_args = robot_replay::JsonValue::MakeObject();
+    dir_args.SetField("path", temp_dir.string());
+    ExpectTrue(controller.ExecuteCommand("data.set_directory", dir_args).ok,
+               "data.set_directory for details/images fixture");
+    robot_replay::JsonValue max_args = robot_replay::JsonValue::MakeObject();
+    max_args.SetField("speed", "MAX");
+    controller.ExecuteCommand("playback.set_speed", max_args);
+    ExpectTrue(controller.ExecuteCommand("playback.play").ok, "play details/images fixture");
+    WaitUntilFullyEmitted(controller);
+
+    const auto& store = controller.Playback().Store();
+    const auto detail_topics = store.ListTopicsByType(robot_replay::DataType::Details);
+    const auto image_topics = store.ListTopicsByType(robot_replay::DataType::Images);
+    ExpectTrue(detail_topics.size() == 2,
+               "DetailsTextParser should produce 2 distinct Details topics");
+    ExpectTrue(image_topics.size() == 2,
+               "MonoImageDirParser + StereoImageDirParser should produce 2 distinct Images topics");
+
+    // 验证 t=5000 的变长 key-value、含 '=' 的值解析、单目 1 图与双目 2 图
+    const auto snap_5000 = store.BuildSnapshot(5000);
+    const auto* cam_slice = snap_5000.FindTopic(robot_replay::DataType::Details, "/input/details/camera_params");
+    ExpectTrue(cam_slice != nullptr && !cam_slice->IsExpiredAt(5000, 100),
+               "camera_params slice should exist at t=5000");
+    if (cam_slice && cam_slice->LatestRecord()) {
+        const auto* dp = dynamic_cast<const robot_replay::DetailsPayload*>(
+            cam_slice->LatestRecord()->payload.get());
+        ExpectTrue(dp != nullptr && dp->entries.size() == 2 &&
+                       dp->entries[1].first == "intrinsics" &&
+                       dp->entries[1].second == "fx=615.4, fy=615.2",
+                   "DetailsTextParser must preserve '=' inside values and field ordering");
+    }
+
+    // 验证最新 Decay 语义（100ms）：5050ms 可见（差 50ms <= 100ms），5110ms 消失（差 110ms > 100ms）
+    const auto snap_5050 = store.BuildSnapshot(5050);
+    const auto* veh_5050 = snap_5050.FindTopic(robot_replay::DataType::Details, "/input/details/vehicle_state");
+    ExpectTrue(veh_5050 != nullptr && !veh_5050->IsExpiredAt(5050, 100),
+               "50ms after data timestamp must remain visible under 100ms decay");
+
+    const auto snap_5110 = store.BuildSnapshot(5110);
+    const auto* veh_5110 = snap_5110.FindTopic(robot_replay::DataType::Details, "/input/details/vehicle_state");
+    ExpectTrue(veh_5110 != nullptr && veh_5110->IsExpiredAt(5110, 100),
+               "110ms after data timestamp must expire under 100ms decay");
+
+    // 验证单目每帧 1 张图，双目 5000=2 张图、5200=仅 left、5400=仅 right（缺单侧不丢弃）
+    const auto* front_5000 = snap_5000.FindTopic(robot_replay::DataType::Images, "/input/camera/front");
+    ExpectTrue(front_5000 != nullptr && front_5000->LatestRecord() != nullptr,
+               "MonoImageDirParser should emit /input/camera/front at t=5000");
+    if (front_5000 && front_5000->LatestRecord()) {
+        const auto* ip = dynamic_cast<const robot_replay::ImagesPayload*>(
+            front_5000->LatestRecord()->payload.get());
+        ExpectTrue(ip != nullptr && ip->items.size() == 1 && ip->items[0].first == "front" &&
+                       ip->items[0].second.find("5000_front.png") != std::string::npos,
+                   "MonoImageDirParser must store single image path by key='front'");
+    }
+
+    const auto* stereo_5000 = snap_5000.FindTopic(robot_replay::DataType::Images, "/input/camera/stereo");
+    ExpectTrue(stereo_5000 != nullptr && stereo_5000->LatestRecord() != nullptr,
+               "StereoImageDirParser should emit paired stereo frame at t=5000");
+    if (stereo_5000 && stereo_5000->LatestRecord()) {
+        const auto* ip = dynamic_cast<const robot_replay::ImagesPayload*>(
+            stereo_5000->LatestRecord()->payload.get());
+        ExpectTrue(ip != nullptr && ip->items.size() == 2 &&
+                       ip->items[0].first == "left" && ip->items[1].first == "right",
+                   "StereoImageDirParser must pair left+right images at matching timestamp");
+    }
+
+    const auto snap_5200 = store.BuildSnapshot(5200);
+    const auto* stereo_5200 = snap_5200.FindTopic(robot_replay::DataType::Images, "/input/camera/stereo");
+    ExpectTrue(stereo_5200 != nullptr && stereo_5200->LatestRecord() != nullptr,
+               "StereoImageDirParser must NOT drop left-only frame at t=5200");
+    if (stereo_5200 && stereo_5200->LatestRecord()) {
+        const auto* ip = dynamic_cast<const robot_replay::ImagesPayload*>(
+            stereo_5200->LatestRecord()->payload.get());
+        ExpectTrue(ip != nullptr && ip->items.size() == 1 && ip->items[0].first == "left",
+                   "left-only stereo frame must retain single 'left' entry");
+    }
+
+    const auto snap_5400 = store.BuildSnapshot(5400);
+    const auto* stereo_5400 = snap_5400.FindTopic(robot_replay::DataType::Images, "/input/camera/stereo");
+    ExpectTrue(stereo_5400 != nullptr && stereo_5400->LatestRecord() != nullptr,
+               "StereoImageDirParser must NOT drop right-only frame at t=5400");
+    if (stereo_5400 && stereo_5400->LatestRecord()) {
+        const auto* ip = dynamic_cast<const robot_replay::ImagesPayload*>(
+            stereo_5400->LatestRecord()->payload.get());
+        ExpectTrue(ip != nullptr && ip->items.size() == 1 && ip->items[0].first == "right",
+                   "right-only stereo frame must retain single 'right' entry");
+    }
+
+    controller.ExecuteCommand("playback.stop");
+    std::filesystem::remove_all(temp_dir, ec);
+    std::filesystem::remove_all(cfg_dir, ec);
+}
+
+void TestPathMarkerArrayWorkspaceAndSyncPoseDecay() {
+    const std::filesystem::path temp_dir =
+        std::filesystem::temp_directory_path() / "robot_replay_path_marker_test";
+    const std::filesystem::path cfg_dir =
+        std::filesystem::temp_directory_path() / "robot_replay_path_marker_cfg";
+    std::error_code ec;
+    std::filesystem::remove_all(temp_dir, ec);
+    std::filesystem::remove_all(cfg_dir, ec);
+    std::filesystem::create_directories(temp_dir, ec);
+
+    // 1. 准备测试 pose.txt（4 帧）与 markers.txt（覆盖全部 15 种 2D/3D 图元 + 同时间戳聚合 + 多行文本）
+    {
+        std::ofstream pf(temp_dir / "pose.txt");
+        pf << "# timestamp_ms frame_id x y z yaw_rad\n";
+        pf << "6000 1 0.0 0.0 0.0 0.0\n";
+        pf << "6050 2 1.0 0.0 0.0 0.5\n";
+        pf << "6100 3 2.0 0.5 0.1 1.0\n";
+        pf << "6150 4 3.0 1.2 0.2 1.5707963\n";
+    }
+    {
+        std::ofstream mf(temp_dir / "markers.txt");
+        mf << "# markers test file\n";
+        mf << "6000 rect_2d 1.0 2.0 3.0 4.0 0.5\n";
+        mf << "6000 circle_2d -1.0 -2.0 0.8\n";
+        mf << "6000 line_2d 0.0 0.0 2.0 1.0\n";
+        mf << "6000 arrow_2d 0.0 1.0 1.5 2.5\n";
+        mf << "6000 text_2d 1.0 1.0 0.4 0.0 Line1\\nLine2 2D\n";
+        mf << "6000 triangle_2d 0 0 1 0 0.5 1\n";
+        mf << "6000 polygon_2d 0 0 2 0 2 2 1 1 0 2\n";
+        mf << "6100 sphere_3d 4.0 5.0 1.0 0.5\n";
+        mf << "6000 sphere_3d 0.0 0.0 1.0 0.6\n";
+        mf << "6000 cube_3d 1 2 3 0.5 0.6 0.7 0.1 0.2 0.3\n";
+        mf << "6000 cone_3d 0 0 0 0 0 1 0.4\n";
+        mf << "6000 cylinder_3d 1 0 0 1 0 2 0.3\n";
+        mf << "6000 line_3d 0 0 0 1 1 1\n";
+        mf << "6000 arrow_3d 0 0 0 0 2 1\n";
+        mf << "6000 text_3d 0 0 2 0.5 TopLine\\nBottomLeft3D\n";
+        mf << "6000 polygon_3d 0 0 0 1 0 0 1 1 1 0 1 1\n";
+    }
+
+    // 2. 验证 Path & MarkerArray 渲染器命令、默认 100ms Decay、参数更新与非法值拦截
+    robot_replay::AppController controller(robot_replay::DualBufferConfig{}, cfg_dir);
+
+    robot_replay::JsonValue add_path = robot_replay::JsonValue::MakeObject();
+    add_path.SetField("kind", "path");
+    const auto path_add_res = controller.ExecuteCommand("renderer.add", add_path);
+    ExpectTrue(path_add_res.ok, "renderer.add(path) should succeed");
+    const std::string path_id = *path_add_res.data.FindField("id")->AsString();
+    ExpectTrue(*path_add_res.data.FindField("decay_ms")->AsInt() == 100,
+               "Path renderer decay_ms must default to 100");
+    ExpectTrue(path_add_res.data.FindField("sync_pose_type")->AsString()->empty(),
+               "Path renderer sync_pose_type must default to empty (None)");
+
+    robot_replay::JsonValue upd_path = robot_replay::JsonValue::MakeObject();
+    upd_path.SetField("id", path_id);
+    upd_path.SetField("topic", "/sim/path/trajectory");
+    upd_path.SetField("line_width", 0.08);
+    upd_path.SetField("show_orientation", true);
+    upd_path.SetField("arrow_length", 0.6);
+    upd_path.SetField("arrow_line_radius", 0.02);
+    upd_path.SetField("arrow_head_ratio", 0.35);
+    upd_path.SetField("arrow_head_radius", 0.06);
+    upd_path.SetField("sync_pose_type", "pose_3d");
+    upd_path.SetField("sync_pose_topic", "/input/localization/pose");
+    const auto path_upd_res = controller.ExecuteCommand("renderer.update", upd_path);
+    ExpectTrue(path_upd_res.ok && *path_upd_res.data.FindField("show_orientation")->AsBool() &&
+                   std::abs(*path_upd_res.data.FindField("line_width")->AsDouble() - 0.08) < 1e-4,
+               "Path renderer update should persist orientation & line width params");
+
+    robot_replay::JsonValue add_ma = robot_replay::JsonValue::MakeObject();
+    add_ma.SetField("kind", "marker_array");
+    const auto ma_add_res = controller.ExecuteCommand("renderer.add", add_ma);
+    ExpectTrue(ma_add_res.ok, "renderer.add(marker_array) should succeed");
+    const std::string ma_id = *ma_add_res.data.FindField("id")->AsString();
+    ExpectTrue(*ma_add_res.data.FindField("decay_ms")->AsInt() == 100,
+               "MarkerArray renderer decay_ms must default to 100");
+    ExpectTrue(*ma_add_res.data.FindField("render_mode")->AsString() == "fill",
+               "MarkerArray render_mode must default to fill");
+
+    robot_replay::JsonValue bad_ma = robot_replay::JsonValue::MakeObject();
+    bad_ma.SetField("id", ma_id);
+    bad_ma.SetField("render_mode", "invalid_mode");
+    ExpectTrue(!controller.ExecuteCommand("renderer.update", bad_ma).ok,
+               "MarkerArray renderer must reject invalid render_mode");
+
+    robot_replay::JsonValue upd_ma = robot_replay::JsonValue::MakeObject();
+    upd_ma.SetField("id", ma_id);
+    upd_ma.SetField("topic", "/input/markers/all");
+    upd_ma.SetField("color_name", "amber");
+    upd_ma.SetField("alpha", 0.5);
+    upd_ma.SetField("render_mode", "wireframe");
+    upd_ma.SetField("line_width", 0.05);
+    const auto ma_upd_res = controller.ExecuteCommand("renderer.update", upd_ma);
+    ExpectTrue(ma_upd_res.ok && *ma_upd_res.data.FindField("render_mode")->AsString() == "wireframe" &&
+                   std::abs(*ma_upd_res.data.FindField("alpha")->AsDouble() - 0.5) < 1e-4,
+               "MarkerArray renderer update should persist render_mode & alpha");
+
+    // 3. 运行 DefaultWorkspace 回放：校验 Pose->完整 Path 打包 & MarkerArray 解析聚合 + 按类型分流
+    robot_replay::JsonValue dir_args = robot_replay::JsonValue::MakeObject();
+    dir_args.SetField("path", temp_dir.string());
+    ExpectTrue(controller.ExecuteCommand("data.set_directory", dir_args).ok,
+               "data.set_directory for path/marker test should succeed");
+    ExpectTrue(controller.ExecuteCommand("playback.play").ok,
+               "playback.play for path/marker test should succeed");
+
+    for (int i = 0; i < 120; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        controller.TickPlayback(50);
+        if (controller.Playback().GetState().loading_finished &&
+            controller.Playback().GetState().max_played_ts_ms >= 6150) {
+            break;
+        }
+    }
+
+    const auto& store = controller.Playback().Store();
+
+    // 校验 /input/markers/all 在 t=6000 聚合了全部 15 种图元（含多行文本解码）
+    const auto snap_6000 = store.BuildSnapshot(6000);
+    const auto* all_markers_6000 =
+        snap_6000.FindTopic(robot_replay::DataType::MarkerArray, "/input/markers/all");
+    ExpectTrue(all_markers_6000 != nullptr && all_markers_6000->LatestRecord() != nullptr,
+               "MarkerArrayTextParser must aggregate same-timestamp markers into /input/markers/all");
+    if (all_markers_6000 && all_markers_6000->LatestRecord()) {
+        const auto* ma = dynamic_cast<const robot_replay::MarkerArrayPayload*>(
+            all_markers_6000->LatestRecord()->payload.get());
+        ExpectTrue(ma != nullptr && ma->markers.size() == 15,
+                   "t=6000 /input/markers/all must contain all 15 primitive markers");
+        bool checked_text2d = false;
+        bool checked_text3d = false;
+        if (ma != nullptr) {
+            for (const auto& prim : ma->markers) {
+                if (const auto* t2 = std::get_if<robot_replay::MarkerText2D>(&prim)) {
+                    checked_text2d = (t2->text == "Line1\nLine2 2D");
+                } else if (const auto* t3 = std::get_if<robot_replay::MarkerText3D>(&prim)) {
+                    checked_text3d = (t3->text == "TopLine\nBottomLeft3D");
+                }
+            }
+        }
+        ExpectTrue(checked_text2d && checked_text3d,
+                   "MarkerArrayTextParser must decode escaped \\n multiline text for 2D & 3D text");
+    }
+
+    // 校验 DefaultWorkspace 按图元类型拆分发布到 15 个独立 /sim/markers/<type> Topic
+    const std::vector<std::string> expected_types = {
+        "rect_2d", "circle_2d", "line_2d", "arrow_2d", "text_2d", "triangle_2d", "polygon_2d",
+        "sphere_3d", "cube_3d", "cone_3d", "cylinder_3d", "line_3d", "arrow_3d", "text_3d", "polygon_3d"
+    };
+    for (const auto& type_name : expected_types) {
+        const auto* split_slice =
+            snap_6000.FindTopic(robot_replay::DataType::MarkerArray, "/sim/markers/" + type_name);
+        ExpectTrue(split_slice != nullptr && split_slice->LatestRecord() != nullptr,
+                   "DefaultWorkspace must split marker type into /sim/markers/" + type_name);
+        if (split_slice && split_slice->LatestRecord()) {
+            const auto* ma = dynamic_cast<const robot_replay::MarkerArrayPayload*>(
+                split_slice->LatestRecord()->payload.get());
+            ExpectTrue(ma != nullptr && ma->markers.size() == 1 &&
+                           robot_replay::MarkerPrimitiveTypeName(ma->markers[0]) == type_name,
+                       "split topic /sim/markers/" + type_name + " must contain matching primitive");
+        }
+    }
+
+    // 校验 DefaultWorkspace 将 Pose3D 打包为非增量完整 Path（t=6150 单帧内包含全部 4 个航点及朝向）
+    const auto snap_6150 = store.BuildSnapshot(6150);
+    const auto* path_slice =
+        snap_6150.FindTopic(robot_replay::DataType::Path, "/sim/path/trajectory");
+    ExpectTrue(path_slice != nullptr && path_slice->LatestRecord() != nullptr,
+               "DefaultWorkspace must publish packed Path to /sim/path/trajectory");
+    if (path_slice && path_slice->LatestRecord()) {
+        const auto* path_payload = dynamic_cast<const robot_replay::PathPayload*>(
+            path_slice->LatestRecord()->payload.get());
+        ExpectTrue(path_payload != nullptr && path_payload->paths.size() == 1 &&
+                       path_payload->paths[0].points.size() == 4,
+                   "t=6150 Path frame must store complete 4-point trajectory in a single payload");
+        if (path_payload && !path_payload->paths.empty() &&
+            path_payload->paths[0].points.size() == 4) {
+            const auto& last_pt = path_payload->paths[0].points.back();
+            // yaw = pi/2 => forward dir ≈ (0, 1, 0)
+            ExpectTrue(std::abs(last_pt.x - 3.0) < 1e-4 && std::abs(last_pt.y - 1.2) < 1e-4 &&
+                           std::abs(last_pt.dir_x) < 1e-3 && std::abs(last_pt.dir_y - 1.0) < 1e-3,
+                       "PathPoint must store 3D position and XYZ heading vector");
+        }
+    }
+
+    // 校验单帧 PathPayload 支持存储多条完整路径
+    {
+        robot_replay::PathPayload multi;
+        robot_replay::SinglePath p1;
+        p1.points.push_back({0, 0, 0, 1, 0, 0});
+        p1.points.push_back({1, 0, 0, 1, 0, 0});
+        robot_replay::SinglePath p2;
+        p2.points.push_back({0, 2, 0, 0, 1, 0});
+        p2.points.push_back({0, 3, 0, 0, 1, 0});
+        multi.paths.push_back(p1);
+        multi.paths.push_back(p2);
+        const auto summary = multi.SummaryToJson();
+        ExpectTrue(*summary.FindField("path_count")->AsInt() == 2 &&
+                       *summary.FindField("total_points")->AsInt() == 4,
+                   "PathPayload must support multiple complete paths in one frame");
+    }
+
+    // 4. 核心回归测试：Decay 期间位姿更新但数据未更新时，同步位姿必须锁定在数据自身时间戳对应的历史位姿
+    {
+        robot_replay::TimelineStore decay_store;
+        auto cloud_1000 = std::make_shared<robot_replay::PointCloudPayload>();
+        cloud_1000->points.push_back({1.0f, 0.0f, 0.0f, 1.0f});
+        auto cloud_1200 = std::make_shared<robot_replay::PointCloudPayload>();
+        cloud_1200->points.push_back({2.0f, 0.0f, 0.0f, 1.0f});
+
+        auto pose_1000 = std::make_shared<robot_replay::Pose3DPayload>(
+            robot_replay::Pose3DPayload::FromPositionYaw(1.0, 0.0, 0.0, 0.0));
+        auto pose_1050 = std::make_shared<robot_replay::Pose3DPayload>(
+            robot_replay::Pose3DPayload::FromPositionYaw(5.0, 0.0, 0.0, 0.0));
+        auto pose_1200 = std::make_shared<robot_replay::Pose3DPayload>(
+            robot_replay::Pose3DPayload::FromPositionYaw(9.0, 0.0, 0.0, 0.0));
+
+        decay_store.AppendRecord({"/lidar", robot_replay::DataType::PointCloud3D, 1000, 1000, cloud_1000});
+        decay_store.AppendRecord({"/lidar", robot_replay::DataType::PointCloud3D, 1200, 1200, cloud_1200});
+        decay_store.AppendRecord({"/pose", robot_replay::DataType::Pose3D, 1000, 1000, pose_1000});
+        decay_store.AppendRecord({"/pose", robot_replay::DataType::Pose3D, 1050, 1050, pose_1050});
+        decay_store.AppendRecord({"/pose", robot_replay::DataType::Pose3D, 1200, 1200, pose_1200});
+
+        // 在 t=1050 时：点云仍停留在 matched_ts=1000（处于 100ms Decay 内），位姿已更新至 t=1050 (x=5.0)
+        const auto snap_1050 = decay_store.BuildSnapshot(1050);
+        const auto* latest_pose_1050 = snap_1050.FindTopic(robot_replay::DataType::Pose3D, "/pose");
+        ExpectTrue(latest_pose_1050 != nullptr && latest_pose_1050->matched_ts_ms == 1050,
+                   "Latest pose slice at t=1050 must be at 1050ms");
+
+        const auto* cloud_slice_1050 =
+            snap_1050.FindTopic(robot_replay::DataType::PointCloud3D, "/lidar");
+        ExpectTrue(cloud_slice_1050 != nullptr && cloud_slice_1050->matched_ts_ms == 1000 &&
+                       !cloud_slice_1050->IsExpiredAt(1050, 100),
+                   "PointCloud at t=1050 must still be active within 100ms decay");
+
+        const auto* synced_for_cloud =
+            snap_1050.FindSyncedPose(robot_replay::DataType::Pose3D, "/pose", 1000);
+        ExpectTrue(synced_for_cloud != nullptr && synced_for_cloud->data_ts_ms == 1000,
+                   "During decay at t=1050, cloud(1000) must stay synced with pose(1000), not pose(1050)");
+        if (synced_for_cloud != nullptr) {
+            const auto* p = dynamic_cast<const robot_replay::Pose3DPayload*>(synced_for_cloud->payload.get());
+            ExpectTrue(p != nullptr && std::abs(p->x - 1.0) < 1e-6,
+                       "Synced pose during decay must preserve x=1.0 from t=1000");
+        }
+
+        // 到 t=1200 点云更新后，同步位姿应切换到 pose(1200) (x=9.0)
+        const auto snap_1200 = decay_store.BuildSnapshot(1200);
+        const auto* synced_1200 =
+            snap_1200.FindSyncedPose(robot_replay::DataType::Pose3D, "/pose", 1200);
+        ExpectTrue(synced_1200 != nullptr && synced_1200->data_ts_ms == 1200,
+                   "Updated cloud(1200) must sync with pose(1200)");
+
+        // 随机倒退回 t=1050 时结果必须与正向播放 100% 一致
+        const auto snap_1050_again = decay_store.BuildSnapshot(1050);
+        const auto* synced_again =
+            snap_1050_again.FindSyncedPose(robot_replay::DataType::Pose3D, "/pose", 1000);
+        ExpectTrue(synced_again != nullptr && synced_again->data_ts_ms == 1000,
+                   "Backward seek to t=1050 must deterministically resolve pose(1000)");
+
+        // 若数据时间戳早于任何位姿时间戳，绝不能错误同步到未来位姿
+        robot_replay::TimelineStore future_pose_store;
+        future_pose_store.AppendRecord({"/lidar", robot_replay::DataType::PointCloud3D, 900, 900, cloud_1000});
+        future_pose_store.AppendRecord({"/pose", robot_replay::DataType::Pose3D, 950, 950, pose_1050});
+        const auto snap_950 = future_pose_store.BuildSnapshot(950);
+        ExpectTrue(snap_950.FindSyncedPose(robot_replay::DataType::Pose3D, "/pose", 900) == nullptr,
+                   "Older data frame(900) must NOT sync to future pose(950)");
+    }
+
+    controller.ExecuteCommand("playback.stop");
+    std::filesystem::remove_all(temp_dir, ec);
+    std::filesystem::remove_all(cfg_dir, ec);
 }
 
 }  // namespace
@@ -1151,6 +1719,8 @@ int main() {
     TestPreferencesAndWorkspacePersistence();
     TestWorkspaceConfigAndSimulationPipeline();
     TestMultiFileWatermarkAlignmentAndMaxSpeed();
+    TestDetailsAndImagesParsersDecayAndRuntimeState();
+    TestPathMarkerArrayWorkspaceAndSyncPoseDecay();
 
     if (g_failed_checks > 0) {
         std::cerr << "m1_engine_test failed with " << g_failed_checks << " error(s).\n";

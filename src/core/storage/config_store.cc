@@ -251,11 +251,21 @@ bool ConfigStore::LoadWorkspace(const std::string& name, WorkspaceConfig& out_ws
     if (const auto* v = parsed->FindField("debug_panel_visible"); v && v->AsBool()) {
         out_ws.debug_panel_visible = *v->AsBool();
     }
+    if (const auto* v = parsed->FindField("selection_panel_visible"); v && v->AsBool()) {
+        out_ws.selection_panel_visible = *v->AsBool();
+    }
 
     out_ws.renderers.clear();
     if (const auto* arr = parsed->FindField("renderers"); arr && arr->AsArray()) {
         for (const auto& item : *arr->AsArray()) {
             if (RendererConfigPtr cfg = DeserializeRendererConfig(item)) {
+                // Logs 窗口内的过滤与显示开关不从 layout.json 恢复，始终使用运行期默认值
+                if (auto* log_cfg = dynamic_cast<LogViewRendererConfig*>(cfg.get())) {
+                    log_cfg->tag_filter = "All";
+                    log_cfg->rainbow_colors = true;
+                    log_cfg->show_tag = true;
+                    log_cfg->follow = true;
+                }
                 out_ws.renderers.push_back(std::move(cfg));
             }
         }
@@ -275,11 +285,12 @@ JsonValue ConfigStore::SerializeWorkspace(const WorkspaceConfig& ws) {
     root.SetField("right_panel_width", ws.right_panel_width);
     root.SetField("status_bar_visible", ws.status_bar_visible);
     root.SetField("debug_panel_visible", ws.debug_panel_visible);
+    root.SetField("selection_panel_visible", ws.selection_panel_visible);
 
     JsonValue arr = JsonValue::MakeArray();
     for (const auto& r : ws.renderers) {
         if (r) {
-            arr.PushBack(r->ToJson());
+            arr.PushBack(r->ToLayoutJson());
         }
     }
     root.SetField("renderers", std::move(arr));
@@ -384,6 +395,9 @@ WorkspaceConfig ConfigStore::CreateDefaultWorkspaceConfig() {
     pose->head_ratio = 0.25f;
     pose->head_radius = 0.12f;
     pose->origin_radius = 0.12f;
+    pose->robot_color = "blue";
+    pose->robot_radius = 0.35f;
+    pose->robot_height = 0.5f;
     ws.renderers.push_back(std::move(pose));
 
     auto log_view = std::make_shared<LogViewRendererConfig>();

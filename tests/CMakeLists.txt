@@ -36,6 +36,25 @@ endif()
 
 add_test(NAME m1_engine_test COMMAND m1_engine_test)
 
+add_executable(selection_test
+    selection_test.cc
+)
+
+target_link_libraries(selection_test
+    PRIVATE
+        robot_replay_core
+)
+
+target_compile_features(selection_test PRIVATE cxx_std_20)
+
+if(MSVC)
+    target_compile_options(selection_test PRIVATE /W4)
+else()
+    target_compile_options(selection_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_test(NAME selection_test COMMAND selection_test)
+
 add_executable(ui_menu_test
     ui_menu_test.cc
     ../src/app/log_list_model.h

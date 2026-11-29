@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <variant>
 #include <vector>
 
 #include "core/api/json_value.h"
@@ -13,7 +14,17 @@
 namespace robot_replay {
 
 // 平台支持的数据类型枚举
-enum class DataType { Unknown, PointCloud3D, Pose2D, Pose3D, TextLog };
+enum class DataType {
+    Unknown,
+    PointCloud3D,
+    Pose2D,
+    Pose3D,
+    TextLog,
+    Details,
+    Images,
+    Path,
+    MarkerArray
+};
 
 inline std::string DataTypeToString(DataType type) {
     switch (type) {
@@ -25,6 +36,14 @@ inline std::string DataTypeToString(DataType type) {
             return "pose_3d";
         case DataType::TextLog:
             return "text_log";
+        case DataType::Details:
+            return "details";
+        case DataType::Images:
+            return "images";
+        case DataType::Path:
+            return "path";
+        case DataType::MarkerArray:
+            return "marker_array";
         case DataType::Unknown:
             return "unknown";
     }
@@ -48,13 +67,31 @@ inline bool TryParseDataType(const std::string& text, DataType& out_type) {
         out_type = DataType::TextLog;
         return true;
     }
+    if (text == "details") {
+        out_type = DataType::Details;
+        return true;
+    }
+    if (text == "images") {
+        out_type = DataType::Images;
+        return true;
+    }
+    if (text == "path") {
+        out_type = DataType::Path;
+        return true;
+    }
+    if (text == "marker_array") {
+        out_type = DataType::MarkerArray;
+        return true;
+    }
     return false;
 }
 
 // 显式定义数据类型之间的位姿同步兼容关系：
-// 例如 3D 点云允许与 2D 位姿或 3D 位姿同步，后续扩展新位姿类型只需在此登记。
+// 3D 点云、路径与几何图元数组均允许与 2D 位姿或 3D 位姿同步，后续扩展新位姿类型只需在此登记。
 inline std::vector<DataType> ListSupportedSyncPoseTypes(DataType source_type) {
-    if (source_type == DataType::PointCloud3D) {
+    if (source_type == DataType::PointCloud3D ||
+        source_type == DataType::Path ||
+        source_type == DataType::MarkerArray) {
         return {DataType::Pose2D, DataType::Pose3D};
     }
     return {};
@@ -220,6 +257,340 @@ struct TextLogPayload : public DataPayload {
             }
             root.SetField("fields", std::move(extra));
         }
+        return root;
+    }
+};
+
+// Details 键值对文本载荷：
+// - 按写入顺序保存任意数量的 key-value 文本对，同一 Topic 不同时刻的键名与条数均可自由变化。
+struct DetailsPayload : public DataPayload {
+    std::vector<std::pair<std::string, std::string>> entries;
+
+    DataType Type() const override {
+        return DataType::Details;
+    }
+
+    size_t EstimateMemoryBytes() const override {
+        size_t total = sizeof(DetailsPayload);
+        for (const auto& [k, v] : entries) {
+            total += sizeof(std::pair<std::string, std::string>) + k.size() + v.size();
+        }
+        return total;
+    }
+
+    JsonValue SummaryToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("type", DataTypeToString(Type()));
+        root.SetField("entry_count", static_cast<int64_t>(entries.size()));
+        JsonValue arr = JsonValue::MakeArray();
+        for (const auto& [k, v] : entries) {
+            JsonValue kv = JsonValue::MakeObject();
+            kv.SetField("key", k);
+            kv.SetField("value", v);
+            arr.PushBack(std::move(kv));
+        }
+        root.SetField("entries", std::move(arr));
+        return root;
+    }
+};
+
+// Images 键值对图片路径载荷：
+// - 仅保存图片标签（key）与磁盘文件路径（path），不在内存中预复制图像像素，渲染时按路径按需读取。
+struct ImagesPayload : public DataPayload {
+    std::vector<std::pair<std::string, std::string>> items;
+
+    DataType Type() const override {
+        return DataType::Images;
+    }
+
+    size_t EstimateMemoryBytes() const override {
+        size_t total = sizeof(ImagesPayload);
+        for (const auto& [k, path] : items) {
+            total += sizeof(std::pair<std::string, std::string>) + k.size() + path.size();
+        }
+        return total;
+    }
+
+    JsonValue SummaryToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("type", DataTypeToString(Type()));
+        root.SetField("image_count", static_cast<int64_t>(items.size()));
+        JsonValue arr = JsonValue::MakeArray();
+        for (const auto& [k, path] : items) {
+            JsonValue kv = JsonValue::MakeObject();
+            kv.SetField("key", k);
+            kv.SetField("path", path);
+            arr.PushBack(std::move(kv));
+        }
+        root.SetField("items", std::move(arr));
+        return root;
+    }
+};
+
+// 路径航点：统一采用 3D 坐标（2D 时 z=0）并携带 XYZ 方向向量（非四元数；零向量表示无朝向）
+struct PathPoint {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double dir_x = 0.0;
+    double dir_y = 0.0;
+    double dir_z = 0.0;
+};
+
+// 单条完整路径
+struct SinglePath {
+    std::vector<PathPoint> points;
+};
+
+// 多路径载荷（非增量式：每一帧均完整保存当前时刻的一条或多条路径）
+struct PathPayload : public DataPayload {
+    std::vector<SinglePath> paths;
+
+    DataType Type() const override {
+        return DataType::Path;
+    }
+
+    size_t EstimateMemoryBytes() const override {
+        size_t total = sizeof(PathPayload) + paths.size() * sizeof(SinglePath);
+        for (const auto& path : paths) {
+            total += path.points.size() * sizeof(PathPoint);
+        }
+        return total;
+    }
+
+    JsonValue SummaryToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("type", DataTypeToString(Type()));
+        root.SetField("path_count", static_cast<int64_t>(paths.size()));
+        int64_t total_points = 0;
+        for (const auto& path : paths) {
+            total_points += static_cast<int64_t>(path.points.size());
+        }
+        root.SetField("total_points", total_points);
+        return root;
+    }
+};
+
+// -------------------- MarkerArray 通用几何图元定义（std::variant 数组） --------------------
+
+struct MarkerPoint2d {
+    double x = 0.0;
+    double y = 0.0;
+};
+
+struct MarkerPoint3d {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+};
+
+// 2D 基础图元（均绘制在 z = 0 平面上）
+struct MarkerRect2D {
+    double x = 0.0;
+    double y = 0.0;
+    double width = 1.0;
+    double height = 1.0;
+    double yaw_rad = 0.0;
+};
+
+struct MarkerCircle2D {
+    double x = 0.0;
+    double y = 0.0;
+    double radius = 0.5;
+};
+
+struct MarkerLine2D {
+    double x0 = 0.0;
+    double y0 = 0.0;
+    double x1 = 1.0;
+    double y1 = 0.0;
+};
+
+struct MarkerArrow2D {
+    double x0 = 0.0;
+    double y0 = 0.0;
+    double x1 = 1.0;
+    double y1 = 0.0;
+};
+
+// 2D 地面文本（固定写在 z = 0 地面；基准点 (x, y) 为单行首行/多行最后一行左下角）
+struct MarkerText2D {
+    double x = 0.0;
+    double y = 0.0;
+    double height = 0.4;   // 单行文字高度（米）
+    double yaw_rad = 0.0;  // 地面平面内文字基线旋转角（弧度）
+    std::string text;
+};
+
+struct MarkerTriangle2D {
+    double x0 = 0.0;
+    double y0 = 0.0;
+    double x1 = 1.0;
+    double y1 = 0.0;
+    double x2 = 0.0;
+    double y2 = 1.0;
+};
+
+struct MarkerPolygon2D {
+    std::vector<MarkerPoint2d> vertices;
+};
+
+// 3D 基础图元
+struct MarkerSphere3D {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double radius = 0.5;
+};
+
+struct MarkerCube3D {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double size_x = 1.0;
+    double size_y = 1.0;
+    double size_z = 1.0;
+    double roll_rad = 0.0;
+    double pitch_rad = 0.0;
+    double yaw_rad = 0.0;
+};
+
+struct MarkerCone3D {
+    double x0 = 0.0;
+    double y0 = 0.0;
+    double z0 = 0.0;       // 底面圆心
+    double x1 = 0.0;
+    double y1 = 0.0;
+    double z1 = 1.0;       // 锥尖顶点
+    double base_radius = 0.5;
+};
+
+struct MarkerCylinder3D {
+    double x0 = 0.0;
+    double y0 = 0.0;
+    double z0 = 0.0;       // 起点端面圆心
+    double x1 = 0.0;
+    double y1 = 0.0;
+    double z1 = 1.0;       // 终点端面圆心
+    double radius = 0.5;
+};
+
+struct MarkerLine3D {
+    double x0 = 0.0;
+    double y0 = 0.0;
+    double z0 = 0.0;
+    double x1 = 1.0;
+    double y1 = 0.0;
+    double z1 = 0.0;
+};
+
+struct MarkerArrow3D {
+    double x0 = 0.0;
+    double y0 = 0.0;
+    double z0 = 0.0;
+    double x1 = 1.0;
+    double y1 = 0.0;
+    double z1 = 0.0;
+};
+
+// 3D 空间文本（始终朝向相机；基准点 (x, y, z) 为单行首行/多行最后一行左下角）
+struct MarkerText3D {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+    double height = 0.4;   // 单行文字高度（米）
+    std::string text;
+};
+
+struct MarkerPolygon3D {
+    std::vector<MarkerPoint3d> vertices;
+};
+
+using MarkerPrimitive = std::variant<
+    MarkerRect2D,
+    MarkerCircle2D,
+    MarkerLine2D,
+    MarkerArrow2D,
+    MarkerText2D,
+    MarkerTriangle2D,
+    MarkerPolygon2D,
+    MarkerSphere3D,
+    MarkerCube3D,
+    MarkerCone3D,
+    MarkerCylinder3D,
+    MarkerLine3D,
+    MarkerArrow3D,
+    MarkerText3D,
+    MarkerPolygon3D>;
+
+// 返回几何图元的规范类型名称（用于摘要展示与 Workspace 按类型分流 Topic 命名）
+inline std::string MarkerPrimitiveTypeName(const MarkerPrimitive& primitive) {
+    return std::visit(
+        [](const auto& m) -> std::string {
+            using T = std::decay_t<decltype(m)>;
+            if constexpr (std::is_same_v<T, MarkerRect2D>) return "rect_2d";
+            if constexpr (std::is_same_v<T, MarkerCircle2D>) return "circle_2d";
+            if constexpr (std::is_same_v<T, MarkerLine2D>) return "line_2d";
+            if constexpr (std::is_same_v<T, MarkerArrow2D>) return "arrow_2d";
+            if constexpr (std::is_same_v<T, MarkerText2D>) return "text_2d";
+            if constexpr (std::is_same_v<T, MarkerTriangle2D>) return "triangle_2d";
+            if constexpr (std::is_same_v<T, MarkerPolygon2D>) return "polygon_2d";
+            if constexpr (std::is_same_v<T, MarkerSphere3D>) return "sphere_3d";
+            if constexpr (std::is_same_v<T, MarkerCube3D>) return "cube_3d";
+            if constexpr (std::is_same_v<T, MarkerCone3D>) return "cone_3d";
+            if constexpr (std::is_same_v<T, MarkerCylinder3D>) return "cylinder_3d";
+            if constexpr (std::is_same_v<T, MarkerLine3D>) return "line_3d";
+            if constexpr (std::is_same_v<T, MarkerArrow3D>) return "arrow_3d";
+            if constexpr (std::is_same_v<T, MarkerText3D>) return "text_3d";
+            if constexpr (std::is_same_v<T, MarkerPolygon3D>) return "polygon_3d";
+            return "unknown";
+        },
+        primitive
+    );
+}
+
+// 通用几何图元数组载荷：支持在同一个数组中混合存放任意数量、不同类型的 2D/3D 图元
+struct MarkerArrayPayload : public DataPayload {
+    std::vector<MarkerPrimitive> markers;
+
+    DataType Type() const override {
+        return DataType::MarkerArray;
+    }
+
+    size_t EstimateMemoryBytes() const override {
+        size_t total = sizeof(MarkerArrayPayload) + markers.size() * sizeof(MarkerPrimitive);
+        for (const auto& primitive : markers) {
+            std::visit(
+                [&total](const auto& m) {
+                    using T = std::decay_t<decltype(m)>;
+                    if constexpr (std::is_same_v<T, MarkerText2D> ||
+                                  std::is_same_v<T, MarkerText3D>) {
+                        total += m.text.size();
+                    } else if constexpr (std::is_same_v<T, MarkerPolygon2D>) {
+                        total += m.vertices.size() * sizeof(MarkerPoint2d);
+                    } else if constexpr (std::is_same_v<T, MarkerPolygon3D>) {
+                        total += m.vertices.size() * sizeof(MarkerPoint3d);
+                    }
+                },
+                primitive
+            );
+        }
+        return total;
+    }
+
+    JsonValue SummaryToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("type", DataTypeToString(Type()));
+        root.SetField("marker_count", static_cast<int64_t>(markers.size()));
+        std::map<std::string, int64_t> counts;
+        for (const auto& primitive : markers) {
+            ++counts[MarkerPrimitiveTypeName(primitive)];
+        }
+        JsonValue breakdown = JsonValue::MakeObject();
+        for (const auto& [name, count] : counts) {
+            breakdown.SetField(name, count);
+        }
+        root.SetField("by_type", std::move(breakdown));
         return root;
     }
 };

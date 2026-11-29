@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <set>
 
 namespace robot_replay {
 
@@ -231,7 +232,77 @@ WorldSnapshot TimelineStore::BuildSnapshot(int64_t timestamp_ms) const {
         snapshot.topics.emplace(key, std::move(slice));
     }
 
+    // 收集所有支持位姿同步且未过期的数据帧的 matched_ts_ms，为每个位姿轨道精确预解析 <= matched_ts_ms 的历史同步位姿
+    std::set<int64_t> sync_target_timestamps;
+    for (const auto& [key, slice] : snapshot.topics) {
+        if (!slice.expired_by_decay && !ListSupportedSyncPoseTypes(key.first).empty()) {
+            sync_target_timestamps.insert(slice.matched_ts_ms);
+        }
+    }
+
+    snapshot.has_resolved_sync_poses = true;
+    if (!sync_target_timestamps.empty()) {
+        for (const auto& [key, bucket] : buckets_) {
+            if ((key.first != DataType::Pose2D && key.first != DataType::Pose3D) ||
+                bucket.records.empty()) {
+                continue;
+            }
+            for (int64_t target_ts : sync_target_timestamps) {
+                const auto upper = std::upper_bound(
+                    bucket.records.begin(),
+                    bucket.records.end(),
+                    target_ts,
+                    [](int64_t ts, const DataRecord& item) {
+                        return ts < item.data_ts_ms;
+                    }
+                );
+                if (upper == bucket.records.begin()) {
+                    continue;
+                }
+                const auto last_it = upper - 1;
+                if (bucket.desc.decay_window_ms > 0 &&
+                    (target_ts - last_it->data_ts_ms) > bucket.desc.decay_window_ms) {
+                    continue;
+                }
+                snapshot.sync_poses_by_ts.emplace(
+                    SyncPoseLookupKey{key.first, key.second, target_ts},
+                    *last_it
+                );
+            }
+        }
+    }
+
     return snapshot;
+}
+
+std::optional<DataRecord> TimelineStore::FindLatestRecordAtOrBefore(
+    DataType data_type,
+    const std::string& topic,
+    int64_t target_ts_ms) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = buckets_.find(TopicKey{data_type, topic});
+    if (it == buckets_.end() || it->second.records.empty()) {
+        return std::nullopt;
+    }
+
+    const auto& bucket = it->second;
+    const auto upper = std::upper_bound(
+        bucket.records.begin(),
+        bucket.records.end(),
+        target_ts_ms,
+        [](int64_t ts, const DataRecord& item) {
+            return ts < item.data_ts_ms;
+        }
+    );
+    if (upper == bucket.records.begin()) {
+        return std::nullopt;
+    }
+    const auto last_it = upper - 1;
+    if (bucket.desc.decay_window_ms > 0 &&
+        (target_ts_ms - last_it->data_ts_ms) > bucket.desc.decay_window_ms) {
+        return std::nullopt;
+    }
+    return *last_it;
 }
 
 std::vector<DataRecord> TimelineStore::QueryLogsUpTo(const std::string& topic,

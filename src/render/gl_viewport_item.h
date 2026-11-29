@@ -6,8 +6,10 @@
 
 #include <QPointF>
 #include <QQuickFramebufferObject>
+#include <QRectF>
 
 #include "core/model/snapshot.h"
+#include "core/selection/selection_types.h"
 #include "core/state/app_state.h"
 
 namespace robot_replay {
@@ -17,6 +19,7 @@ struct ViewportSceneData {
     WorldSnapshot snapshot;
     std::vector<RendererConfigPtr> renderers;
     CoordFrame coord_frame = CoordFrame::Map;
+    SelectionHighlightSnapshot selection_highlight;
 };
 
 // 嵌入在 QML 中的独立 OpenGL 3.3 Core 渲染视口。
@@ -35,6 +38,10 @@ class GlViewportItem : public QQuickFramebufferObject {
     Q_PROPERTY(double targetY READ TargetY WRITE SetTargetY NOTIFY cameraViewChanged)
     Q_PROPERTY(double targetZ READ TargetZ WRITE SetTargetZ NOTIFY cameraViewChanged)
     Q_PROPERTY(QString viewMode READ ViewMode WRITE SetViewMode NOTIFY cameraViewChanged)
+    Q_PROPERTY(bool selectToolActive READ SelectToolActive WRITE SetSelectToolActive NOTIFY selectionToolChanged)
+    Q_PROPERTY(bool hasSelection READ HasSelection WRITE SetHasSelection NOTIFY selectionToolChanged)
+    Q_PROPERTY(bool selectionDragging READ SelectionDragging NOTIFY selectionOverlayChanged)
+    Q_PROPERTY(QRectF selectionRect READ SelectionRect NOTIFY selectionOverlayChanged)
 
 public:
     using SceneProvider = std::function<ViewportSceneData()>;
@@ -79,6 +86,15 @@ public:
     QString ViewMode() const { return QString::fromStdString(CameraViewModeToString(camera_.view_mode)); }
     void SetViewMode(const QString& mode);
 
+    bool SelectToolActive() const { return select_tool_active_; }
+    void SetSelectToolActive(bool active);
+
+    bool HasSelection() const { return has_selection_; }
+    void SetHasSelection(bool has_selection);
+
+    bool SelectionDragging() const { return selection_dragging_; }
+    QRectF SelectionRect() const { return selection_rect_; }
+
     CameraState GetCameraSnapshot() const { return camera_; }
     ViewportConfig GetViewportConfigSnapshot() const { return viewport_config_; }
     ViewportSceneData FetchSceneData() const;
@@ -87,12 +103,21 @@ signals:
     void renderConfigChanged();
     void sceneRevisionChanged();
     void cameraViewChanged();
+    void selectionToolChanged();
+    void selectionOverlayChanged();
     void cameraInteractionRequested(double yaw_deg,
                                     double pitch_deg,
                                     double distance,
                                     double target_x,
                                     double target_y,
                                     double target_z);
+    void boxSelectionCommitted(double x0,
+                               double y0,
+                               double x1,
+                               double y1,
+                               double viewport_width,
+                               double viewport_height);
+    void clearSelectionRequested();
 
 protected:
     void mousePressEvent(QMouseEvent* event) override;
@@ -104,14 +129,21 @@ private:
     enum class DragMode {
         None,
         Orbit,
-        Pan
+        Pan,
+        BoxSelect
     };
 
     CameraState camera_;
     ViewportConfig viewport_config_;
     int scene_revision_ = 0;
+    bool select_tool_active_ = false;
+    bool has_selection_ = false;
+    bool selection_dragging_ = false;
+    bool drag_moved_ = false;
     DragMode drag_mode_ = DragMode::None;
+    QPointF press_mouse_pos_;
     QPointF last_mouse_pos_;
+    QRectF selection_rect_;
 };
 
 }  // namespace robot_replay

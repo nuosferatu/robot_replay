@@ -63,9 +63,11 @@ void BringAllWindowsToFront(QWindow* main_window);
 // 将指定窗口激活并拉到最前面（若已最小化则自动恢复）
 void ActivateNativeWindow(QWindow* window);
 
-// 对指定窗口执行系统原生最小化、缩放（最大化）与全屏切换
+// 对指定窗口执行系统原生最小化、最大化/还原切换、强制还原与全屏切换
 void MinimizeNativeWindow(QWindow* window);
 void ToggleZoomNativeWindow(QWindow* window);
+void RestoreNativeWindow(QWindow* window);
+bool IsNativeWindowMaximized(QWindow* window);
 void ToggleFullScreenNativeWindow(QWindow* window);
 
 // 动态切换应用图标的显示风格（rounded_rect=true 为圆角矩形底板，false 为无边界悬浮）

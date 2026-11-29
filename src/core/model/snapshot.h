@@ -1,6 +1,7 @@
 #ifndef ROBOT_REPLAY_CORE_MODEL_SNAPSHOT_H_
 #define ROBOT_REPLAY_CORE_MODEL_SNAPSHOT_H_
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -14,6 +15,23 @@ namespace robot_replay {
 
 // 轨道复合索引键：由数据类型与 Topic 共同确定，允许不同数据类型使用相同的 Topic 名称而不冲突
 using TopicKey = std::pair<DataType, std::string>;
+
+// 历史同步位姿索引键：由同步位姿类型、Topic 与数据帧自身时间戳共同确定
+struct SyncPoseLookupKey {
+    DataType pose_type = DataType::Unknown;
+    std::string pose_topic;
+    int64_t target_ts_ms = 0;
+
+    bool operator<(const SyncPoseLookupKey& other) const {
+        if (pose_type != other.pose_type) {
+            return pose_type < other.pose_type;
+        }
+        if (pose_topic != other.pose_topic) {
+            return pose_topic < other.pose_topic;
+        }
+        return target_ts_ms < other.target_ts_ms;
+    }
+};
 
 // 某个轨道（data_type + topic）在指定时刻 t 命中的轻量切片视图（同毫秒允许存在多条记录）
 struct TopicSlice {
@@ -29,6 +47,21 @@ struct TopicSlice {
             return nullptr;
         }
         return &records_at_ts.back();
+    }
+
+    // 判断该切片在给定查询时刻与渲染器独立 Decay 窗口下是否已过期：
+    // - 严格以 query_ts_ms 为基准向左回看过去窗口 [query_ts_ms - decay_ms, query_ts_ms]，绝不显示未来数据；
+    // - decay_ms == 0 时要求 matched_ts_ms == query_ts_ms（差 1ms 即隐藏）；
+    // - decay_ms > 0 时要求 (query_ts_ms - matched_ts_ms) <= decay_ms，超时无新帧则隐藏。
+    bool IsExpiredAt(int64_t query_ts_ms, int64_t renderer_decay_ms) const {
+        if (expired_by_decay) {
+            return true;
+        }
+        if (matched_ts_ms > query_ts_ms) {
+            return true;
+        }
+        const int64_t clamped_decay = std::max<int64_t>(0, renderer_decay_ms);
+        return (query_ts_ms - matched_ts_ms) > clamped_decay;
     }
 
     JsonValue ToJson() const {
@@ -49,7 +82,12 @@ struct TopicSlice {
 struct WorldSnapshot {
     int64_t timestamp_ms = 0;
     bool valid = false;
+    bool has_resolved_sync_poses = false;
     std::map<TopicKey, TopicSlice> topics;
+    // 按数据帧自身时间戳 matched_ts_ms 预解析的历史同步位姿表：
+    // 确保 Decay 期间数据未更新、位姿继续推进时，该数据帧仍严格绑定其自身时间戳对应的历史位姿，
+    // 无论正向播放、倒退、随机 Seek 还是框选拾取结果 100% 一致。
+    std::map<SyncPoseLookupKey, DataRecord> sync_poses_by_ts;
 
     // 按 (data_type, topic) 精确查找轨道切片
     const TopicSlice* FindTopic(DataType data_type, const std::string& topic_name) const {
@@ -58,6 +96,26 @@ struct WorldSnapshot {
             return nullptr;
         }
         return &it->second;
+    }
+
+    // 查找与指定数据帧时间戳 data_ts_ms 同步的位姿记录（严格回看 <= data_ts_ms，避免 Decay 期间随最新位姿漂移）
+    const DataRecord* FindSyncedPose(DataType pose_type,
+                                     const std::string& pose_topic,
+                                     int64_t data_ts_ms) const {
+        const auto it = sync_poses_by_ts.find(SyncPoseLookupKey{pose_type, pose_topic, data_ts_ms});
+        if (it != sync_poses_by_ts.end()) {
+            return &it->second;
+        }
+        if (has_resolved_sync_poses) {
+            return nullptr;
+        }
+        // 兼容手动构造 WorldSnapshot 的轻量单元测试：仅当位姿时间戳 <= 数据时间戳时回退使用
+        const TopicSlice* pose_slice = FindTopic(pose_type, pose_topic);
+        if (pose_slice != nullptr && !pose_slice->expired_by_decay &&
+            pose_slice->matched_ts_ms <= data_ts_ms) {
+            return pose_slice->LatestRecord();
+        }
+        return nullptr;
     }
 
     JsonValue ToJson() const {

@@ -56,6 +56,22 @@ inline QVector3D ComputeCameraUp(const CameraState& camera) {
     return QVector3D(0.0f, 0.0f, 1.0f);
 }
 
+// 计算当前相机的屏幕右方向与屏幕上方单位向量（用于 3D 朝向相机文本等 Billboard 渲染）
+inline void ComputeCameraBasis(const CameraState& camera,
+                               QVector3D& out_right,
+                               QVector3D& out_up) {
+    const QVector3D eye = ComputeCameraEye(camera);
+    const QVector3D target(
+        static_cast<float>(camera.target_x),
+        static_cast<float>(camera.target_y),
+        static_cast<float>(camera.target_z)
+    );
+    const QVector3D world_up = ComputeCameraUp(camera);
+    const QVector3D forward = (target - eye).normalized();
+    out_right = QVector3D::crossProduct(forward, world_up).normalized();
+    out_up = QVector3D::crossProduct(out_right, forward).normalized();
+}
+
 inline QMatrix4x4 ComputeViewProjectionMatrix(const CameraState& camera,
                                               float viewport_width,
                                               float viewport_height) {

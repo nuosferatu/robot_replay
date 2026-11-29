@@ -29,6 +29,12 @@ set_source_files_properties(components/AppPopupMenu.qml
 set_source_files_properties(components/AppMenuBar.qml
     PROPERTIES QT_RESOURCE_ALIAS "AppMenuBar.qml"
 )
+set_source_files_properties(components/AppTitleBar.qml
+    PROPERTIES QT_RESOURCE_ALIAS "AppTitleBar.qml"
+)
+set_source_files_properties(components/AppWindowFrame.qml
+    PROPERTIES QT_RESOURCE_ALIAS "AppWindowFrame.qml"
+)
 set_source_files_properties(components/AppSpeedController.qml
     PROPERTIES QT_RESOURCE_ALIAS "AppSpeedController.qml"
 )
@@ -43,6 +49,15 @@ set_source_files_properties(components/AppPanel.qml
 )
 set_source_files_properties(components/LogPanelView.qml
     PROPERTIES QT_RESOURCE_ALIAS "LogPanelView.qml"
+)
+set_source_files_properties(components/DetailsPanelView.qml
+    PROPERTIES QT_RESOURCE_ALIAS "DetailsPanelView.qml"
+)
+set_source_files_properties(components/ImagesPanelView.qml
+    PROPERTIES QT_RESOURCE_ALIAS "ImagesPanelView.qml"
+)
+set_source_files_properties(components/SelectionPanelView.qml
+    PROPERTIES QT_RESOURCE_ALIAS "SelectionPanelView.qml"
 )
 set_source_files_properties(components/UiDebugOverlay.qml
     PROPERTIES QT_RESOURCE_ALIAS "UiDebugOverlay.qml"
@@ -85,11 +100,16 @@ qt_add_qml_module(robot_replay_ui
         components/AppDropdown.qml
         components/AppPopupMenu.qml
         components/AppMenuBar.qml
+        components/AppTitleBar.qml
+        components/AppWindowFrame.qml
         components/AppSpeedController.qml
         components/AppTimelineSlider.qml
         components/AppStatusStrip.qml
         components/AppPanel.qml
         components/LogPanelView.qml
+        components/DetailsPanelView.qml
+        components/ImagesPanelView.qml
+        components/SelectionPanelView.qml
         components/UiDebugOverlay.qml
         components/AppTooltipLayer.qml
         components/AppTooltipArea.qml
@@ -117,6 +137,8 @@ qt_add_resources(robot_replay_ui "ui_icons"
         "${CMAKE_SOURCE_DIR}/assets/icons/inside.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/locate.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/max_speed.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/maximize.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/minimize.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/minus.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/next.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/outside.png"
@@ -125,6 +147,7 @@ qt_add_resources(robot_replay_ui "ui_icons"
         "${CMAKE_SOURCE_DIR}/assets/icons/plus.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/previous.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/remove.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/restore.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/robot-replay.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/stop.png"
 )

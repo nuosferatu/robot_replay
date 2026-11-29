@@ -73,6 +73,7 @@ QtObject {
     readonly property int spacingLg: 14
     readonly property int controlHeight: 24
     readonly property int toolbarHeight: 34
-    readonly property int panelHeaderHeight: 24
+    readonly property int titleBarHeight: 28
+    readonly property int panelHeaderHeight: 28
     readonly property int statusBarHeight: 22
 }

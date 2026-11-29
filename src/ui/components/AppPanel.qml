@@ -3,10 +3,11 @@ import QtQuick.Window
 import RobotReplay
 import RobotReplay.App 1.0
 
-// 统一可停靠/可弹出侧边栏基础组件（LAYERS、LOGS、DEBUG & PROBE 共用）：
-// - 停靠态：直角、1px 硬分隔线、居中标题，右上角内置“独立窗口弹出”与“关闭”按钮；
-// - 独立窗口态：点击弹出按钮后将内容平滑迁移至非模态系统标题栏独立窗口（含最小化/最大化/关闭按钮），
-//   关闭独立窗口时发出 closeRequested 并自动复位 detached=false，下次从 View 菜单重新打开即恢复停靠。
+// 统一可停靠/可弹出侧边栏基础组件（Displays、Logs、Debug 共用）：
+// - 停靠态与独立浮动态共用完全一致的统一自绘标题栏（AppTitleBar，28px、居中加粗标题、本体无悬浮高亮）：
+//   * 停靠态：最左侧为 Float Window（outside）按钮，最右侧为 Close 按钮，右键菜单仅含 Float Window / Close（无状态栏开关）；
+//   * 浮动态：无边框直角窗 + 1px 外框（AppWindowFrame），最左侧为 Dock Window（inside）按钮，
+//     最右侧为 Minimize / Maximize / Close 按钮，右键标题栏菜单含 Dock Window / Status Bar（勾选）/ Minimize / Maximize / Close。
 Rectangle {
     id: root
 
@@ -104,65 +105,32 @@ Rectangle {
     Column {
         anchors.fill: parent
 
-        Rectangle {
+        AppTitleBar {
             id: headerBar
             objectName: "panelHeaderBar"
             width: parent.width
-            height: Theme.panelHeaderHeight
             visible: root.title.length > 0
-            color: headerMouse.containsMouse ? Theme.bgHover : Theme.bgHeader
+            barHeight: Theme.panelHeaderHeight
+            title: root.title
+            targetWindow: null
+            showFloat: root.detachable
+            showDock: false
+            showMinimize: false
+            showMaximize: false
+            showClose: root.closable
+            headerStatusHint: root.headerStatusHint
 
-            onVisibleChanged: {
-                if (!visible) {
-                    TooltipBus.clearStatusHintFor(headerBar)
-                }
-            }
-
-            // 严格水平居中的面板小标题（仅首字母大写；右键弹出 Hide / Float Window 快捷菜单）
-            Text {
-                anchors.centerIn: parent
-                width: Math.max(0, parent.width - Theme.spacingMd * 2)
-                horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideRight
-                text: root.title
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSizeXs
-                font.weight: Font.DemiBold
-                font.letterSpacing: 0.2
-                color: Theme.textSecondary
-            }
-
-            MouseArea {
-                id: headerMouse
-                objectName: "panelHeaderMouseArea"
-                anchors.fill: parent
-                hoverEnabled: true
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-
-                onContainsMouseChanged: {
-                    TooltipBus.setStatusHint(headerBar, containsMouse, root.headerStatusHint)
-                }
-                onPressed: TooltipBus.hideAll()
-                onClicked: function(mouse) {
-                    if (mouse.button === Qt.RightButton) {
-                        root.headerContextMenuRequested(headerBar, mouse.x, mouse.y)
-                    }
-                }
-            }
-
-            Rectangle {
-                anchors.bottom: parent.bottom
-                anchors.left: parent.left
-                anchors.right: parent.right
-                height: 1
-                color: Theme.borderSubtle
+            onFloatRequested: root.floatToWindow()
+            onCloseRequested: root.closeRequested()
+            onContextMenuRequested: function(anchorItem, localX, localY) {
+                root.headerContextMenuRequested(anchorItem, localX, localY)
             }
         }
 
         Item {
             id: dockedBody
             width: parent.width
-            height: parent.height - (root.title.length > 0 ? Theme.panelHeaderHeight : 0)
+            height: parent.height - (root.title.length > 0 ? headerBar.height : 0)
         }
     }
 
@@ -173,7 +141,7 @@ Rectangle {
         anchors.fill: parent
     }
 
-    // 非模态独立系统标题栏窗口（含最小化、最大化与系统关闭按钮）
+    // 非模态独立无边框直角窗口（统一 1px 外框 + 自绘标题栏：仅含 Dock 与 Close 按钮）
     Window {
         id: detachedWindow
         objectName: root.objectName.length > 0 ? (root.objectName + "DetachedWindow") : "panelDetachedWindow"
@@ -198,7 +166,7 @@ Rectangle {
         title: root.windowTitle.length > 0 ? root.windowTitle : root.title
         color: Theme.bgSurface
         modality: Qt.NonModal
-        flags: Qt.Window | Qt.WindowTitleHint | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint
+        flags: Qt.Window | Qt.FramelessWindowHint
         visible: root.panelVisible && root.detached
 
         function closeHostedPopup() {
@@ -210,6 +178,7 @@ Rectangle {
         }
 
         function openHostedPopup(tag, anchorItem, items, callback, multiSelect, minWidth, deletable, deleteCallback) {
+            detachedWindowFrame.closeContextMenu()
             if (popupOpen && activePopupTag === tag) {
                 closeHostedPopup()
                 return
@@ -241,6 +210,7 @@ Rectangle {
         }
 
         function openHostedContextMenu(tag, anchorItem, localX, localY, items, callback, menuWidth) {
+            detachedWindowFrame.closeContextMenu()
             const pt = anchorItem.mapToItem(detachedPopupOverlay, localX, localY)
             const w = menuWidth || 136
             const actualHeight = items.length > 0 ? Math.min(260, items.length * 24 + 4) : 4
@@ -260,12 +230,14 @@ Rectangle {
         onVisibleChanged: {
             TooltipBus.hideAll()
             TooltipBus.clearStatusHintForRoot(detachedWindow.contentItem)
+            detachedWindowFrame.closeContextMenu()
             if (visible) {
                 closeHostedPopup()
                 AppViewModel.configureWindow(detachedWindow, false)
                 AppViewModel.registerFloatingWindowTitlebarMenu(detachedWindow, root)
             } else {
                 closeHostedPopup()
+                AppViewModel.restoreWindow(detachedWindow)
                 AppViewModel.unregisterWindowTitlebarMenu(detachedWindow)
             }
         }
@@ -274,6 +246,7 @@ Rectangle {
             void closeEvent
             TooltipBus.hideAll()
             TooltipBus.clearStatusHintForRoot(detachedWindow.contentItem)
+            detachedWindowFrame.closeContextMenu()
             closeHostedPopup()
             if (root.detached) {
                 root.detached = false
@@ -281,56 +254,98 @@ Rectangle {
             }
         }
 
-        Item {
-            id: detachedBody
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: detachedStatusBar.visible ? detachedStatusBar.top : parent.bottom
-            property var hostedWindowRef: detachedWindow
-        }
+        AppWindowFrame {
+            id: detachedWindowFrame
+            objectName: "detachedWindowFrame"
+            anchors.fill: parent
+            targetWindow: detachedWindow
+            title: detachedWindow.title
+            backgroundColor: Theme.bgSurface
+            resizable: true
+            showFloat: false
+            showDock: true
+            showMinimize: true
+            showMaximize: true
+            showClose: true
+            titleBarContextMenuItems: [
+                { id: "dock", label: "Dock Window" },
+                { type: "separator" },
+                { id: "toggle_status_bar", label: "Status Bar", checked: root.statusBarVisible },
+                { type: "separator" },
+                { id: "minimize", label: "Minimize" },
+                { id: "maximize", label: detachedWindowFrame.isMaximized ? "Restore" : "Maximize" },
+                { id: "close", label: "Close" }
+            ]
+            onTitleBarContextMenuAboutToOpen: detachedWindow.closeHostedPopup()
+            onDockRequested: root.dockToSidebar()
+            onMinimizeRequested: AppViewModel.minimizeWindow(detachedWindow)
+            onMaximizeRequested: AppViewModel.zoomWindow(detachedWindow)
+            onCloseRequested: root.hidePanel()
+            onContextMenuActionTriggered: function(actionId) {
+                if (actionId === "dock") {
+                    root.dockToSidebar()
+                } else if (actionId === "toggle_status_bar") {
+                    root.statusBarVisible = !root.statusBarVisible
+                } else if (actionId === "minimize") {
+                    AppViewModel.minimizeWindow(detachedWindow)
+                } else if (actionId === "maximize") {
+                    AppViewModel.zoomWindow(detachedWindow)
+                } else if (actionId === "close") {
+                    root.hidePanel()
+                }
+            }
 
-        // 独立窗口底部统一 3 行实时操作提示状态栏（0ms 响应本窗口内悬浮，可通过 View 二级菜单控制显隐）
-        Rectangle {
-            id: detachedStatusBar
-            objectName: "detachedPanelStatusBar"
-            visible: root.statusBarVisible
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: root.detachedStatusBarHeight
-            color: Theme.bgHeader
-
-            Rectangle {
+            Item {
+                id: detachedBody
                 anchors.top: parent.top
                 anchors.left: parent.left
                 anchors.right: parent.right
-                height: 1
-                color: Theme.borderSubtle
+                anchors.bottom: detachedStatusBar.visible ? detachedStatusBar.top : parent.bottom
+                property var hostedWindowRef: detachedWindow
             }
 
-            readonly property string liveHint: TooltipBus.statusHintFor(detachedWindow.contentItem)
+            // 独立窗口底部统一 3 行实时操作提示状态栏（0ms 响应本窗口内悬浮，可通过 View 二级菜单与标题栏右键开关）
+            Rectangle {
+                id: detachedStatusBar
+                objectName: "detachedPanelStatusBar"
+                visible: root.statusBarVisible
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: root.detachedStatusBarHeight
+                color: Theme.bgHeader
 
-            Text {
-                id: detachedStatusText
-                objectName: "detachedPanelStatusText"
-                anchors.fill: parent
-                anchors.leftMargin: Theme.spacingMd
-                anchors.rightMargin: Theme.spacingMd
-                anchors.topMargin: Theme.spacingSm
-                anchors.bottomMargin: Theme.spacingSm
-                wrapMode: Text.Wrap
-                maximumLineCount: 3
-                elide: Text.ElideRight
-                lineHeight: 1.35
-                text: detachedStatusBar.liveHint.length > 0
-                          ? detachedStatusBar.liveHint
-                          : root.statusBarDefaultHint
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSizeXs
-                color: detachedStatusBar.liveHint.length > 0
-                           ? Theme.textPrimary
-                           : Theme.textMuted
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: 1
+                    color: Theme.borderSubtle
+                }
+
+                readonly property string liveHint: TooltipBus.statusHintFor(detachedWindow.contentItem)
+
+                Text {
+                    id: detachedStatusText
+                    objectName: "detachedPanelStatusText"
+                    anchors.fill: parent
+                    anchors.leftMargin: Theme.spacingMd
+                    anchors.rightMargin: Theme.spacingMd
+                    anchors.topMargin: Theme.spacingSm
+                    anchors.bottomMargin: Theme.spacingSm
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                    lineHeight: 1.35
+                    text: detachedStatusBar.liveHint.length > 0
+                              ? detachedStatusBar.liveHint
+                              : root.statusBarDefaultHint
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSizeXs
+                    color: detachedStatusBar.liveHint.length > 0
+                               ? Theme.textPrimary
+                               : Theme.textMuted
+                }
             }
         }
 
