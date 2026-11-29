@@ -7,7 +7,7 @@ import RobotReplay.App 1.0
 import RobotReplay.Render 1.0
 
 // 主窗口视图：
-// - 外框与系统顶栏菜单采用平台原生风格；
+// - 全平台统一使用自绘 QML 顶栏菜单（AppMenuBar）；
 // - 左侧仅置顶 Frame 与可折叠 Camera，其余 Grid/Axes/PointCloud/Pose/Log 均为统一渲染器；
 // - 支持左右停靠边栏自由拖拽调宽、右键菜单管理渲染器、自定义 Topic 预设与视口左上角高亮时间戳。
 Window {
@@ -88,14 +88,34 @@ Window {
     }
     property var logViewAvailableTagsMap: ({})
     property int logPanelLayoutRevision: 0
-    property string lastNativeLogMenuSig: ""
-    property string lastNativeWindowMenuTitle: ""
 
     // 当前打开的独立窗口列表模型（供顶部 Window 菜单动态列出并支持点击置前与对勾高亮）
     ListModel {
         id: openDetachedWindowsModel
     }
     property var detachedWindowRefMap: ({})
+
+    // 统一自绘 QML 顶栏菜单与各窗口独立布局状态（与是否勾选显示完全正交：Dock / Float Window）
+    property string displaysPosition: "dock"
+    property string debugPosition: "dock"
+    property var logViewPositions: ({})
+    property int customMenuRevision: 0
+
+    // 仅在回放完全停止（stopped）时允许切换日志目录、切换工作区及打开参数配置窗口
+    readonly property bool playbackStopped: AppViewModel.playbackStatus === "stopped"
+    onPlaybackStoppedChanged: {
+        if (!playbackStopped) {
+            if (popupOpen && (activePopupTag === "log_history" || activePopupTag === "workspace")) {
+                closePopup()
+            }
+            if (unsavedModalOpen && pendingUnsavedAction === "switch_workspace") {
+                unsavedModalOpen = false
+                pendingUnsavedAction = ""
+                pendingWorkspaceTarget = ""
+            }
+        }
+        customMenuRevision++
+    }
 
     readonly property var colorPresets: ["gray", "cyan", "green", "amber", "red", "blue", "white"]
     readonly property var colormapPresets: ["jet", "turbo", "viridis", "plasma", "rainbow", "grayscale"]
@@ -146,94 +166,362 @@ Window {
         return item ? Boolean(item.statusBarVisible) : true
     }
 
-    function setDisplaysMode(mode) {
-        if (mode === "hide") {
-            leftPanel.dockToSidebar()
+    function getLogViewPosition(rendererId) {
+        return (logViewPositions && logViewPositions[rendererId] === "float") ? "float" : "dock"
+    }
+
+    function updateLogViewPositionStore(rendererId, pos) {
+        if (!rendererId || rendererId.length === 0) {
+            return
+        }
+        const normalized = (pos === "float") ? "float" : "dock"
+        if (getLogViewPosition(rendererId) === normalized) {
+            return
+        }
+        let next = {}
+        for (let k in logViewPositions) {
+            next[k] = logViewPositions[k]
+        }
+        next[rendererId] = normalized
+        logViewPositions = next
+        customMenuRevision++
+    }
+
+    function setDisplaysPosition(pos) {
+        const normalized = (pos === "float") ? "float" : "dock"
+        displaysPosition = normalized
+        if (AppViewModel.leftPanelVisible) {
+            if (normalized === "float") {
+                leftPanel.floatToWindow()
+            } else {
+                leftPanel.dockToSidebar()
+            }
+        }
+        syncOpenDetachedWindowsModel()
+        customMenuRevision++
+    }
+
+    function toggleDisplaysVisibility() {
+        if (AppViewModel.leftPanelVisible) {
             AppViewModel.setLeftPanelVisible(false)
-        } else if (mode === "dock") {
-            leftPanel.dockToSidebar()
+        } else {
             AppViewModel.setLeftPanelVisible(true)
-        } else if (mode === "float") {
-            AppViewModel.setLeftPanelVisible(true)
-            leftPanel.floatToWindow()
+            if (displaysPosition === "float") {
+                leftPanel.floatToWindow()
+            } else {
+                leftPanel.dockToSidebar()
+            }
         }
         syncOpenDetachedWindowsModel()
+        customMenuRevision++
     }
 
-    function setDebugMode(mode) {
-        if (mode === "hide") {
-            probeDrawer.dockToSidebar()
+    function setDebugPosition(pos) {
+        const normalized = (pos === "float") ? "float" : "dock"
+        debugPosition = normalized
+        if (AppViewModel.debugPanelVisible) {
+            if (normalized === "float") {
+                probeDrawer.floatToWindow()
+            } else {
+                probeDrawer.dockToSidebar()
+            }
+        }
+        syncOpenDetachedWindowsModel()
+        customMenuRevision++
+    }
+
+    function toggleDebugVisibility() {
+        if (AppViewModel.debugPanelVisible) {
             AppViewModel.setDebugPanelVisible(false)
-        } else if (mode === "dock") {
-            probeDrawer.dockToSidebar()
+        } else {
             AppViewModel.setDebugPanelVisible(true)
-        } else if (mode === "float") {
-            AppViewModel.setDebugPanelVisible(true)
-            probeDrawer.floatToWindow()
+            if (debugPosition === "float") {
+                probeDrawer.floatToWindow()
+            } else {
+                probeDrawer.dockToSidebar()
+            }
         }
         syncOpenDetachedWindowsModel()
+        customMenuRevision++
     }
 
-    function syncNativeMenuCheckStates(force) {
-        let states = []
-        let sigParts = []
-        for (let i = 0; i < logViewsListModel.count; ++i) {
-            const entry = logViewsListModel.get(i)
-            const enabled = Boolean(entry.logEnabled)
-            const view = findLogPanelView(entry.rendererId)
-            const detached = view ? Boolean(view.detached) : false
-            const statusBar = view ? Boolean(view.statusBarVisible) : true
-            const hideVal = !enabled
-            const dockVal = enabled && !detached
-            const floatVal = enabled && detached
-            const title = "Logs - " + entry.logName
-            states.push({
-                title: title,
-                hide: hideVal,
-                dock: dockVal,
-                float: floatVal,
-                statusBar: statusBar
-            })
-            sigParts.push(title + ":" + (hideVal ? 1 : 0) + (dockVal ? 1 : 0) +
-                          (floatVal ? 1 : 0) + (statusBar ? 1 : 0))
-        }
-        const sig = sigParts.join("|")
-        if (force || sig !== lastNativeLogMenuSig) {
-            lastNativeLogMenuSig = sig
-            AppViewModel.syncNativeViewLogMenus(states)
-        }
-
-        const actWin = AppViewModel.activeAppWindow
-        const activeTitle = (actWin && actWin.title && actWin.title.length > 0)
-                                ? actWin.title
-                                : mainWindow.title
-        if (force || activeTitle !== lastNativeWindowMenuTitle) {
-            lastNativeWindowMenuTitle = activeTitle
-            AppViewModel.syncNativeWindowMenuCheck(activeTitle)
-        }
-    }
-
-    function setLogViewMode(rendererId, mode) {
+    function setLogViewPosition(rendererId, pos) {
+        const normalized = (pos === "float") ? "float" : "dock"
+        updateLogViewPositionStore(rendererId, normalized)
         const view = findLogPanelView(rendererId)
-        if (mode === "hide") {
-            if (view) {
-                view.dockToSidebar()
-            }
-            AppViewModel.setRendererEnabled(rendererId, false)
-        } else if (mode === "dock") {
-            if (view) {
-                view.dockToSidebar()
-            }
-            AppViewModel.setRendererEnabled(rendererId, true)
-        } else if (mode === "float") {
-            AppViewModel.setRendererEnabled(rendererId, true)
-            if (view) {
+        if (view && view.panelEnabled) {
+            if (normalized === "float") {
                 view.floatToWindow()
+            } else {
+                view.dockToSidebar()
             }
         }
         logPanelLayoutRevision++
         syncOpenDetachedWindowsModel()
-        syncNativeMenuCheckStates(true)
+        customMenuRevision++
+    }
+
+    function toggleLogViewVisibility(rendererId) {
+        const view = findLogPanelView(rendererId)
+        const currentlyEnabled = view ? Boolean(view.panelEnabled) : false
+        if (currentlyEnabled) {
+            AppViewModel.setRendererEnabled(rendererId, false)
+        } else {
+            AppViewModel.setRendererEnabled(rendererId, true)
+            const targetView = findLogPanelView(rendererId)
+            if (targetView) {
+                if (getLogViewPosition(rendererId) === "float") {
+                    targetView.floatToWindow()
+                } else {
+                    targetView.dockToSidebar()
+                }
+            }
+        }
+        logPanelLayoutRevision++
+        syncOpenDetachedWindowsModel()
+        customMenuRevision++
+    }
+
+    function buildCustomMenuBarModel(rev, wsModified, leftVis, debugVis, statusVis, dispPos, dbgPos, dispStatusVis, dbgStatusVis, actWin, isStopped) {
+        void rev
+        void actWin
+
+        // 1. View 第一组：Layout（各窗口与主状态栏的显示/隐藏勾选开关）
+        let viewItems = [
+            { type: "section", id: "view_layout", label: "Layout" },
+            {
+                id: "view_toggle_displays",
+                label: "Displays Panel",
+                checkable: true,
+                checked: Boolean(leftVis)
+            }
+        ]
+        for (let i = 0; i < logViewsListModel.count; ++i) {
+            const entry = logViewsListModel.get(i)
+            viewItems.push({
+                id: "view_toggle_log_" + entry.rendererId,
+                label: "Logs Panel - " + entry.logName,
+                checkable: true,
+                checked: Boolean(entry.logEnabled)
+            })
+        }
+        viewItems.push(
+            {
+                id: "view_toggle_debug",
+                label: "Debug Panel",
+                checkable: true,
+                checked: Boolean(debugVis)
+            },
+            {
+                id: "view_toggle_main_status_bar",
+                label: "Main Status Bar",
+                checkable: true,
+                checked: Boolean(statusVis)
+            },
+            { type: "separator" },
+            { type: "section", id: "view_options", label: "Options" },
+            // 2. View 第二组：各窗口选项（Dock Window / Float Window）与仅浮动态可用的 Status Bar
+            {
+                id: "view_pos_displays",
+                label: "Displays Panel",
+                submenu: [
+                    {
+                        id: "view_pos_displays_dock",
+                        label: "Dock Window",
+                        checkable: true,
+                        checked: dispPos !== "float"
+                    },
+                    {
+                        id: "view_pos_displays_float",
+                        label: "Float Window",
+                        checkable: true,
+                        checked: dispPos === "float"
+                    },
+                    { type: "separator" },
+                    {
+                        id: "view_pos_displays_status_bar",
+                        label: "Status Bar",
+                        checkable: true,
+                        checked: Boolean(dispStatusVis),
+                        enabled: dispPos === "float"
+                    }
+                ]
+            }
+        )
+        for (let i = 0; i < logViewsListModel.count; ++i) {
+            const entry = logViewsListModel.get(i)
+            const logPos = getLogViewPosition(entry.rendererId)
+            viewItems.push({
+                id: "view_pos_log_" + entry.rendererId,
+                label: "Logs Panel - " + entry.logName,
+                submenu: [
+                    {
+                        id: "view_pos_log_" + entry.rendererId + "_dock",
+                        label: "Dock Window",
+                        checkable: true,
+                        checked: logPos !== "float"
+                    },
+                    {
+                        id: "view_pos_log_" + entry.rendererId + "_float",
+                        label: "Float Window",
+                        checkable: true,
+                        checked: logPos === "float"
+                    },
+                    { type: "separator" },
+                    {
+                        id: "view_pos_log_" + entry.rendererId + "_status_bar",
+                        label: "Status Bar",
+                        checkable: true,
+                        checked: isLogViewStatusBarVisible(entry.rendererId),
+                        enabled: logPos === "float"
+                    }
+                ]
+            })
+        }
+        viewItems.push({
+            id: "view_pos_debug",
+            label: "Debug Panel",
+            submenu: [
+                {
+                    id: "view_pos_debug_dock",
+                    label: "Dock Window",
+                    checkable: true,
+                    checked: dbgPos !== "float"
+                },
+                {
+                    id: "view_pos_debug_float",
+                    label: "Float Window",
+                    checkable: true,
+                    checked: dbgPos === "float"
+                },
+                { type: "separator" },
+                {
+                    id: "view_pos_debug_status_bar",
+                    label: "Status Bar",
+                    checkable: true,
+                    checked: Boolean(dbgStatusVis),
+                    enabled: dbgPos === "float"
+                }
+            ]
+        })
+
+        // 3. Window 菜单：仅列出当前所有已打开窗口名称，点击置前
+        let windowItems = [
+            {
+                id: "window_activate_main",
+                label: mainWindow.title,
+                checkable: true,
+                checked: mainWindow.isWindowActive(mainWindow)
+            }
+        ]
+        for (let i = 0; i < openDetachedWindowsModel.count; ++i) {
+            const winEntry = openDetachedWindowsModel.get(i)
+            const winRef = mainWindow.detachedWindowRefMap[winEntry.winKey]
+            windowItems.push({
+                id: "window_activate_" + winEntry.winKey,
+                label: winEntry.winTitle,
+                checkable: true,
+                checked: mainWindow.isWindowActive(winRef)
+            })
+        }
+
+        return [
+            {
+                id: "app",
+                iconSource: "qrc:/ui_icons/robot-replay.png",
+                iconSize: 17,
+                items: [
+                    { id: "app_about", label: "About" },
+                    { type: "separator" },
+                    { id: "app_preferences", label: "Preferences..." },
+                    { type: "separator" },
+                    { id: "app_quit", label: "Quit" }
+                ]
+            },
+            {
+                id: "file",
+                title: "File",
+                items: [
+                    { id: "file_open_log_dir", label: "Open Log Directory...", enabled: Boolean(isStopped) },
+                    { type: "separator" },
+                    { id: "file_save_layout", label: "Save Layout", enabled: Boolean(wsModified) },
+                    { id: "file_revert_layout", label: "Revert Layout Changes", enabled: Boolean(wsModified) }
+                ]
+            },
+            {
+                id: "view",
+                title: "View",
+                items: viewItems
+            },
+            {
+                id: "window",
+                title: "Window",
+                items: windowItems
+            }
+        ]
+    }
+
+    function handleCustomMenuItemTriggered(itemId) {
+        if (itemId === "app_about") {
+            mainWindow.aboutWindowOpen = true
+        } else if (itemId === "app_preferences") {
+            AppViewModel.setSettingsWindowOpen(true)
+        } else if (itemId === "app_quit") {
+            mainWindow.requestApplicationQuit()
+        } else if (itemId === "file_open_log_dir") {
+            if (mainWindow.playbackStopped) {
+                folderDialog.open()
+            }
+        } else if (itemId === "file_save_layout") {
+            AppViewModel.saveWorkspaceLayout()
+        } else if (itemId === "file_revert_layout") {
+            AppViewModel.revertWorkspaceLayout()
+        } else if (itemId === "view_toggle_displays") {
+            toggleDisplaysVisibility()
+        } else if (itemId === "view_toggle_debug") {
+            toggleDebugVisibility()
+        } else if (itemId === "view_toggle_main_status_bar") {
+            AppViewModel.setStatusBarVisible(!AppViewModel.statusBarVisible)
+        } else if (itemId === "view_pos_displays_dock") {
+            setDisplaysPosition("dock")
+        } else if (itemId === "view_pos_displays_float") {
+            setDisplaysPosition("float")
+        } else if (itemId === "view_pos_displays_status_bar") {
+            leftPanel.statusBarVisible = !leftPanel.statusBarVisible
+            customMenuRevision++
+        } else if (itemId === "view_pos_debug_dock") {
+            setDebugPosition("dock")
+        } else if (itemId === "view_pos_debug_float") {
+            setDebugPosition("float")
+        } else if (itemId === "view_pos_debug_status_bar") {
+            probeDrawer.statusBarVisible = !probeDrawer.statusBarVisible
+            customMenuRevision++
+        } else if (itemId.indexOf("view_toggle_log_") === 0) {
+            toggleLogViewVisibility(itemId.slice("view_toggle_log_".length))
+        } else if (itemId.indexOf("view_pos_log_") === 0) {
+            const suffixDock = "_dock"
+            const suffixFloat = "_float"
+            const suffixStatus = "_status_bar"
+            if (itemId.endsWith(suffixDock)) {
+                const rid = itemId.slice("view_pos_log_".length, itemId.length - suffixDock.length)
+                setLogViewPosition(rid, "dock")
+            } else if (itemId.endsWith(suffixFloat)) {
+                const rid = itemId.slice("view_pos_log_".length, itemId.length - suffixFloat.length)
+                setLogViewPosition(rid, "float")
+            } else if (itemId.endsWith(suffixStatus)) {
+                const rid = itemId.slice("view_pos_log_".length, itemId.length - suffixStatus.length)
+                toggleLogViewStatusBar(rid)
+                customMenuRevision++
+            }
+        } else if (itemId === "window_activate_main") {
+            AppViewModel.activateWindow(mainWindow)
+        } else if (itemId.indexOf("window_activate_") === 0) {
+            const winKey = itemId.slice("window_activate_".length)
+            const win = mainWindow.detachedWindowRefMap[winKey]
+            if (win) {
+                AppViewModel.activateWindow(win)
+            }
+        }
     }
 
     function toggleLogViewStatusBar(rendererId) {
@@ -241,7 +529,7 @@ Window {
         if (view) {
             view.statusBarVisible = !view.statusBarVisible
             logPanelLayoutRevision++
-            syncNativeMenuCheckStates(true)
+            customMenuRevision++
         }
     }
 
@@ -313,7 +601,7 @@ Window {
 
         logPanelLayoutRevision++
         syncOpenDetachedWindowsModel()
-        syncNativeMenuCheckStates(false)
+        customMenuRevision++
     }
 
     function syncOpenDetachedWindowsModel() {
@@ -329,7 +617,7 @@ Window {
             const view = logPanelsRepeater.itemAt(i)
             if (view && view.panelEnabled && view.detached && view.detachedWindowItem) {
                 const k = "log_" + view.rendererId
-                desired.push({ winKey: k, winTitle: "Logs - " + view.rendererName })
+                desired.push({ winKey: k, winTitle: view.windowTitle })
                 refMap[k] = view.detachedWindowItem
             }
         }
@@ -369,27 +657,26 @@ Window {
         for (let i = 0; i < desired.length; ++i) {
             openDetachedWindowsModel.append(desired[i])
         }
+        customMenuRevision++
     }
 
     Component.onCompleted: {
         leftPanelWidth = AppViewModel.leftPanelWidth
         rightPanelWidth = AppViewModel.rightPanelWidth
+        AppViewModel.registerMainWindowTitlebarMenu(mainWindow)
         syncLogViewsModel()
         refreshUiDebugFrames()
     }
 
-    // 仅当 Preferences 开启“未保存提示”且当前工作区存在未保存修改时，拦截关闭并弹窗确认；
-    // 否则关闭主窗口即走统一退出通道，停止后台会话并直接退出整个应用程序（绝不残留 0 窗口后台进程）
-    onClosing: function(closeEvent) {
-        if (!allowCloseNow && AppViewModel.workspaceModified && AppViewModel.confirmUnsavedWorkspace) {
-            closeEvent.accepted = false
-            pendingUnsavedAction = "close"
-            pendingWorkspaceTarget = ""
-            unsavedModalOpen = true
-            return
-        }
+    Component.onDestruction: {
+        AppViewModel.unregisterWindowTitlebarMenu(mainWindow)
+    }
+
+    function closeOwnedChildWindows() {
         aboutWindowOpen = false
         unsavedModalOpen = false
+        AppViewModel.setSettingsWindowOpen(false)
+        AppViewModel.setConfigWindowOpen(false)
         leftPanel.detached = false
         for (let i = 0; i < logPanelsRepeater.count; ++i) {
             const v = logPanelsRepeater.itemAt(i)
@@ -398,16 +685,40 @@ Window {
             }
         }
         probeDrawer.detached = false
-        AppViewModel.requestApplicationExit()
     }
 
-    // 统一完整退出入口（供菜单 Quit 与快捷键调用，与关闭主窗口行为严格一致）
+    // 关闭主窗口时检查未保存提示；确认关闭后一并关闭归属于主窗口的子窗口与浮动面板窗
+    onClosing: function(closeEvent) {
+        if (!mainWindow.visible) {
+            return
+        }
+        if (!allowCloseNow && AppViewModel.workspaceModified && AppViewModel.confirmUnsavedWorkspace) {
+            closeEvent.accepted = false
+            pendingUnsavedAction = "close"
+            pendingWorkspaceTarget = ""
+            unsavedModalOpen = true
+            return
+        }
+        closeOwnedChildWindows()
+    }
+
+    // 正常退出应用入口（供菜单 Quit 与 Cmd/Ctrl+Q 调用）
     function requestApplicationQuit() {
-        aboutWindowOpen = false
-        mainWindow.close()
+        if (!allowCloseNow && AppViewModel.workspaceModified && AppViewModel.confirmUnsavedWorkspace) {
+            pendingUnsavedAction = "quit"
+            pendingWorkspaceTarget = ""
+            unsavedModalOpen = true
+            return
+        }
+        allowCloseNow = true
+        closeOwnedChildWindows()
+        Qt.quit()
     }
 
     function requestWorkspaceSwitch(targetName) {
+        if (!mainWindow.playbackStopped) {
+            return
+        }
         if (targetName === AppViewModel.activeWorkspace) {
             return
         }
@@ -432,10 +743,16 @@ Window {
         }
 
         if (action === "switch_workspace" && target.length > 0) {
-            AppViewModel.selectWorkspace(target)
+            if (mainWindow.playbackStopped) {
+                AppViewModel.selectWorkspace(target)
+            }
         } else if (action === "close") {
             allowCloseNow = true
             mainWindow.close()
+        } else if (action === "quit") {
+            allowCloseNow = true
+            closeOwnedChildWindows()
+            Qt.quit()
         }
     }
 
@@ -466,12 +783,13 @@ Window {
     // 收集当前主窗口中所有关键布局容器与控件（包含动态增删的渲染器卡片）
     function collectRawUiDebugSpecs() {
         let specs = [
+            { id: "appMenuBar", label: "Menu Bar", item: appMenuBar },
             { id: "directoryBar", label: "Top Bar", item: directoryBar },
             { id: "logDirDropdown", label: "Log Directory Dropdown", item: logDirDropdown },
             { id: "browseButton", label: "Browse Button", item: browseButton },
             { id: "workspaceDropdown", label: "Workspace Dropdown", item: workspaceDropdown },
             { id: "workspaceConfigButton", label: "Workspace Config Button", item: workspaceConfigButton },
-            { id: "leftPanel", label: "Left Panel (DISPLAYS)", item: leftPanel },
+            { id: "leftPanel", label: "Displays Panel", item: leftPanel },
             { id: "frameRow", label: "Frame Row", item: frameRow },
             { id: "frameDropdown", label: "Frame Dropdown", item: frameDropdown },
             { id: "cameraCard", label: "Camera Card", item: cameraCard },
@@ -739,12 +1057,15 @@ Window {
             mainWindow.syncLogViewsModel()
         }
         function onActiveAppWindowChanged() {
-            mainWindow.syncNativeMenuCheckStates(true)
+            mainWindow.customMenuRevision++
         }
     }
 
     // 按锚点控件打开左对齐下拉菜单（自动路由至主窗口或独立弹出面板窗口，下方空间不足时自动向上展开）
     function openPopup(tag, anchorItem, items, callback, multiSelect, minWidth, deletable, deleteCallback) {
+        if (appMenuBar && appMenuBar.menuOpen) {
+            appMenuBar.closeMenu()
+        }
         const hostWin = resolveDetachedHost(anchorItem)
         if (hostWin) {
             if (popupOpen) {
@@ -801,6 +1122,9 @@ Window {
 
     // 在指定锚点控件局部坐标处打开右键上下文菜单（自动路由至主窗口或独立弹出面板窗口）
     function openContextMenu(tag, anchorItem, localX, localY, items, callback, menuWidth) {
+        if (appMenuBar && appMenuBar.menuOpen) {
+            appMenuBar.closeMenu()
+        }
         const hostWin = resolveDetachedHost(anchorItem)
         if (hostWin) {
             if (popupOpen) {
@@ -924,325 +1248,33 @@ Window {
         value: AppViewModel.tooltipsCatalog
     }
 
-    // 平台原生顶级菜单栏
-    Platform.MenuBar {
-        id: nativeMenuBar
-
-        Platform.Menu {
-            id: appMenu
-            title: "Robot Replay"
-
-            Platform.MenuItem {
-                objectName: "menuAbout"
-                text: "About"
-                role: Platform.MenuItem.AboutRole
-                onTriggered: mainWindow.aboutWindowOpen = true
-            }
-
-            Platform.MenuSeparator {}
-
-            Platform.MenuItem {
-                objectName: "menuPreferences"
-                text: "Preferences..."
-                role: Platform.MenuItem.PreferencesRole
-                shortcut: StandardKey.Preferences
-                onTriggered: AppViewModel.setSettingsWindowOpen(true)
-            }
-
-            Platform.MenuSeparator {}
-
-            Platform.MenuItem {
-                objectName: "menuQuit"
-                text: "Quit"
-                role: Platform.MenuItem.QuitRole
-                shortcut: StandardKey.Quit
-                onTriggered: mainWindow.requestApplicationQuit()
-            }
-        }
-
-        Platform.Menu {
-            id: fileMenu
-            title: "File"
-
-            Platform.MenuItem {
-                text: "Open Log Directory..."
-                shortcut: StandardKey.Open
-                onTriggered: folderDialog.open()
-            }
-
-            Platform.MenuSeparator {}
-
-            Platform.MenuItem {
-                id: saveLayoutMenuItem
-                objectName: "menuSaveLayout"
-                text: "Save Layout"
-                shortcut: StandardKey.Save
-                enabled: AppViewModel.workspaceModified
-                onTriggered: AppViewModel.saveWorkspaceLayout()
-            }
-
-            Platform.MenuItem {
-                id: revertLayoutMenuItem
-                objectName: "menuRevertLayout"
-                text: "Revert Layout Changes"
-                enabled: AppViewModel.workspaceModified
-                onTriggered: AppViewModel.revertWorkspaceLayout()
-            }
-        }
-
-        Platform.Menu {
-            id: viewMenu
-            title: "View"
-
-            Platform.Menu {
-                id: displaysSubMenu
-                objectName: "menuViewDisplays"
-                title: "Displays"
-
-                Platform.MenuItem {
-                    id: displaysHideItem
-                    objectName: "menuDisplaysHide"
-                    text: "Hide"
-                    checkable: true
-                    onTriggered: mainWindow.setDisplaysMode("hide")
-                }
-
-                Platform.MenuItem {
-                    id: displaysSidebarItem
-                    objectName: "menuDisplaysSidebar"
-                    text: "Dock Window"
-                    checkable: true
-                    onTriggered: mainWindow.setDisplaysMode("dock")
-                }
-
-                Platform.MenuItem {
-                    id: displaysWindowItem
-                    objectName: "menuDisplaysWindow"
-                    text: "Float Window"
-                    checkable: true
-                    onTriggered: mainWindow.setDisplaysMode("float")
-                }
-
-                Platform.MenuSeparator {}
-
-                Platform.MenuItem {
-                    id: displaysStatusBarItem
-                    objectName: "menuDisplaysStatusBar"
-                    text: "Status Bar"
-                    checkable: true
-                    onTriggered: leftPanel.statusBarVisible = !leftPanel.statusBarVisible
-                }
-            }
-
-            // 动态 Logs - <name> 二级菜单由下方 logViewMenusInstantiator 按渲染器数量实时插入于 Displays 与 Debug 之间
-
-            Platform.Menu {
-                id: debugSubMenu
-                objectName: "menuViewDebug"
-                title: "Debug"
-
-                Platform.MenuItem {
-                    id: debugHideItem
-                    objectName: "menuDebugHide"
-                    text: "Hide"
-                    checkable: true
-                    onTriggered: mainWindow.setDebugMode("hide")
-                }
-
-                Platform.MenuItem {
-                    id: debugSidebarItem
-                    objectName: "menuDebugSidebar"
-                    text: "Dock Window"
-                    checkable: true
-                    onTriggered: mainWindow.setDebugMode("dock")
-                }
-
-                Platform.MenuItem {
-                    id: debugWindowItem
-                    objectName: "menuDebugWindow"
-                    text: "Float Window"
-                    checkable: true
-                    onTriggered: mainWindow.setDebugMode("float")
-                }
-
-                Platform.MenuSeparator {}
-
-                Platform.MenuItem {
-                    id: debugStatusBarItem
-                    objectName: "menuDebugStatusBar"
-                    text: "Status Bar"
-                    checkable: true
-                    onTriggered: probeDrawer.statusBarVisible = !probeDrawer.statusBarVisible
-                }
-            }
-
-            Platform.MenuSeparator {}
-
-            Platform.MenuItem {
-                id: statusBarMenuItem
-                objectName: "menuToggleStatusBar"
-                text: "Main Status Bar"
-                checkable: true
-                onTriggered: AppViewModel.setStatusBarVisible(!AppViewModel.statusBarVisible)
-            }
-        }
-
-        Platform.Menu {
-            id: windowMenu
-            objectName: "windowMenu"
-            title: "Window"
-
-            Platform.MenuItem {
-                objectName: "menuWindowMinimize"
-                text: "Minimize"
-                shortcut: "Ctrl+M"
-                onTriggered: AppViewModel.minimizeActiveWindow(mainWindow)
-            }
-
-            Platform.MenuItem {
-                objectName: "menuWindowZoom"
-                text: "Zoom"
-                onTriggered: AppViewModel.toggleZoomActiveWindow(mainWindow)
-            }
-
-            Platform.MenuItem {
-                objectName: "menuWindowFullScreen"
-                text: "Enter Full Screen"
-                onTriggered: AppViewModel.toggleFullScreenActiveWindow(mainWindow)
-            }
-
-            Platform.MenuSeparator {}
-
-            Platform.MenuItem {
-                objectName: "menuWindowBringAllToFront"
-                text: "Bring All to Front"
-                onTriggered: AppViewModel.bringAllWindowsToFront(mainWindow)
-            }
-
-            Platform.MenuSeparator {}
-
-            Platform.MenuItem {
-                id: mainWindowMenuItem
-                objectName: "menuWindowItemMain"
-                text: "Robot Replay"
-                checkable: true
-                onTriggered: AppViewModel.activateWindow(mainWindow)
+    // 全局常用快捷键（跨平台统一绑定，替代原生 MenuBar 快捷键）
+    Shortcut {
+        sequences: [StandardKey.Preferences]
+        context: Qt.ApplicationShortcut
+        onActivated: AppViewModel.setSettingsWindowOpen(true)
+    }
+    Shortcut {
+        sequences: [StandardKey.Open]
+        context: Qt.ApplicationShortcut
+        enabled: mainWindow.playbackStopped
+        onActivated: {
+            if (mainWindow.playbackStopped) {
+                folderDialog.open()
             }
         }
     }
-
-    // 动态维护 View 菜单中的各 "Logs - <名称>" 二级菜单（无 LogView 渲染器时不显示）
-    Instantiator {
-        id: logViewMenusInstantiator
-        model: logViewsListModel
-
-        delegate: Platform.Menu {
-            id: dynamicLogSubMenu
-            required property string rendererId
-            required property string logName
-            required property bool logEnabled
-            objectName: "menuViewLog_" + rendererId
-            title: "Logs - " + logName
-
-            readonly property bool isDetached: mainWindow.isLogViewDetached(rendererId)
-            readonly property bool hasStatusBar: mainWindow.isLogViewStatusBarVisible(rendererId)
-
-            Platform.MenuItem {
-                id: dynLogHide
-                objectName: "menuLogHide_" + dynamicLogSubMenu.rendererId
-                text: "Hide"
-                checkable: true
-                onTriggered: mainWindow.setLogViewMode(dynamicLogSubMenu.rendererId, "hide")
-            }
-
-            Platform.MenuItem {
-                id: dynLogSidebar
-                objectName: "menuLogSidebar_" + dynamicLogSubMenu.rendererId
-                text: "Dock Window"
-                checkable: true
-                onTriggered: mainWindow.setLogViewMode(dynamicLogSubMenu.rendererId, "dock")
-            }
-
-            Platform.MenuItem {
-                id: dynLogWindow
-                objectName: "menuLogWindow_" + dynamicLogSubMenu.rendererId
-                text: "Float Window"
-                checkable: true
-                onTriggered: mainWindow.setLogViewMode(dynamicLogSubMenu.rendererId, "float")
-            }
-
-            Platform.MenuSeparator {}
-
-            Platform.MenuItem {
-                id: dynLogStatusBar
-                objectName: "menuLogStatusBar_" + dynamicLogSubMenu.rendererId
-                text: "Status Bar"
-                checkable: true
-                onTriggered: mainWindow.toggleLogViewStatusBar(dynamicLogSubMenu.rendererId)
-            }
-
-            property Binding _bHide: Binding { target: dynLogHide; property: "checked"; value: !dynamicLogSubMenu.logEnabled }
-            property Binding _bSidebar: Binding { target: dynLogSidebar; property: "checked"; value: dynamicLogSubMenu.logEnabled && !dynamicLogSubMenu.isDetached }
-            property Binding _bWindow: Binding { target: dynLogWindow; property: "checked"; value: dynamicLogSubMenu.logEnabled && dynamicLogSubMenu.isDetached }
-            property Binding _bStatus: Binding { target: dynLogStatusBar; property: "checked"; value: dynamicLogSubMenu.hasStatusBar }
-        }
-
-        onObjectAdded: function(index, object) {
-            viewMenu.insertMenu(1 + index, object)
-            Qt.callLater(function() { mainWindow.syncNativeMenuCheckStates(true) })
-        }
-        onObjectRemoved: function(index, object) {
-            viewMenu.removeMenu(object)
-            Qt.callLater(function() { mainWindow.syncNativeMenuCheckStates(true) })
-        }
+    Shortcut {
+        sequences: [StandardKey.Save]
+        context: Qt.ApplicationShortcut
+        enabled: AppViewModel.workspaceModified
+        onActivated: AppViewModel.saveWorkspaceLayout()
     }
-
-    // 动态维护 Window 菜单底部已打开的所有独立窗口列表（点击置前，当前活动窗口前显示对勾）
-    Instantiator {
-        id: openWindowsMenuInstantiator
-        model: openDetachedWindowsModel
-
-        delegate: Platform.MenuItem {
-            id: dynWinItem
-            required property string winKey
-            required property string winTitle
-            objectName: "menuWindowItem_" + winKey
-            text: winTitle
-            checkable: true
-            onTriggered: {
-                const win = mainWindow.detachedWindowRefMap[winKey]
-                if (win) {
-                    AppViewModel.activateWindow(win)
-                }
-            }
-
-            property Binding _bChecked: Binding {
-                target: dynWinItem
-                property: "checked"
-                value: mainWindow.isWindowActive(mainWindow.detachedWindowRefMap[dynWinItem.winKey])
-            }
-        }
-
-        onObjectAdded: function(index, object) {
-            windowMenu.addItem(object)
-        }
-        onObjectRemoved: function(index, object) {
-            windowMenu.removeItem(object)
-        }
+    Shortcut {
+        sequences: [StandardKey.Quit]
+        context: Qt.ApplicationShortcut
+        onActivated: mainWindow.requestApplicationQuit()
     }
-
-    Binding { target: displaysHideItem; property: "checked"; value: !AppViewModel.leftPanelVisible }
-    Binding { target: displaysSidebarItem; property: "checked"; value: AppViewModel.leftPanelVisible && !leftPanel.detached }
-    Binding { target: displaysWindowItem; property: "checked"; value: AppViewModel.leftPanelVisible && leftPanel.detached }
-    Binding { target: displaysStatusBarItem; property: "checked"; value: leftPanel.statusBarVisible }
-
-    Binding { target: debugHideItem; property: "checked"; value: !AppViewModel.debugPanelVisible }
-    Binding { target: debugSidebarItem; property: "checked"; value: AppViewModel.debugPanelVisible && !probeDrawer.detached }
-    Binding { target: debugWindowItem; property: "checked"; value: AppViewModel.debugPanelVisible && probeDrawer.detached }
-    Binding { target: debugStatusBarItem; property: "checked"; value: probeDrawer.statusBarVisible }
-
-    Binding { target: statusBarMenuItem; property: "checked"; value: AppViewModel.statusBarVisible }
-    Binding { target: mainWindowMenuItem; property: "checked"; value: mainWindow.isWindowActive(mainWindow) }
 
     // 系统原生目录选择器（选定目录后只显示路径，绝不在点击 Play 前预加载）
     Platform.FolderDialog {
@@ -1515,10 +1547,37 @@ Window {
         }
     }
 
+    // -------------------- 全平台统一自绘 QML 菜单栏 --------------------
+    AppMenuBar {
+        id: appMenuBar
+        objectName: "appMenuBar"
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        overlayParent: mainWindow.contentItem
+        menus: mainWindow.buildCustomMenuBarModel(
+                   mainWindow.customMenuRevision,
+                   AppViewModel.workspaceModified,
+                   AppViewModel.leftPanelVisible,
+                   AppViewModel.debugPanelVisible,
+                   AppViewModel.statusBarVisible,
+                   mainWindow.displaysPosition,
+                   mainWindow.debugPosition,
+                   leftPanel.statusBarVisible,
+                   probeDrawer.statusBarVisible,
+                   AppViewModel.activeAppWindow,
+                   mainWindow.playbackStopped
+               )
+        onAboutToOpen: mainWindow.closePopup()
+        onItemTriggered: function(itemId) {
+            mainWindow.handleCustomMenuItemTriggered(itemId)
+        }
+    }
+
     // -------------------- 顶部日志目录历史与工作区栏 --------------------
     Rectangle {
         id: directoryBar
-        anchors.top: parent.top
+        anchors.top: appMenuBar.visible ? appMenuBar.bottom : parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         height: 32
@@ -1549,12 +1608,18 @@ Window {
 
             AppButton {
                 id: browseButton
+                objectName: "browseButton"
                 anchors.verticalCenter: parent.verticalCenter
                 text: "Browse..."
                 implicitWidth: 74
+                enabledState: mainWindow.playbackStopped
                 tooltipText: TooltipBus.text("topbar.browse_button")
                 statusHint: TooltipBus.text("status.browse_button")
-                onClicked: folderDialog.open()
+                onClicked: {
+                    if (mainWindow.playbackStopped) {
+                        folderDialog.open()
+                    }
+                }
             }
 
             Rectangle {
@@ -1581,12 +1646,16 @@ Window {
                 objectName: "workspaceDropdown"
                 anchors.verticalCenter: parent.verticalCenter
                 implicitWidth: 112
+                enabledState: mainWindow.playbackStopped
                 currentValue: (AppViewModel.workspaceModified ? "*" : "") + AppViewModel.activeWorkspace
                 boldText: AppViewModel.workspaceModified
                 statusHint: TooltipBus.text("status.workspace_dropdown")
                 externalPopup: true
                 expanded: mainWindow.popupOpen && mainWindow.activePopupTag === "workspace"
                 onToggleRequested: {
+                    if (!mainWindow.playbackStopped) {
+                        return
+                    }
                     mainWindow.openPopup(
                         "workspace",
                         workspaceDropdown,
@@ -1606,9 +1675,14 @@ Window {
                 iconSource: ":/ui_icons/configuration.png"
                 iconSize: 16
                 borderless: true
+                enabledState: mainWindow.playbackStopped
                 tooltipText: TooltipBus.text("topbar.workspace_config_button")
                 statusHint: TooltipBus.text("status.workspace_config_button")
-                onClicked: AppViewModel.setConfigWindowOpen(true)
+                onClicked: {
+                    if (mainWindow.playbackStopped) {
+                        AppViewModel.setConfigWindowOpen(true)
+                    }
+                }
             }
         }
 
@@ -1617,7 +1691,10 @@ Window {
         Rectangle {
             id: logDirDropdown
             objectName: "logDirDropdown"
-            readonly property bool isExpanded: mainWindow.popupOpen &&
+            readonly property bool enabledState: mainWindow.playbackStopped
+            readonly property bool canExpand: enabledState && AppViewModel.recentLogDirectories.length > 0
+            readonly property bool isExpanded: enabledState &&
+                                               mainWindow.popupOpen &&
                                                mainWindow.activePopupTag === "log_history"
             anchors.left: logDirLabel.right
             anchors.leftMargin: Theme.spacingSm
@@ -1626,13 +1703,15 @@ Window {
             anchors.verticalCenter: parent.verticalCenter
             height: Theme.controlHeight
             radius: Theme.radiusSm
-            color: dirMouse.pressed
-                       ? Theme.bgPressed
-                       : (dirMouse.containsMouse ? Theme.bgSurface : Theme.bgBase)
+            color: !enabledState
+                       ? Theme.bgSurface
+                       : (dirMouse.pressed
+                              ? Theme.bgPressed
+                              : (dirMouse.containsMouse ? Theme.bgSurface : Theme.bgBase))
             border.width: 1
             border.color: isExpanded
                               ? Theme.borderAccent
-                              : (dirMouse.containsMouse ? Theme.borderStrong : Theme.borderSubtle)
+                              : ((enabledState && dirMouse.containsMouse) ? Theme.borderStrong : Theme.borderSubtle)
             clip: true
 
             Text {
@@ -1647,7 +1726,7 @@ Window {
                           : "No log directory selected"
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeXs
-                color: AppViewModel.logDirectory.length > 0
+                color: (logDirDropdown.enabledState && AppViewModel.logDirectory.length > 0)
                            ? Theme.textPrimary
                            : Theme.textMuted
             }
@@ -1669,11 +1748,11 @@ Window {
                     source: logDirDropdown.isExpanded
                                 ? ":/ui_icons/dropdown_on.png"
                                 : ":/ui_icons/dropdown_off.png"
-                    color: AppViewModel.recentLogDirectories.length > 0
+                    color: logDirDropdown.canExpand
                                ? Theme.iconDefault
                                : Theme.iconDisabled
                     overlayColor: {
-                        if (AppViewModel.recentLogDirectories.length === 0) {
+                        if (!logDirDropdown.canExpand) {
                             return "transparent"
                         }
                         if (dirMouse.pressed) {
@@ -1691,7 +1770,7 @@ Window {
                 id: dirMouse
                 anchors.fill: parent
                 hoverEnabled: true
-                cursorShape: AppViewModel.recentLogDirectories.length > 0
+                cursorShape: logDirDropdown.canExpand
                                  ? Qt.PointingHandCursor
                                  : Qt.ArrowCursor
 
@@ -1728,7 +1807,7 @@ Window {
                 onExited: updateZoneHints(false, -1)
                 onPressed: TooltipBus.hideAll()
                 onClicked: {
-                    if (AppViewModel.recentLogDirectories.length === 0) {
+                    if (!logDirDropdown.canExpand) {
                         return
                     }
                     mainWindow.openPopup(
@@ -1779,15 +1858,46 @@ Window {
             anchors.bottom: parent.bottom
             anchors.left: parent.left
             width: mainWindow.leftPanelWidth
-            title: "DISPLAYS"
-            windowTitle: "Displays"
+            title: "Displays Panel"
+            windowTitle: "Displays Panel"
             detachedDefaultWidth: Math.max(300, mainWindow.leftPanelWidth)
             detachedDefaultHeight: 620
             uiDebugActive: mainWindow.uiDebugSecondaryActive
             uiDebugShowLabels: mainWindow.uiDebugShowLabels
-            closeTooltipText: TooltipBus.text("layers.panel_close")
+            onHeaderContextMenuRequested: function(anchorItem, localX, localY) {
+                mainWindow.openContextMenu(
+                    "panel_header_displays",
+                    anchorItem,
+                    localX,
+                    localY,
+                    [
+                        { id: "float", label: "Float Window" },
+                        { type: "separator" },
+                        { id: "close", label: "Close" }
+                    ],
+                    function(actionId) {
+                        if (actionId === "float") {
+                            leftPanel.floatToWindow()
+                        } else if (actionId === "close") {
+                            leftPanel.closeRequested()
+                        }
+                    },
+                    140
+                )
+            }
             onDetachRequested: mainWindow.closePopup()
-            onDetachedChanged: mainWindow.syncOpenDetachedWindowsModel()
+            onDetachedChanged: {
+                if (leftPanel.detached) {
+                    mainWindow.displaysPosition = "float"
+                }
+                mainWindow.syncOpenDetachedWindowsModel()
+                mainWindow.customMenuRevision++
+            }
+            onDocked: {
+                mainWindow.displaysPosition = "dock"
+                mainWindow.customMenuRevision++
+            }
+            onStatusBarVisibleChanged: mainWindow.customMenuRevision++
             onPanelVisibleChanged: mainWindow.syncOpenDetachedWindowsModel()
             onCloseRequested: AppViewModel.setLeftPanelVisible(false)
 
@@ -3494,28 +3604,25 @@ Window {
             anchors.right: parent.right
             width: mainWindow.rightPanelWidth
 
-            function countDockedLogs() {
-                void mainWindow.logPanelLayoutRevision
+            property int dockedLogsCount: 0
+            property var dockedSlotMap: ({})
+            readonly property int totalDockedCount: dockedLogsCount + (probeDrawer.isDockedVisible ? 1 : 0)
+            visible: totalDockedCount > 0
+
+            function refreshDockedLayout() {
                 let count = 0
+                let slots = {}
                 for (let i = 0; i < logPanelsRepeater.count; ++i) {
                     const lv = logPanelsRepeater.itemAt(i)
                     if (lv && lv.isDockedVisible) {
+                        slots[i] = count
                         count++
                     }
                 }
-                return count
-            }
-
-            function dockedSlotForLog(repIndex) {
-                void mainWindow.logPanelLayoutRevision
-                let slot = 0
-                for (let i = 0; i < repIndex && i < logPanelsRepeater.count; ++i) {
-                    const lv = logPanelsRepeater.itemAt(i)
-                    if (lv && lv.isDockedVisible) {
-                        slot++
-                    }
+                dockedSlotMap = slots
+                if (dockedLogsCount !== count) {
+                    dockedLogsCount = count
                 }
-                return slot
             }
 
             function firstEnabledLogIndex() {
@@ -3544,19 +3651,22 @@ Window {
                 return Math.max(0, botY - topY)
             }
 
-            readonly property int dockedLogsCount: countDockedLogs()
-            readonly property int totalDockedCount: dockedLogsCount + (probeDrawer.isDockedVisible ? 1 : 0)
-            visible: totalDockedCount > 0
+            Component.onCompleted: refreshDockedLayout()
 
             Repeater {
                 id: logPanelsRepeater
                 model: logViewsListModel
 
+                onItemAdded: rightDockArea.refreshDockedLayout()
+                onItemRemoved: rightDockArea.refreshDockedLayout()
+
                 delegate: LogPanelView {
                     required property int index
                     required property var model
 
-                    readonly property int dockedSlot: rightDockArea.dockedSlotForLog(index)
+                    readonly property int dockedSlot: (rightDockArea.dockedSlotMap[index] !== undefined)
+                                                          ? rightDockArea.dockedSlotMap[index]
+                                                          : 0
 
                     rendererId: model.rendererId
                     rendererName: model.logName
@@ -3579,22 +3689,27 @@ Window {
                     height: isDockedVisible ? rightDockArea.slotHeight(dockedSlot, rightDockArea.totalDockedCount) : 0
 
                     onIsDockedVisibleChanged: {
+                        rightDockArea.refreshDockedLayout()
                         mainWindow.logPanelLayoutRevision++
                         mainWindow.syncOpenDetachedWindowsModel()
                     }
                     onDetachedChanged: {
+                        if (detached) {
+                            mainWindow.updateLogViewPositionStore(rendererId, "float")
+                        }
                         mainWindow.logPanelLayoutRevision++
                         mainWindow.syncOpenDetachedWindowsModel()
-                        mainWindow.syncNativeMenuCheckStates(true)
+                        mainWindow.customMenuRevision++
                     }
+                    onDocked: mainWindow.updateLogViewPositionStore(rendererId, "dock")
                     onStatusBarVisibleChanged: {
                         mainWindow.logPanelLayoutRevision++
-                        mainWindow.syncNativeMenuCheckStates(true)
+                        mainWindow.customMenuRevision++
                     }
                     onPanelEnabledChanged: {
                         mainWindow.logPanelLayoutRevision++
                         mainWindow.syncOpenDetachedWindowsModel()
-                        mainWindow.syncNativeMenuCheckStates(true)
+                        mainWindow.customMenuRevision++
                     }
                 }
             }
@@ -3622,18 +3737,47 @@ Window {
                     rightDockArea.slotHeight(rightDockArea.dockedLogsCount, rightDockArea.totalDockedCount) -
                     (debugTopDivider.visible ? 1 : 0)
                 )
-                title: "DEBUG"
-                windowTitle: "Debug"
+                title: "Debug Panel"
+                windowTitle: "Debug Panel"
                 detachedDefaultWidth: Math.max(420, mainWindow.rightPanelWidth)
                 detachedDefaultHeight: 560
                 uiDebugActive: mainWindow.uiDebugSecondaryActive
                 uiDebugShowLabels: mainWindow.uiDebugShowLabels
-                closeTooltipText: TooltipBus.text("debug.panel_close")
+                onHeaderContextMenuRequested: function(anchorItem, localX, localY) {
+                    mainWindow.openContextMenu(
+                        "panel_header_debug",
+                        anchorItem,
+                        localX,
+                        localY,
+                        [
+                            { id: "float", label: "Float Window" },
+                            { type: "separator" },
+                            { id: "close", label: "Close" }
+                        ],
+                        function(actionId) {
+                            if (actionId === "float") {
+                                probeDrawer.floatToWindow()
+                            } else if (actionId === "close") {
+                                probeDrawer.closeRequested()
+                            }
+                        },
+                        140
+                    )
+                }
                 onDetachRequested: mainWindow.closePopup()
                 onDetachedChanged: {
+                    if (probeDrawer.detached) {
+                        mainWindow.debugPosition = "float"
+                    }
                     mainWindow.logPanelLayoutRevision++
                     mainWindow.syncOpenDetachedWindowsModel()
+                    mainWindow.customMenuRevision++
                 }
+                onDocked: {
+                    mainWindow.debugPosition = "dock"
+                    mainWindow.customMenuRevision++
+                }
+                onStatusBarVisibleChanged: mainWindow.customMenuRevision++
                 onPanelVisibleChanged: {
                     mainWindow.logPanelLayoutRevision++
                     mainWindow.syncOpenDetachedWindowsModel()

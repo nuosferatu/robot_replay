@@ -45,8 +45,10 @@ Window {
 
     // 点击系统窗口关闭按钮即等价于“取消”，保持当前工作区与未保存修改不变
     onClosing: function(closeEvent) {
-        closeEvent.accepted = false
-        unsavedWindow.cancelRequested()
+        void closeEvent
+        if (unsavedWindow.visible) {
+            unsavedWindow.cancelRequested()
+        }
     }
 
     Column {

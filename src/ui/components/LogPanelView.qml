@@ -3,7 +3,7 @@ import RobotReplay
 import RobotReplay.App 1.0
 
 // 可多实例化的统一日志视图面板（支持任意多个 LogView 渲染器独立停靠等分或弹出为独立窗口）：
-// - 每个实例独立维护持久化 ListModel、滚动位置、最小滚动高亮跟踪、过滤标签与独立窗口状态栏；
+// - 每个实例绑定独立 C++ 虚拟列表模型（LogListModel），尾插增量追加不打断滚动位置，支持最小滚动高亮跟踪、过滤标签与独立窗口状态栏；
 // - 独立窗口标题遵循 "Logs - <LogView名称>"，内部第一行最右侧固定对齐 inside 回归停靠按钮。
 Item {
     id: root
@@ -32,15 +32,18 @@ Item {
     readonly property alias tagFilterDropItem: logTagFilterDrop
     readonly property alias locateButtonItem: logLocateBtn
     readonly property alias listViewItem: logListView
+    readonly property string windowTitle: panel.windowTitle
 
-    // 独立窗口内持久化日志模型（原地增量追加，切换焦点/弹出/缩放均不丢失滚动位置）
-    ListModel {
-        id: logListModel
-    }
-    property int activeLogFirstIndex: -1
-    property int activeLogLastIndex: -1
-    property int prevActiveLogFirstIndex: -1
-    property bool lastLogShowTag: true
+    signal docked()
+
+    // 独立 C++ 虚拟日志列表模型（直接按行号零拷贝读取 TimelineStore，切换焦点/弹出/缩放均不丢失滚动位置）
+    readonly property var logModel: root.rendererId.length > 0 ? AppViewModel.logModelFor(root.rendererId) : null
+    readonly property int activeLogFirstIndex: logModel ? logModel.activeFirstIndex : -1
+    readonly property int activeLogLastIndex: logModel ? logModel.activeLastIndex : -1
+    readonly property int prevActiveLogFirstIndex: logModel ? logModel.prevActiveFirstIndex : -1
+    property bool isDestroyed: false
+
+    Component.onDestruction: isDestroyed = true
 
     visible: isDockedVisible
 
@@ -82,8 +85,8 @@ Item {
     // 最小滚动重新定位当前高亮日志行（Keep-in-View）：
     // 在停靠态与带底部 3 行状态栏的独立窗口态下均按真实可视区高度精确贴紧顶边或底边，避免遮挡
     function repositionActiveLog() {
-        if (!root.panelEnabled ||
-            logListModel.count === 0 || activeLogFirstIndex < 0 || activeLogLastIndex < 0 ||
+        if (!root.panelEnabled || !root.logModel ||
+            root.logModel.count === 0 || activeLogFirstIndex < 0 || activeLogLastIndex < 0 ||
             logListView.height <= 0) {
             return
         }
@@ -120,26 +123,20 @@ Item {
     }
 
     function applyLogFollowScroll() {
-        if (!root.follow) {
+        if (root.isDestroyed || !root.follow) {
             return
         }
         repositionActiveLog()
     }
 
     function locateActiveLog() {
-        if (!root.panelEnabled || logListModel.count === 0) {
+        if (!root.panelEnabled || !root.logModel || root.logModel.count === 0) {
             return
         }
 
         let targetIdx = activeLogFirstIndex
         if (targetIdx < 0) {
-            const curTs = AppViewModel.currentTsMs
-            for (let i = logListModel.count - 1; i >= 0; --i) {
-                if (logListModel.get(i).tsMs <= curTs) {
-                    targetIdx = i
-                    break
-                }
-            }
+            targetIdx = root.logModel.findLastIndexAtOrBefore(AppViewModel.currentTsMs)
             if (targetIdx < 0) {
                 targetIdx = 0
             }
@@ -150,125 +147,42 @@ Item {
         logListView.forceLayout()
     }
 
-    function syncLogListModel() {
-        if (!root.panelEnabled || root.rendererId.length === 0) {
-            return
-        }
-
-        const logs = AppViewModel.visibleLogsFor(root.rendererId)
-        const prevCount = logListModel.count
-
-        // 定长环形窗口原地增量同步：
-        // - 当新日志追加且超过 20 条上限时，头部旧行向前滑出（shift > 0），只需 remove(0, shift) 并尾插新增行；
-        // - 仅当发生跨窗口跳转或切换过滤条件导致无重叠时，才重建这最多 20 条记录。
-        let overlapShift = -1
-        if (prevCount > 0 && logs.length > 0) {
-            for (let s = 0; s < prevCount; ++s) {
-                const candidate = logListModel.get(s)
-                if (candidate.tsMs === logs[0].tsMs && candidate.content === logs[0].content) {
-                    const overlapLen = prevCount - s
-                    if (overlapLen <= logs.length) {
-                        const lastOld = logListModel.get(prevCount - 1)
-                        const matchNew = logs[overlapLen - 1]
-                        if (lastOld.tsMs === matchNew.tsMs && lastOld.content === matchNew.content) {
-                            overlapShift = s
-                            break
-                        }
-                    }
+    Connections {
+        target: root.logModel
+        ignoreUnknownSignals: true
+        function onSynced(modelWasReset, activeChanged) {
+            if (!root.panelEnabled || !root.follow) {
+                return
+            }
+            if (activeChanged || modelWasReset) {
+                root.applyLogFollowScroll()
+                if (modelWasReset) {
+                    Qt.callLater(root.applyLogFollowScroll)
                 }
             }
-        }
-
-        let firstMatched = -1
-        let lastMatched = -1
-        if (overlapShift >= 0) {
-            if (overlapShift > 0) {
-                logListModel.remove(0, overlapShift)
-            }
-            const keptCount = logListModel.count
-            for (let i = 0; i < keptCount; ++i) {
-                const nextCur = Boolean(logs[i].isCurrent)
-                if (logListModel.get(i).isCurrent !== nextCur) {
-                    logListModel.setProperty(i, "isCurrent", nextCur)
-                }
-                if (nextCur) {
-                    if (firstMatched < 0) {
-                        firstMatched = i
-                    }
-                    lastMatched = i
-                }
-            }
-            for (let j = keptCount; j < logs.length; ++j) {
-                const row = logs[j]
-                const isCur = Boolean(row.isCurrent)
-                logListModel.append({
-                    tsMs: row.tsMs,
-                    tag: row.tag,
-                    content: row.content,
-                    isCurrent: isCur
-                })
-                if (isCur) {
-                    if (firstMatched < 0) {
-                        firstMatched = j
-                    }
-                    lastMatched = j
-                }
-            }
-        } else {
-            logListModel.clear()
-            for (let k = 0; k < logs.length; ++k) {
-                const row = logs[k]
-                const isCur = Boolean(row.isCurrent)
-                logListModel.append({
-                    tsMs: row.tsMs,
-                    tag: row.tag,
-                    content: row.content,
-                    isCurrent: isCur
-                })
-                if (isCur) {
-                    if (firstMatched < 0) {
-                        firstMatched = k
-                    }
-                    lastMatched = k
-                }
-            }
-        }
-
-        prevActiveLogFirstIndex = activeLogFirstIndex
-        activeLogFirstIndex = firstMatched
-        activeLogLastIndex = lastMatched
-
-        const showTagChanged = (lastLogShowTag !== root.showTag)
-        lastLogShowTag = root.showTag
-
-        if (root.follow) {
-            applyLogFollowScroll()
-            if (showTagChanged) {
-                Qt.callLater(applyLogFollowScroll)
-            }
-        } else if (showTagChanged && activeLogFirstIndex >= 0) {
-            Qt.callLater(repositionActiveLog)
         }
     }
 
-    Component.onCompleted: syncLogListModel()
+    Component.onCompleted: {
+        if (root.panelEnabled && root.follow) {
+            Qt.callLater(root.applyLogFollowScroll)
+        }
+    }
     onPanelEnabledChanged: {
-        if (panelEnabled) {
-            syncLogListModel()
+        if (panelEnabled && follow) {
+            Qt.callLater(root.applyLogFollowScroll)
         }
     }
-    onTagFilterChanged: syncLogListModel()
-    onShowTagChanged: syncLogListModel()
+    onShowTagChanged: {
+        if (root.follow) {
+            Qt.callLater(root.applyLogFollowScroll)
+        } else if (activeLogFirstIndex >= 0) {
+            Qt.callLater(root.repositionActiveLog)
+        }
+    }
     onFollowChanged: {
         if (follow) {
-            Qt.callLater(applyLogFollowScroll)
-        }
-    }
-
-    Connections {
-        target: AppViewModel
-        function onStateChanged() {
-            root.syncLogListModel()
+            Qt.callLater(root.applyLogFollowScroll)
         }
     }
 
@@ -290,13 +204,36 @@ Item {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        title: "LOGS - " + root.rendererName
-        windowTitle: "Logs - " + root.rendererName
+        title: "Logs Panel - " + root.rendererName
+        windowTitle: "Logs Panel - " + root.rendererName
         detachedDefaultWidth: root.defaultDetachedWidth
         detachedDefaultHeight: 520
         uiDebugActive: root.uiDebugActive
         uiDebugShowLabels: root.uiDebugShowLabels
-        closeTooltipText: TooltipBus.text("logs.panel_close")
+        onHeaderContextMenuRequested: function(anchorItem, localX, localY) {
+            if (!root.popupController) {
+                return
+            }
+            root.popupController.openContextMenu(
+                "panel_header_log_" + root.rendererId,
+                anchorItem,
+                localX,
+                localY,
+                [
+                    { id: "float", label: "Float Window" },
+                    { type: "separator" },
+                    { id: "close", label: "Close" }
+                ],
+                function(actionId) {
+                    if (actionId === "float") {
+                        panel.floatToWindow()
+                    } else if (actionId === "close") {
+                        panel.closeRequested()
+                    }
+                },
+                140
+            )
+        }
         onDetachRequested: {
             if (root.popupController) {
                 root.popupController.closePopup()
@@ -307,6 +244,7 @@ Item {
                 Qt.callLater(root.applyLogFollowScroll)
             }
         }
+        onDocked: root.docked()
         onStatusBarVisibleChanged: {
             if (root.follow) {
                 Qt.callLater(root.applyLogFollowScroll)
@@ -435,7 +373,7 @@ Item {
             spacing: 2
             boundsBehavior: Flickable.StopAtBounds
             interactive: !root.follow
-            model: logListModel
+            model: root.logModel
 
             onHeightChanged: {
                 if (root.follow) {

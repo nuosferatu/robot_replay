@@ -13,6 +13,7 @@ Item {
     property string emptyPlaceholder: "None"
     property bool expanded: false
     property bool boldText: false
+    property bool enabledState: true
     // 若置于窄高度顶栏中，设为 true 并由顶层覆盖层托管弹出面板，避免越界被拦截
     property bool externalPopup: false
     property string tooltipText: ""
@@ -27,6 +28,12 @@ Item {
     implicitWidth: 100
     implicitHeight: Theme.controlHeight
     z: expanded ? 100 : 1
+
+    onEnabledStateChanged: {
+        if (!enabledState && expanded) {
+            expanded = false
+        }
+    }
 
     function isOptionChecked(value) {
         if (multiSelect) {
@@ -52,9 +59,11 @@ Item {
         id: triggerBox
         anchors.fill: parent
         radius: Theme.radiusSm
-        color: triggerMouse.containsMouse || root.expanded ? Theme.bgHover : Theme.bgElevated
+        color: !root.enabledState
+                   ? Theme.bgSurface
+                   : ((triggerMouse.containsMouse || root.expanded) ? Theme.bgHover : Theme.bgElevated)
         border.width: 1
-        border.color: root.expanded ? Theme.borderAccent : Theme.borderSubtle
+        border.color: (root.enabledState && root.expanded) ? Theme.borderAccent : Theme.borderSubtle
 
         Text {
             id: valueLabel
@@ -68,7 +77,7 @@ Item {
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSizeSm
             font.weight: root.boldText ? Font.Bold : Font.Normal
-            color: Theme.textPrimary
+            color: root.enabledState ? Theme.textPrimary : Theme.textMuted
         }
 
         AppIcon {
@@ -78,11 +87,14 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             width: 11
             height: 11
-            source: root.expanded
+            source: (root.enabledState && root.expanded)
                         ? ":/ui_icons/dropdown_on.png"
                         : ":/ui_icons/dropdown_off.png"
-            color: Theme.iconDefault
+            color: root.enabledState ? Theme.iconDefault : Theme.iconDisabled
             overlayColor: {
+                if (!root.enabledState) {
+                    return "transparent"
+                }
                 if (triggerMouse.pressed) {
                     return Theme.iconPressedOverlay
                 }
@@ -97,7 +109,7 @@ Item {
             id: triggerMouse
             anchors.fill: parent
             hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
+            cursorShape: root.enabledState ? Qt.PointingHandCursor : Qt.ArrowCursor
 
             function resolvedTooltip() {
                 if (root.tooltipText.length > 0) {
@@ -115,6 +127,9 @@ Item {
             }
             onPressed: TooltipBus.hideAll()
             onClicked: {
+                if (!root.enabledState) {
+                    return
+                }
                 if (root.externalPopup) {
                     root.toggleRequested()
                 } else {
@@ -148,7 +163,7 @@ Item {
     // 非托管模式下直接在触发框正下方左对齐渲染弹出列表
     Rectangle {
         id: popupMenu
-        visible: !root.externalPopup && root.expanded
+        visible: root.enabledState && !root.externalPopup && root.expanded
         anchors.top: triggerBox.bottom
         anchors.topMargin: 1
         anchors.left: triggerBox.left

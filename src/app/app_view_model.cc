@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QJSEngine>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaObject>
@@ -16,6 +17,9 @@
 #include <QUrl>
 #include <QVariantMap>
 
+#include <unordered_set>
+
+#include "app/log_list_model.h"
 #include "app/platform_window.h"
 
 namespace robot_replay {
@@ -23,7 +27,6 @@ namespace robot_replay {
 namespace {
 
 constexpr int PLAYBACK_TICK_INTERVAL_MS = 100;
-constexpr size_t MAX_VISIBLE_LOGS_IN_PANEL = 20;
 
 QStringList MergeUnique(QStringList base, const QString& must_include) {
     if (!must_include.isEmpty() && !base.contains(must_include)) {
@@ -193,6 +196,7 @@ AppViewModel::AppViewModel(AppController& controller,
         }
 
         ++scene_revision_;
+        SyncLogModels();
         SyncPlaybackTimer();
         emit stateChanged();
 
@@ -201,6 +205,8 @@ AppViewModel::AppViewModel(AppController& controller,
             ScheduleRepaintAllWindows();
         }
     });
+
+    SyncLogModels();
 }
 
 AppViewModel::~AppViewModel() {
@@ -211,11 +217,11 @@ AppViewModel::~AppViewModel() {
 }
 
 void AppViewModel::ScheduleRepaintAllWindows() {
-    if (exit_requested_ || !GetPlatformCapabilities().needs_post_theme_window_repaint) {
+    if (!GetPlatformCapabilities().needs_post_theme_window_repaint) {
         return;
     }
-    auto repaint_now = [this]() {
-        if (exit_requested_ || qGuiApp == nullptr) {
+    auto repaint_now = []() {
+        if (qGuiApp == nullptr) {
             return;
         }
         for (QWindow* win : qGuiApp->topLevelWindows()) {
@@ -818,12 +824,7 @@ QVariantList AppViewModel::BuildVisibleLogsForConfig(const LogViewRendererConfig
     const std::string tag_filter = log_cfg.tag_filter.empty() ? "All" : log_cfg.tag_filter;
     const int64_t upper_ts = std::max(pb.current_ts_ms, pb.max_viewed_ts_ms);
     auto logs = controller_.Playback().Store().QueryLogsUpTo(
-        log_cfg.topic, upper_ts, MAX_VISIBLE_LOGS_IN_PANEL, tag_filter);
-    // 定长 20 条环形窗口：正常前向回放或窗口内回退时保留原窗口；若回跳到早于当前 20 条起点的时间，则以当前时刻重锚定 20 条窗口
-    if (!logs.empty() && pb.current_ts_ms < logs.front().data_ts_ms) {
-        logs = controller_.Playback().Store().QueryLogsUpTo(
-            log_cfg.topic, pb.current_ts_ms, MAX_VISIBLE_LOGS_IN_PANEL, tag_filter);
-    }
+        log_cfg.topic, upper_ts, 0, tag_filter);
 
     bool has_matched_slice = false;
     int64_t matched_slice_ts = 0;
@@ -875,8 +876,8 @@ QVariantList AppViewModel::LogViewsModel() const {
         QVariantMap entry;
         entry.insert(QStringLiteral("rendererId"), QString::fromStdString(log_cfg->id));
         entry.insert(QStringLiteral("name"), name);
-        entry.insert(QStringLiteral("windowTitle"), QStringLiteral("Logs - ") + name);
-        entry.insert(QStringLiteral("panelTitle"), QStringLiteral("LOGS - ") + name);
+        entry.insert(QStringLiteral("windowTitle"), QStringLiteral("Logs Panel - ") + name);
+        entry.insert(QStringLiteral("panelTitle"), QStringLiteral("Logs Panel - ") + name);
         entry.insert(QStringLiteral("enabled"), log_cfg->enabled);
         entry.insert(
             QStringLiteral("topic"),
@@ -901,6 +902,69 @@ QVariantList AppViewModel::visibleLogsFor(const QString& renderer_id) const {
         }
     }
     return {};
+}
+
+LogListModel* AppViewModel::EnsureLogModel(const std::string& renderer_id) {
+    const auto it = log_models_.find(renderer_id);
+    if (it != log_models_.end()) {
+        return it->second;
+    }
+    auto* model = new LogListModel(controller_.Playback().Store(), this);
+    QJSEngine::setObjectOwnership(model, QJSEngine::CppOwnership);
+    log_models_.emplace(renderer_id, model);
+    return model;
+}
+
+void AppViewModel::SyncLogModels() {
+    std::unordered_set<std::string> active_ids;
+    const auto& pb = controller_.Playback().GetState();
+    const WorldSnapshot& snap = controller_.Playback().GetCurrentSnapshot();
+
+    for (const auto& r : controller_.GetState().renderers) {
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg == nullptr) {
+            continue;
+        }
+        active_ids.insert(log_cfg->id);
+        LogListModel* model = EnsureLogModel(log_cfg->id);
+        model->Sync(pb, snap, *log_cfg);
+    }
+
+    for (auto it = log_models_.begin(); it != log_models_.end();) {
+        if (active_ids.find(it->first) == active_ids.end()) {
+            if (it->second != nullptr) {
+                it->second->ResetEmpty();
+                it->second->deleteLater();
+            }
+            it = log_models_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+QObject* AppViewModel::logModelFor(const QString& renderer_id) {
+    const std::string target_id = renderer_id.toStdString();
+    if (target_id.empty()) {
+        return nullptr;
+    }
+    const auto existing = log_models_.find(target_id);
+    if (existing != log_models_.end()) {
+        return existing->second;
+    }
+    LogListModel* model = EnsureLogModel(target_id);
+    for (const auto& r : controller_.GetState().renderers) {
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg != nullptr && log_cfg->id == target_id) {
+            model->Sync(
+                controller_.Playback().GetState(),
+                controller_.Playback().GetCurrentSnapshot(),
+                *log_cfg
+            );
+            break;
+        }
+    }
+    return model;
 }
 
 QVariantList AppViewModel::VisibleLogsModel() const {
@@ -1206,6 +1270,36 @@ void AppViewModel::configureWindow(QWindow* window, bool only_close_button) cons
     ConfigureNativeWindow(window, only_close_button);
 }
 
+void AppViewModel::OnTitlebarMenuWindowDestroyed(QObject* obj) {
+    UnregisterWindowTitlebarMenu(static_cast<QWindow*>(obj));
+}
+
+void AppViewModel::registerMainWindowTitlebarMenu(QWindow* window) {
+    if (window == nullptr) {
+        return;
+    }
+    QPointer<AppViewModel> self_guard(this);
+    QObject::connect(
+        window,
+        &QObject::destroyed,
+        this,
+        &AppViewModel::OnTitlebarMenuWindowDestroyed,
+        Qt::UniqueConnection);
+
+    WindowTitlebarMenuConfig cfg;
+    cfg.has_dock = false;
+    cfg.status_bar_label = QStringLiteral("Main Status Bar");
+    cfg.is_status_bar_checked = [self_guard]() {
+        return !self_guard.isNull() && self_guard->StatusBarVisible();
+    };
+    cfg.on_toggle_status_bar = [self_guard]() {
+        if (!self_guard.isNull()) {
+            self_guard->setStatusBarVisible(!self_guard->StatusBarVisible());
+        }
+    };
+    RegisterWindowTitlebarMenu(window, std::move(cfg));
+}
+
 void AppViewModel::registerFloatingWindowTitlebarMenu(QWindow* window, QObject* panel_target) {
     if (window == nullptr || panel_target == nullptr) {
         return;
@@ -1215,51 +1309,56 @@ void AppViewModel::registerFloatingWindowTitlebarMenu(QWindow* window, QObject* 
         window,
         &QObject::destroyed,
         this,
-        [window]() { UnregisterFloatingWindowTitlebarMenu(window); },
+        &AppViewModel::OnTitlebarMenuWindowDestroyed,
         Qt::UniqueConnection);
-    RegisterFloatingWindowTitlebarMenu(window, [target_guard]() {
+
+    WindowTitlebarMenuConfig cfg;
+    cfg.has_dock = true;
+    cfg.status_bar_label = QStringLiteral("Status Bar");
+    cfg.is_status_bar_checked = [target_guard]() {
+        return !target_guard.isNull() && target_guard->property("statusBarVisible").toBool();
+    };
+    cfg.on_toggle_status_bar = [target_guard]() {
+        if (!target_guard.isNull()) {
+            const bool cur = target_guard->property("statusBarVisible").toBool();
+            target_guard->setProperty("statusBarVisible", !cur);
+        }
+    };
+    cfg.on_dock_window = [target_guard]() {
         if (!target_guard.isNull()) {
             QMetaObject::invokeMethod(target_guard.data(), "dockToSidebar", Qt::QueuedConnection);
         }
-    });
+    };
+    cfg.on_close_window = [target_guard]() {
+        if (!target_guard.isNull()) {
+            QMetaObject::invokeMethod(target_guard.data(), "hidePanel", Qt::QueuedConnection);
+        }
+    };
+    RegisterWindowTitlebarMenu(window, std::move(cfg));
 }
 
-void AppViewModel::unregisterFloatingWindowTitlebarMenu(QWindow* window) {
-    UnregisterFloatingWindowTitlebarMenu(window);
+void AppViewModel::unregisterWindowTitlebarMenu(QWindow* window) {
+    UnregisterWindowTitlebarMenu(window);
 }
 
-QStringList AppViewModel::floatingWindowTitlebarMenuItems(QWindow* window) const {
-    return GetFloatingWindowTitlebarMenuItems(window);
+QStringList AppViewModel::windowTitlebarMenuItems(QWindow* window) const {
+    return GetWindowTitlebarMenuItems(window);
 }
 
-bool AppViewModel::triggerFloatingWindowTitlebarDock(QWindow* window) {
-    return TriggerFloatingWindowTitlebarDockAction(window);
+bool AppViewModel::windowTitlebarStatusBarChecked(QWindow* window) const {
+    return IsWindowTitlebarStatusBarChecked(window);
 }
 
-void AppViewModel::syncNativeViewLogMenus(const QVariantList& states) const {
-    if (!GetPlatformCapabilities().needs_native_menu_state_sync) {
-        return;
-    }
-    std::vector<ViewLogSubmenuCheckState> native_states;
-    native_states.reserve(static_cast<size_t>(states.size()));
-    for (const QVariant& item : states) {
-        const QVariantMap map = item.toMap();
-        ViewLogSubmenuCheckState st;
-        st.submenu_title = map.value(QStringLiteral("title")).toString();
-        st.hide_checked = map.value(QStringLiteral("hide")).toBool();
-        st.dock_checked = map.value(QStringLiteral("dock")).toBool();
-        st.float_checked = map.value(QStringLiteral("float")).toBool();
-        st.status_bar_checked = map.value(QStringLiteral("statusBar"), true).toBool();
-        native_states.push_back(std::move(st));
-    }
-    SyncNativeViewLogSubmenus(native_states);
+bool AppViewModel::triggerWindowTitlebarDock(QWindow* window) {
+    return TriggerWindowTitlebarDockAction(window);
 }
 
-void AppViewModel::syncNativeWindowMenuCheck(const QString& active_title) const {
-    if (!GetPlatformCapabilities().needs_native_menu_state_sync) {
-        return;
-    }
-    SyncNativeWindowMenuActiveTitle(active_title);
+bool AppViewModel::triggerWindowTitlebarToggleStatusBar(QWindow* window) {
+    return TriggerWindowTitlebarStatusBarToggle(window);
+}
+
+bool AppViewModel::triggerWindowTitlebarClose(QWindow* window) {
+    return TriggerWindowTitlebarCloseAction(window);
 }
 
 void AppViewModel::bringAllWindowsToFront(QWindow* main_window) {
@@ -1307,42 +1406,6 @@ void AppViewModel::toggleFullScreenActiveWindow(QWindow* fallback_window) {
 
 void AppViewModel::scheduleRepaintAllWindows() {
     ScheduleRepaintAllWindows();
-}
-
-void AppViewModel::requestApplicationExit() {
-    if (exit_requested_) {
-        return;
-    }
-    exit_requested_ = true;
-
-    // 立即停止回放定时器与后台加载/模拟会话，避免关闭过程中继续触发 OpenGL 重绘或状态通知
-    playback_timer_.stop();
-    controller_.Playback().Stop();
-
-    // 直接隐藏并释放全部辅助子窗（含模态对话框与独立弹出面板窗）的原生句柄，避免残留 NSWindow 阻滞退出
-    if (qGuiApp != nullptr) {
-        for (QWindow* win : qGuiApp->topLevelWindows()) {
-            if (win != nullptr &&
-                (win->transientParent() != nullptr || win->property("isSecondaryWindow").toBool())) {
-                win->hide();
-                win->destroy();
-            }
-        }
-    }
-
-    emit applicationExitRequested();
-
-    // 投递到下一轮事件循环执行完整退出，并在 macOS 上主动唤醒原生事件循环确保立即返回
-    if (qGuiApp != nullptr) {
-        QMetaObject::invokeMethod(
-            qGuiApp,
-            []() {
-                QCoreApplication::quit();
-                WakePlatformEventLoop();
-            },
-            Qt::QueuedConnection
-        );
-    }
 }
 
 void AppViewModel::copyToClipboard(const QString& text) {

@@ -14,15 +14,13 @@ namespace robot_replay {
 namespace {
 
 QIcon g_current_app_icon;
-std::unordered_map<QWindow*, std::function<void()>> g_linux_floating_titlebar_callbacks;
+std::unordered_map<QWindow*, WindowTitlebarMenuConfig> g_linux_titlebar_menus;
 
 }  // namespace
 
 const PlatformCapabilities& GetPlatformCapabilities() {
     static constexpr PlatformCapabilities kCaps{
         /*needs_post_theme_window_repaint=*/false,
-        /*needs_native_menu_state_sync=*/false,
-        /*uses_global_menu_bar=*/false,
         /*supports_native_titlebar_dock_menu=*/false,
         /*supports_dynamic_icon_style=*/true,
         /*supports_native_titlebar_theme=*/false,
@@ -32,66 +30,105 @@ const PlatformCapabilities& GetPlatformCapabilities() {
 
 void ConfigurePlatformEnglishLocale() {}
 
-void InstallPlatformMenuSanitizer() {}
-
-void UninstallPlatformMenuSanitizer() {}
-
-void BindMainWindowCloseToQuit(QWindow* /*main_window*/,
-                               std::function<void()> /*on_main_window_closed*/) {}
-
-void UnbindMainWindowCloseToQuit() {}
-
-void WakePlatformEventLoop() {}
-
-void SyncNativeViewLogSubmenus(const std::vector<ViewLogSubmenuCheckState>& /*states*/) {}
-
-void SyncNativeWindowMenuActiveTitle(const QString& /*active_title*/) {}
-
 void ConfigureNativeWindow(QWindow* window, bool /*only_close_button*/) {
     if (window != nullptr && !g_current_app_icon.isNull()) {
         window->setIcon(g_current_app_icon);
     }
 }
 
-void RegisterFloatingWindowTitlebarMenu(QWindow* window, std::function<void()> on_dock_window) {
+void RegisterWindowTitlebarMenu(QWindow* window, WindowTitlebarMenuConfig config) {
     if (window == nullptr) {
         return;
     }
-    // Linux（X11/Wayland）桌面环境由窗口管理器控制标题栏右键菜单，暂仅保存回调供程序化触发
-    g_linux_floating_titlebar_callbacks[window] = std::move(on_dock_window);
+    // Linux（X11/Wayland）桌面环境由窗口管理器控制标题栏右键菜单，暂仅保存配置供程序化触发
+    g_linux_titlebar_menus[window] = std::move(config);
 }
 
-void UnregisterFloatingWindowTitlebarMenu(QWindow* window) {
+void UnregisterWindowTitlebarMenu(QWindow* window) {
     if (window == nullptr) {
         return;
     }
-    g_linux_floating_titlebar_callbacks.erase(window);
+    g_linux_titlebar_menus.erase(window);
 }
 
-QStringList GetFloatingWindowTitlebarMenuItems(QWindow* window) {
-    if (window == nullptr ||
-        g_linux_floating_titlebar_callbacks.find(window) ==
-            g_linux_floating_titlebar_callbacks.end()) {
+void ClearWindowTitlebarMenus() {
+    g_linux_titlebar_menus.clear();
+}
+
+QStringList GetWindowTitlebarMenuItems(QWindow* window) {
+    if (window == nullptr) {
         return {};
     }
-    return {
-        QStringLiteral("Minimize"),
-        QStringLiteral("Maximize"),
-        QStringLiteral("Close"),
-        QStringLiteral("Dock Window")
-    };
+    const auto it = g_linux_titlebar_menus.find(window);
+    if (it == g_linux_titlebar_menus.end()) {
+        return {};
+    }
+    QStringList items;
+    if (it->second.has_dock) {
+        items.push_back(QStringLiteral("Dock Window"));
+        items.push_back(QStringLiteral("---"));
+    }
+    if (!it->second.status_bar_label.isEmpty()) {
+        items.push_back(it->second.status_bar_label);
+        items.push_back(QStringLiteral("---"));
+    }
+    items.push_back(QStringLiteral("Minimize"));
+    items.push_back(QStringLiteral("Maximize"));
+    items.push_back(QStringLiteral("Close"));
+    return items;
 }
 
-bool TriggerFloatingWindowTitlebarDockAction(QWindow* window) {
+bool IsWindowTitlebarStatusBarChecked(QWindow* window) {
     if (window == nullptr) {
         return false;
     }
-    const auto it = g_linux_floating_titlebar_callbacks.find(window);
-    if (it == g_linux_floating_titlebar_callbacks.end() || !it->second) {
+    const auto it = g_linux_titlebar_menus.find(window);
+    if (it == g_linux_titlebar_menus.end() || !it->second.is_status_bar_checked) {
         return false;
     }
-    auto cb = it->second;
+    return it->second.is_status_bar_checked();
+}
+
+bool TriggerWindowTitlebarDockAction(QWindow* window) {
+    if (window == nullptr) {
+        return false;
+    }
+    const auto it = g_linux_titlebar_menus.find(window);
+    if (it == g_linux_titlebar_menus.end() || !it->second.has_dock || !it->second.on_dock_window) {
+        return false;
+    }
+    auto cb = it->second.on_dock_window;
     cb();
+    return true;
+}
+
+bool TriggerWindowTitlebarStatusBarToggle(QWindow* window) {
+    if (window == nullptr) {
+        return false;
+    }
+    const auto it = g_linux_titlebar_menus.find(window);
+    if (it == g_linux_titlebar_menus.end() || !it->second.on_toggle_status_bar) {
+        return false;
+    }
+    auto cb = it->second.on_toggle_status_bar;
+    cb();
+    return true;
+}
+
+bool TriggerWindowTitlebarCloseAction(QWindow* window) {
+    if (window == nullptr) {
+        return false;
+    }
+    const auto it = g_linux_titlebar_menus.find(window);
+    if (it == g_linux_titlebar_menus.end()) {
+        return false;
+    }
+    if (it->second.on_close_window) {
+        auto cb = it->second.on_close_window;
+        cb();
+        return true;
+    }
+    window->close();
     return true;
 }
 

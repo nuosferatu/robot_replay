@@ -25,6 +25,8 @@ qt_add_executable(robot_replay_app
     ${APP_ICON_SOURCES}
     font_loader.h
     font_loader.cc
+    log_list_model.h
+    log_list_model.cc
     app_view_model.h
     app_view_model.cc
     main.cc

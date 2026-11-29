@@ -18,8 +18,7 @@ Rectangle {
     property bool detached: false
     property bool statusBarVisible: true
     property string statusBarDefaultHint: ""
-    property string closeTooltipText: TooltipBus.text("panel.close")
-    property string floatTooltipText: TooltipBus.text("panel.float")
+    property string headerStatusHint: TooltipBus.text("status.panel_header")
     property int detachedDefaultWidth: 340
     property int detachedDefaultHeight: 560
     property int detachedMinWidth: 240
@@ -36,6 +35,8 @@ Rectangle {
 
     signal closeRequested()
     signal detachRequested()
+    signal docked()
+    signal headerContextMenuRequested(Item anchorItem, real localX, real localY)
 
     visible: isDockedVisible
     color: Theme.bgSurface
@@ -84,127 +85,68 @@ Rectangle {
         TooltipBus.clearStatusHintForRoot(detachedWindow.contentItem)
         detachedWindow.closeHostedPopup()
         root.detached = false
+        root.docked()
+    }
+
+    function hidePanel() {
+        TooltipBus.hideAll()
+        TooltipBus.clearStatusHintForRoot(detachedWindow.contentItem)
+        detachedWindow.closeHostedPopup()
+        root.detached = false
+        root.closeRequested()
     }
 
     Component.onDestruction: {
-        AppViewModel.unregisterFloatingWindowTitlebarMenu(detachedWindow)
+        TooltipBus.clearStatusHintFor(headerBar)
+        AppViewModel.unregisterWindowTitlebarMenu(detachedWindow)
     }
 
     Column {
         anchors.fill: parent
 
         Rectangle {
+            id: headerBar
+            objectName: "panelHeaderBar"
             width: parent.width
             height: Theme.panelHeaderHeight
             visible: root.title.length > 0
-            color: Theme.bgHeader
+            color: headerMouse.containsMouse ? Theme.bgHover : Theme.bgHeader
 
-            // 严格水平居中的面板标题
+            onVisibleChanged: {
+                if (!visible) {
+                    TooltipBus.clearStatusHintFor(headerBar)
+                }
+            }
+
+            // 严格水平居中的面板小标题（仅首字母大写；右键弹出 Hide / Float Window 快捷菜单）
             Text {
                 anchors.centerIn: parent
+                width: Math.max(0, parent.width - Theme.spacingMd * 2)
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
                 text: root.title
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeXs
                 font.weight: Font.DemiBold
-                font.letterSpacing: 0.4
+                font.letterSpacing: 0.2
                 color: Theme.textSecondary
             }
 
-            // 关闭按钮左侧：弹出为独立系统窗口按钮
-            Rectangle {
-                id: detachButton
-                objectName: "panelDetachButton"
-                visible: root.detachable
-                width: 18
-                height: 18
-                radius: Theme.radiusSm
-                anchors.right: root.closable ? closeButton.left : parent.right
-                anchors.rightMargin: root.closable ? 2 : Theme.spacingXs
-                anchors.verticalCenter: parent.verticalCenter
-                color: {
-                    if (detachMouse.pressed) {
-                        return Theme.bgPressed
-                    }
-                    return detachMouse.containsMouse ? Theme.bgHover : "transparent"
+            MouseArea {
+                id: headerMouse
+                objectName: "panelHeaderMouseArea"
+                anchors.fill: parent
+                hoverEnabled: true
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+
+                onContainsMouseChanged: {
+                    TooltipBus.setStatusHint(headerBar, containsMouse, root.headerStatusHint)
                 }
-
-                AppIcon {
-                    anchors.centerIn: parent
-                    width: 11
-                    height: 11
-                    source: ":/ui_icons/outside.png"
-                    color: Theme.iconDefault
-                    overlayColor: {
-                        if (detachMouse.pressed) {
-                            return Theme.iconPressedOverlay
-                        }
-                        if (detachMouse.containsMouse) {
-                            return Theme.iconHoverOverlay
-                        }
-                        return "transparent"
+                onPressed: TooltipBus.hideAll()
+                onClicked: function(mouse) {
+                    if (mouse.button === Qt.RightButton) {
+                        root.headerContextMenuRequested(headerBar, mouse.x, mouse.y)
                     }
-                }
-
-                MouseArea {
-                    id: detachMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-
-                    onContainsMouseChanged: {
-                        TooltipBus.handleHover(detachButton, containsMouse, root.floatTooltipText)
-                    }
-                    onPressed: TooltipBus.hideAll()
-                    onClicked: root.floatToWindow()
-                }
-            }
-
-            // 右上角自建“叉”形关闭按钮
-            Rectangle {
-                id: closeButton
-                objectName: "panelCloseButton"
-                visible: root.closable
-                width: 18
-                height: 18
-                radius: Theme.radiusSm
-                anchors.right: parent.right
-                anchors.rightMargin: Theme.spacingXs
-                anchors.verticalCenter: parent.verticalCenter
-                color: {
-                    if (closeMouse.pressed) {
-                        return Theme.bgPressed
-                    }
-                    return closeMouse.containsMouse ? Theme.bgHover : "transparent"
-                }
-
-                AppIcon {
-                    anchors.centerIn: parent
-                    width: 10
-                    height: 10
-                    source: ":/ui_icons/close.png"
-                    color: Theme.iconDefault
-                    overlayColor: {
-                        if (closeMouse.pressed) {
-                            return Theme.iconPressedOverlay
-                        }
-                        if (closeMouse.containsMouse) {
-                            return Theme.iconHoverOverlay
-                        }
-                        return "transparent"
-                    }
-                }
-
-                MouseArea {
-                    id: closeMouse
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-
-                    onContainsMouseChanged: {
-                        TooltipBus.handleHover(closeButton, containsMouse, root.closeTooltipText)
-                    }
-                    onPressed: TooltipBus.hideAll()
-                    onClicked: root.closeRequested()
                 }
             }
 
@@ -236,7 +178,6 @@ Rectangle {
         id: detachedWindow
         objectName: root.objectName.length > 0 ? (root.objectName + "DetachedWindow") : "panelDetachedWindow"
 
-        property bool isSecondaryWindow: true
         property bool popupOpen: false
         property string activePopupTag: ""
         property real popupX: 0
@@ -325,17 +266,19 @@ Rectangle {
                 AppViewModel.registerFloatingWindowTitlebarMenu(detachedWindow, root)
             } else {
                 closeHostedPopup()
-                AppViewModel.unregisterFloatingWindowTitlebarMenu(detachedWindow)
+                AppViewModel.unregisterWindowTitlebarMenu(detachedWindow)
             }
         }
 
         onClosing: function(closeEvent) {
+            void closeEvent
             TooltipBus.hideAll()
             TooltipBus.clearStatusHintForRoot(detachedWindow.contentItem)
-            closeEvent.accepted = false
             closeHostedPopup()
-            root.detached = false
-            root.closeRequested()
+            if (root.detached) {
+                root.detached = false
+                root.closeRequested()
+            }
         }
 
         Item {

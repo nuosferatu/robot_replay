@@ -45,10 +45,12 @@ Window {
     }
 
     onClosing: function(closeEvent) {
+        void closeEvent
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(settingsWindow.contentItem)
-        closeEvent.accepted = false
-        AppViewModel.setSettingsWindowOpen(false)
+        if (AppViewModel.settingsWindowOpen) {
+            AppViewModel.setSettingsWindowOpen(false)
+        }
     }
 
     Column {

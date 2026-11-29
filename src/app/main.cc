@@ -54,8 +54,6 @@ int main(int argc, char* argv[]) {
     app.setApplicationName(QStringLiteral("Robot Replay"));
     app.setApplicationDisplayName(QStringLiteral("Robot Replay"));
     app.setOrganizationName(QStringLiteral("RobotReplay"));
-    // 关闭最后一个窗口即直接退出整个应用进程，不残留后台驻留进程
-    app.setQuitOnLastWindowClosed(true);
 
     // 加载随软件绑定的 UI 非等宽字体与 Maple Mono CN 等宽字体
     const robot_replay::LoadedFontFamilies fonts = robot_replay::LoadBundledFonts();
@@ -98,10 +96,7 @@ int main(int argc, char* argv[]) {
         &engine,
         &QQmlEngine::quit,
         &app,
-        []() {
-            QCoreApplication::quit();
-            robot_replay::WakePlatformEventLoop();
-        },
+        &QCoreApplication::quit,
         Qt::QueuedConnection
     );
     QObject::connect(
@@ -118,21 +113,15 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    // 对主窗口应用平台原生标题居中配置，绑定唯一主窗口关闭即退出的原生通知，
-    // 并移除 macOS 菜单中按住 Option 出现的“退出并保留窗口”项
+    // 对主窗口应用平台原生标题居中配置
     if (auto* main_window = qobject_cast<QWindow*>(engine.rootObjects().first())) {
         robot_replay::ConfigureNativeWindow(main_window, false);
-        robot_replay::BindMainWindowCloseToQuit(main_window, [&view_model]() {
-            view_model.requestApplicationExit();
-        });
     }
-    robot_replay::InstallPlatformMenuSanitizer();
 
-    // 应用退出前主动停止后台加载线程与模拟会话，确保终端进程即时干净退出
+    // 应用退出前停止后台加载线程与模拟会话，并注销标题栏事件监听器
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&controller]() {
         controller.Playback().Stop();
-        robot_replay::UnbindMainWindowCloseToQuit();
-        robot_replay::UninstallPlatformMenuSanitizer();
+        robot_replay::ClearWindowTitlebarMenus();
     });
 
     return app.exec();

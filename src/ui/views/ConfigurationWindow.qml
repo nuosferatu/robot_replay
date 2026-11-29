@@ -102,11 +102,13 @@ Window {
     }
 
     onClosing: function(closeEvent) {
+        void closeEvent
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(configWindow.contentItem)
-        closeEvent.accepted = false
         closePopup()
-        AppViewModel.setConfigWindowOpen(false)
+        if (AppViewModel.configWindowOpen) {
+            AppViewModel.setConfigWindowOpen(false)
+        }
     }
 
     Flickable {

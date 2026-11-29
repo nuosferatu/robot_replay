@@ -11,9 +11,14 @@
 #include <QVariantMap>
 #include <QWindow>
 
+#include <string>
+#include <unordered_map>
+
 #include "core/state/app_controller.h"
 
 namespace robot_replay {
+
+class LogListModel;
 
 // 极薄的 QML 桥接层：只读暴露核心状态与回放遥测，所有 UI 操作统一转发给 AI-Native 命令中心
 class AppViewModel : public QObject {
@@ -216,21 +221,23 @@ public:
                                double target_y,
                                double target_z);
     Q_INVOKABLE QVariantList visibleLogsFor(const QString& renderer_id) const;
+    Q_INVOKABLE QObject* logModelFor(const QString& renderer_id);
     Q_INVOKABLE QString queryProbeJson(const QString& probe_name) const;
     Q_INVOKABLE void configureWindow(QWindow* window, bool only_close_button) const;
+    Q_INVOKABLE void registerMainWindowTitlebarMenu(QWindow* window);
     Q_INVOKABLE void registerFloatingWindowTitlebarMenu(QWindow* window, QObject* panel_target);
-    Q_INVOKABLE void unregisterFloatingWindowTitlebarMenu(QWindow* window);
-    Q_INVOKABLE QStringList floatingWindowTitlebarMenuItems(QWindow* window) const;
-    Q_INVOKABLE bool triggerFloatingWindowTitlebarDock(QWindow* window);
-    Q_INVOKABLE void syncNativeViewLogMenus(const QVariantList& states) const;
-    Q_INVOKABLE void syncNativeWindowMenuCheck(const QString& active_title) const;
+    Q_INVOKABLE void unregisterWindowTitlebarMenu(QWindow* window);
+    Q_INVOKABLE QStringList windowTitlebarMenuItems(QWindow* window) const;
+    Q_INVOKABLE bool windowTitlebarStatusBarChecked(QWindow* window) const;
+    Q_INVOKABLE bool triggerWindowTitlebarDock(QWindow* window);
+    Q_INVOKABLE bool triggerWindowTitlebarToggleStatusBar(QWindow* window);
+    Q_INVOKABLE bool triggerWindowTitlebarClose(QWindow* window);
     Q_INVOKABLE void bringAllWindowsToFront(QWindow* main_window);
     Q_INVOKABLE void activateWindow(QWindow* window);
     Q_INVOKABLE void minimizeActiveWindow(QWindow* fallback_window = nullptr);
     Q_INVOKABLE void toggleZoomActiveWindow(QWindow* fallback_window = nullptr);
     Q_INVOKABLE void toggleFullScreenActiveWindow(QWindow* fallback_window = nullptr);
     Q_INVOKABLE void scheduleRepaintAllWindows();
-    Q_INVOKABLE void requestApplicationExit();
     Q_INVOKABLE void copyToClipboard(const QString& text);
 
     // M1 数据目录、回放控制与渲染器管理命令入口
@@ -291,18 +298,21 @@ public:
 signals:
     void stateChanged();
     void activeAppWindowChanged();
-    void applicationExitRequested();
 
 private:
     QVariantList BuildVisibleLogsForConfig(const LogViewRendererConfig& log_cfg) const;
     QStringList BuildAvailableTagsForConfig(const LogViewRendererConfig& log_cfg) const;
     QWindow* ResolveTargetWindow(QWindow* fallback_window) const;
+    void SyncLogModels();
+    LogListModel* EnsureLogModel(const std::string& renderer_id);
     void SyncPlaybackTimer();
     void RefreshSystemTheme();
     void ScheduleRepaintAllWindows();
+    void OnTitlebarMenuWindowDestroyed(QObject* obj);
 
     AppController& controller_;
     uint64_t listener_id_ = 0;
+    std::unordered_map<std::string, LogListModel*> log_models_;
     QString ui_font_family_;
     QString mono_font_family_;
     QVariantMap tooltips_catalog_;
@@ -311,7 +321,6 @@ private:
     bool applied_settings_open_ = false;
     bool applied_config_open_ = false;
     bool system_is_dark_ = true;
-    bool exit_requested_ = false;
     void* platform_theme_observer_ = nullptr;
     int scene_revision_ = 0;
     QPointer<QWindow> last_active_window_;

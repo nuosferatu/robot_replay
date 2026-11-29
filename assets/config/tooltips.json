@@ -15,7 +15,7 @@
     "workspace_config_button": "Workspace configuration"
   },
   "layers": {
-    "panel_close": "Hide Displays panel",
+    "panel_close": "Hide Displays Panel",
     "frame_label": "3D reference coordinate frame ('map' world frame or 'base_link' robot frame).",
     "renderers_header": "Active 3D and log renderers in this workspace.",
     "add_renderer_button": "Add renderer",
@@ -57,7 +57,7 @@
     "side_view_button": "Side orthographic view"
   },
   "logs": {
-    "panel_close": "Hide Logs panel",
+    "panel_close": "Hide Logs Panel",
     "tag_filter_dropdown": "Filter logs by tag",
     "locate_button": "Locate current log",
     "follow_toggle": "Auto-follow current log",
@@ -65,7 +65,7 @@
     "rainbow_toggle": "Colorize logs by tag"
   },
   "debug": {
-    "panel_close": "Hide Debug panel",
+    "panel_close": "Hide Debug Panel",
     "tab_state": "Application state probe",
     "tab_snap": "World snapshot probe",
     "tab_buf": "Loader buffer stats",
@@ -114,6 +114,7 @@
     "persp_view_button": "Click to restore normal 3D perspective projection.",
     "top_view_button": "Click to switch to top-down orthographic projection (drag rotates around Z).",
     "side_view_button": "Click to switch to side orthographic projection (drag rotates around Z).",
+    "panel_header": "Right-click the panel header to float or close this panel.",
     "panel_resize": "Drag horizontally to resize the sidebar.",
     "log_row": "Click to copy the full log line to clipboard; hover to view complete text.",
     "log_locate_button": "Click to scroll to the current playback log (available when Follow is off).",

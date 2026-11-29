@@ -98,6 +98,22 @@ struct TimelineBounds {
     }
 };
 
+// 虚拟日志列表窗口元数据（供 QAbstractListModel 零拷贝增量同步使用）
+struct LogWindowMeta {
+    uint64_t store_generation = 0;         // TimelineStore::Clear() 单调代数
+    uint64_t bucket_structure_rev = 0;     // 仅在发生非尾插重排时递增，正常尾插保持不变
+    size_t count = 0;                      // 截至 upper_ts_ms 且满足 tag_filter 的总条数
+    int active_first = -1;                 // 匹配当前时刻高亮的首行索引（无匹配为 -1）
+    int active_last = -1;                  // 匹配当前时刻高亮的末行索引（无匹配为 -1）
+};
+
+// 单行文本日志只读视图（仅在屏幕可见行渲染时按行号按需读取）
+struct LogRowView {
+    int64_t ts_ms = 0;
+    std::string tag;
+    std::string content;
+};
+
 // 集中式时间轴数据仓库（线程安全）：
 // 按 Topic 维护毫秒级有序索引，支持同毫秒多条数据、按需组装轻量快照、
 // 纯数据时间差 Decay 过滤以及全局/按类型单步时间戳查询。
@@ -126,6 +142,25 @@ public:
                                           int64_t timestamp_ms,
                                           size_t max_count,
                                           const std::string& tag_filter = "") const;
+
+    // O(log N) 查询虚拟日志列表窗口元数据（总条数、结构版本号及当前时刻高亮行区间）
+    LogWindowMeta QueryLogWindowMeta(const std::string& topic,
+                                     int64_t upper_ts_ms,
+                                     const std::string& tag_filter,
+                                     bool has_matched_ts,
+                                     int64_t matched_ts_ms) const;
+
+    // O(1) 按行号读取单条文本日志（供虚拟列表 QAbstractListModel::data 按需调用）
+    bool ReadLogRowAt(const std::string& topic,
+                      const std::string& tag_filter,
+                      size_t row_index,
+                      LogRowView& out_row) const;
+
+    // O(log N) 在前 max_count 条记录中查找 <= ts_ms 的最后一条日志索引（供 Locate 兜底定位）
+    int FindLastLogIndexAtOrBefore(const std::string& topic,
+                                   const std::string& tag_filter,
+                                   int64_t ts_ms,
+                                   size_t max_count) const;
 
     // 列出指定日志 Topic 在 <= timestamp_ms 范围内已出现过的所有原始 tag（保留原始大小写、去重有序）
     std::vector<std::string> ListLogTagsUpTo(const std::string& topic,
@@ -164,6 +199,7 @@ private:
         // - tag_indices 按原始 tag 分组记录下标（供单 tag 过滤器零拷贝二分查询）
         std::vector<size_t> tagged_indices;
         std::map<std::string, std::vector<size_t>> tag_indices;
+        uint64_t structure_revision = 0;
         uint64_t payload_bytes = 0;
     };
 
@@ -174,6 +210,7 @@ private:
     std::map<TopicKey, TopicBucket> buckets_;
     std::map<TopicKey, int64_t> decay_overrides_;
     std::map<std::string, int64_t> topic_only_decay_overrides_;
+    uint64_t store_generation_ = 1;
     bool has_data_ = false;
     int64_t start_ts_ms_ = 0;
     int64_t loaded_end_ts_ms_ = 0;

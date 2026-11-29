@@ -33,10 +33,11 @@ constexpr DWORD kDwmwaUseImmersiveDarkModeBefore20H1 = 19;
 
 // 自定义 Win32 系统菜单命令 ID（必须小于 0xF000 且低 4 位为 0）
 constexpr UINT kSysCmdDockWindow = 0x1010;
+constexpr UINT kSysCmdToggleStatusBar = 0x1020;
 
-struct FloatingTitlebarEntry {
+struct WindowTitlebarEntry {
     HWND hwnd = nullptr;
-    std::function<void()> on_dock;
+    WindowTitlebarMenuConfig config;
 };
 
 struct ThemeObserverHandle {
@@ -45,7 +46,7 @@ struct ThemeObserverHandle {
 
 ThemeMode g_theme_mode = ThemeMode::Dark;
 QIcon g_current_app_icon;
-std::unordered_map<QWindow*, FloatingTitlebarEntry> g_floating_titlebar_entries;
+std::unordered_map<QWindow*, WindowTitlebarEntry> g_titlebar_entries;
 ThemeObserverHandle* g_active_theme_observer = nullptr;
 
 HWND ResolveHwnd(QWindow* window) {
@@ -107,23 +108,53 @@ public:
 
         const auto* msg = static_cast<const MSG*>(message);
 
-        // 1. 拦截浮动窗口原生标题栏右键系统菜单中的 "Dock Window" 项
-        if (msg->message == WM_SYSCOMMAND &&
-            (static_cast<UINT>(msg->wParam) & 0xFFF0u) == kSysCmdDockWindow) {
-            for (const auto& kv : g_floating_titlebar_entries) {
-                if (kv.second.hwnd == msg->hwnd && kv.second.on_dock) {
-                    auto cb = kv.second.on_dock;
-                    if (qGuiApp != nullptr) {
-                        QMetaObject::invokeMethod(
-                            qGuiApp,
-                            [cb = std::move(cb)]() { cb(); },
-                            Qt::QueuedConnection
+        // 1. 弹出系统菜单前实时同步 Status Bar / Main Status Bar 勾选态
+        if (msg->message == WM_INITMENUPOPUP) {
+            for (const auto& kv : g_titlebar_entries) {
+                if (kv.second.hwnd == msg->hwnd &&
+                    !kv.second.config.status_bar_label.isEmpty() &&
+                    kv.second.config.is_status_bar_checked) {
+                    HMENU sys_menu = GetSystemMenu(msg->hwnd, FALSE);
+                    if (sys_menu != nullptr) {
+                        const bool checked = kv.second.config.is_status_bar_checked();
+                        CheckMenuItem(
+                            sys_menu,
+                            kSysCmdToggleStatusBar,
+                            MF_BYCOMMAND | (checked ? MF_CHECKED : MF_UNCHECKED)
                         );
                     }
-                    if (result != nullptr) {
-                        *result = 0;
+                    break;
+                }
+            }
+        }
+
+        // 2. 拦截原生标题栏右键系统菜单中的 Dock Window 与 Status Bar 切换命令
+        if (msg->message == WM_SYSCOMMAND) {
+            const UINT cmd = static_cast<UINT>(msg->wParam) & 0xFFF0u;
+            if (cmd == kSysCmdDockWindow || cmd == kSysCmdToggleStatusBar) {
+                for (const auto& kv : g_titlebar_entries) {
+                    if (kv.second.hwnd != msg->hwnd) {
+                        continue;
                     }
-                    return true;
+                    std::function<void()> cb;
+                    if (cmd == kSysCmdDockWindow && kv.second.config.has_dock) {
+                        cb = kv.second.config.on_dock_window;
+                    } else if (cmd == kSysCmdToggleStatusBar) {
+                        cb = kv.second.config.on_toggle_status_bar;
+                    }
+                    if (cb) {
+                        if (qGuiApp != nullptr) {
+                            QMetaObject::invokeMethod(
+                                qGuiApp,
+                                [cb = std::move(cb)]() { cb(); },
+                                Qt::QueuedConnection
+                            );
+                        }
+                        if (result != nullptr) {
+                            *result = 0;
+                        }
+                        return true;
+                    }
                 }
             }
         }
@@ -159,7 +190,7 @@ void RemoveNativeEventFilterIfUnused() {
     if (g_native_event_filter == nullptr) {
         return;
     }
-    if (!g_floating_titlebar_entries.empty() || g_active_theme_observer != nullptr) {
+    if (!g_titlebar_entries.empty() || g_active_theme_observer != nullptr) {
         return;
     }
     if (qGuiApp != nullptr) {
@@ -173,8 +204,6 @@ void RemoveNativeEventFilterIfUnused() {
 const PlatformCapabilities& GetPlatformCapabilities() {
     static constexpr PlatformCapabilities kCaps{
         /*needs_post_theme_window_repaint=*/false,
-        /*needs_native_menu_state_sync=*/false,
-        /*uses_global_menu_bar=*/false,
         /*supports_native_titlebar_dock_menu=*/true,
         /*supports_dynamic_icon_style=*/true,
         /*supports_native_titlebar_theme=*/true,
@@ -185,29 +214,6 @@ const PlatformCapabilities& GetPlatformCapabilities() {
 void ConfigurePlatformEnglishLocale() {
     // Windows 下由 main.cc 的 QLocale::setDefault 统一设定英文区域，无需额外系统持久化配置
 }
-
-void InstallPlatformMenuSanitizer() {
-    // Windows 不会像 macOS AppKit 那样自动注入“Quit and Keep Windows”等备用菜单项
-}
-
-void UninstallPlatformMenuSanitizer() {}
-
-void BindMainWindowCloseToQuit(QWindow* /*main_window*/,
-                               std::function<void()> /*on_main_window_closed*/) {
-    // Windows 下由 Main.qml onClosing 与 setQuitOnLastWindowClosed(true) 完整接管退出流程
-}
-
-void UnbindMainWindowCloseToQuit() {}
-
-void WakePlatformEventLoop() {
-    // Windows 下 QCoreApplication::quit() 会直接投递退出消息唤醒主消息泵
-}
-
-void SyncNativeViewLogSubmenus(const std::vector<ViewLogSubmenuCheckState>& /*states*/) {
-    // Qt 6 QWindowsMenuBar 直接同步菜单勾选状态，无需像 QCocoaMenu 那样手动回写
-}
-
-void SyncNativeWindowMenuActiveTitle(const QString& /*active_title*/) {}
 
 void ConfigureNativeWindow(QWindow* window, bool only_close_button) {
     if (window == nullptr) {
@@ -245,23 +251,36 @@ void ConfigureNativeWindow(QWindow* window, bool only_close_button) {
     }
 }
 
-void RegisterFloatingWindowTitlebarMenu(QWindow* window, std::function<void()> on_dock_window) {
+void RegisterWindowTitlebarMenu(QWindow* window, WindowTitlebarMenuConfig config) {
     if (window == nullptr) {
         return;
     }
 
     HWND hwnd = ResolveHwnd(window);
-    g_floating_titlebar_entries[window] = FloatingTitlebarEntry{hwnd, std::move(on_dock_window)};
+    g_titlebar_entries[window] = WindowTitlebarEntry{hwnd, std::move(config)};
+    const auto& cfg = g_titlebar_entries[window].config;
 
     if (hwnd != nullptr) {
+        // 先恢复系统默认菜单再按统一顺序在顶部插入 Dock Window / Status Bar
+        GetSystemMenu(hwnd, TRUE);
         HMENU sys_menu = GetSystemMenu(hwnd, FALSE);
         if (sys_menu != nullptr) {
-            MENUITEMINFOW info{};
-            info.cbSize = sizeof(info);
-            info.fMask = MIIM_ID;
-            if (!GetMenuItemInfoW(sys_menu, kSysCmdDockWindow, FALSE, &info)) {
-                AppendMenuW(sys_menu, MF_SEPARATOR, 0, nullptr);
-                AppendMenuW(sys_menu, MF_STRING, kSysCmdDockWindow, L"Dock Window");
+            UINT insert_pos = 0;
+            if (cfg.has_dock) {
+                InsertMenuW(sys_menu, insert_pos++, MF_BYPOSITION | MF_STRING, kSysCmdDockWindow, L"Dock Window");
+                InsertMenuW(sys_menu, insert_pos++, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
+            }
+            if (!cfg.status_bar_label.isEmpty()) {
+                const std::wstring wide_sb = cfg.status_bar_label.toStdWString();
+                const bool checked = cfg.is_status_bar_checked ? cfg.is_status_bar_checked() : false;
+                InsertMenuW(
+                    sys_menu,
+                    insert_pos++,
+                    MF_BYPOSITION | MF_STRING | (checked ? MF_CHECKED : MF_UNCHECKED),
+                    kSysCmdToggleStatusBar,
+                    wide_sb.c_str()
+                );
+                InsertMenuW(sys_menu, insert_pos++, MF_BYPOSITION | MF_SEPARATOR, 0, nullptr);
             }
         }
     }
@@ -269,46 +288,106 @@ void RegisterFloatingWindowTitlebarMenu(QWindow* window, std::function<void()> o
     EnsureNativeEventFilterInstalled();
 }
 
-void UnregisterFloatingWindowTitlebarMenu(QWindow* window) {
+void UnregisterWindowTitlebarMenu(QWindow* window) {
     if (window == nullptr) {
         return;
     }
 
-    const auto it = g_floating_titlebar_entries.find(window);
-    if (it != g_floating_titlebar_entries.end()) {
+    const auto it = g_titlebar_entries.find(window);
+    if (it != g_titlebar_entries.end()) {
         if (it->second.hwnd != nullptr && IsWindow(it->second.hwnd)) {
-            // 恢复窗口默认 Win32 系统菜单
             GetSystemMenu(it->second.hwnd, TRUE);
         }
-        g_floating_titlebar_entries.erase(it);
+        g_titlebar_entries.erase(it);
     }
 
     RemoveNativeEventFilterIfUnused();
 }
 
-QStringList GetFloatingWindowTitlebarMenuItems(QWindow* window) {
-    if (window == nullptr ||
-        g_floating_titlebar_entries.find(window) == g_floating_titlebar_entries.end()) {
-        return {};
+void ClearWindowTitlebarMenus() {
+    for (const auto& kv : g_titlebar_entries) {
+        if (kv.second.hwnd != nullptr && IsWindow(kv.second.hwnd)) {
+            GetSystemMenu(kv.second.hwnd, TRUE);
+        }
     }
-    return {
-        QStringLiteral("Minimize"),
-        QStringLiteral("Maximize"),
-        QStringLiteral("Close"),
-        QStringLiteral("Dock Window")
-    };
+    g_titlebar_entries.clear();
+    RemoveNativeEventFilterIfUnused();
 }
 
-bool TriggerFloatingWindowTitlebarDockAction(QWindow* window) {
+QStringList GetWindowTitlebarMenuItems(QWindow* window) {
+    if (window == nullptr) {
+        return {};
+    }
+    const auto it = g_titlebar_entries.find(window);
+    if (it == g_titlebar_entries.end()) {
+        return {};
+    }
+    QStringList items;
+    if (it->second.config.has_dock) {
+        items.push_back(QStringLiteral("Dock Window"));
+        items.push_back(QStringLiteral("---"));
+    }
+    if (!it->second.config.status_bar_label.isEmpty()) {
+        items.push_back(it->second.config.status_bar_label);
+        items.push_back(QStringLiteral("---"));
+    }
+    items.push_back(QStringLiteral("Minimize"));
+    items.push_back(QStringLiteral("Maximize"));
+    items.push_back(QStringLiteral("Close"));
+    return items;
+}
+
+bool IsWindowTitlebarStatusBarChecked(QWindow* window) {
     if (window == nullptr) {
         return false;
     }
-    const auto it = g_floating_titlebar_entries.find(window);
-    if (it == g_floating_titlebar_entries.end() || !it->second.on_dock) {
+    const auto it = g_titlebar_entries.find(window);
+    if (it == g_titlebar_entries.end() || !it->second.config.is_status_bar_checked) {
         return false;
     }
-    auto cb = it->second.on_dock;
+    return it->second.config.is_status_bar_checked();
+}
+
+bool TriggerWindowTitlebarDockAction(QWindow* window) {
+    if (window == nullptr) {
+        return false;
+    }
+    const auto it = g_titlebar_entries.find(window);
+    if (it == g_titlebar_entries.end() || !it->second.config.has_dock || !it->second.config.on_dock_window) {
+        return false;
+    }
+    auto cb = it->second.config.on_dock_window;
     cb();
+    return true;
+}
+
+bool TriggerWindowTitlebarStatusBarToggle(QWindow* window) {
+    if (window == nullptr) {
+        return false;
+    }
+    const auto it = g_titlebar_entries.find(window);
+    if (it == g_titlebar_entries.end() || !it->second.config.on_toggle_status_bar) {
+        return false;
+    }
+    auto cb = it->second.config.on_toggle_status_bar;
+    cb();
+    return true;
+}
+
+bool TriggerWindowTitlebarCloseAction(QWindow* window) {
+    if (window == nullptr) {
+        return false;
+    }
+    const auto it = g_titlebar_entries.find(window);
+    if (it == g_titlebar_entries.end()) {
+        return false;
+    }
+    if (it->second.config.on_close_window) {
+        auto cb = it->second.config.on_close_window;
+        cb();
+        return true;
+    }
+    window->close();
     return true;
 }
 

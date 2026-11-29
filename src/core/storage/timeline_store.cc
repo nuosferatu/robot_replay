@@ -73,10 +73,13 @@ void TimelineStore::InsertRecordLocked(DataRecord record) {
     }
 
     const size_t inserted_idx = InsertRecordOrdered(bucket.records, std::move(record));
+    const bool was_tail_append = (inserted_idx + 1 == bucket.records.size());
+    if (!was_tail_append) {
+        ++bucket.structure_revision;
+    }
 
     // 为 TextLog 轨道维护带标签汇总下标（Tagged）与按原始 tag 分组下标（只存主数组下标，零载荷拷贝）
     if (is_text_log) {
-        const bool was_tail_append = (inserted_idx + 1 == bucket.records.size());
         if (!was_tail_append) {
             for (size_t& existing_idx : bucket.tagged_indices) {
                 if (existing_idx >= inserted_idx) {
@@ -138,6 +141,7 @@ void TimelineStore::AppendRecord(DataRecord record) {
 void TimelineStore::Clear() {
     std::lock_guard<std::mutex> lock(mutex_);
     buckets_.clear();
+    ++store_generation_;
     has_data_ = false;
     start_ts_ms_ = 0;
     loaded_end_ts_ms_ = 0;
@@ -300,6 +304,218 @@ std::vector<DataRecord> TimelineStore::QueryLogsUpTo(const std::string& topic,
         result.push_back(records[*cur]);
     }
     return result;
+}
+
+LogWindowMeta TimelineStore::QueryLogWindowMeta(const std::string& topic,
+                                                int64_t upper_ts_ms,
+                                                const std::string& tag_filter,
+                                                bool has_matched_ts,
+                                                int64_t matched_ts_ms) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    LogWindowMeta meta;
+    meta.store_generation = store_generation_;
+
+    const auto it = buckets_.find(TopicKey{DataType::TextLog, topic});
+    if (it == buckets_.end() || it->second.records.empty()) {
+        return meta;
+    }
+
+    const auto& bucket = it->second;
+    const auto& records = bucket.records;
+    meta.bucket_structure_rev = bucket.structure_revision;
+
+    if (tag_filter.empty() || tag_filter == "All") {
+        const auto upper = std::upper_bound(
+            records.begin(),
+            records.end(),
+            upper_ts_ms,
+            [](int64_t ts, const DataRecord& item) {
+                return ts < item.data_ts_ms;
+            }
+        );
+        meta.count = static_cast<size_t>(upper - records.begin());
+        if (has_matched_ts && meta.count > 0) {
+            const auto range_end = records.begin() + static_cast<std::ptrdiff_t>(meta.count);
+            const auto low = std::lower_bound(
+                records.begin(),
+                range_end,
+                matched_ts_ms,
+                [](const DataRecord& item, int64_t ts) {
+                    return item.data_ts_ms < ts;
+                }
+            );
+            const auto high = std::upper_bound(
+                low,
+                range_end,
+                matched_ts_ms,
+                [](int64_t ts, const DataRecord& item) {
+                    return ts < item.data_ts_ms;
+                }
+            );
+            if (low < high) {
+                meta.active_first = static_cast<int>(low - records.begin());
+                meta.active_last = static_cast<int>((high - records.begin()) - 1);
+            }
+        }
+        return meta;
+    }
+
+    const std::vector<size_t>* indices_ptr = nullptr;
+    if (tag_filter == "Tagged") {
+        indices_ptr = &bucket.tagged_indices;
+    } else {
+        const auto tag_it = bucket.tag_indices.find(tag_filter);
+        if (tag_it != bucket.tag_indices.end()) {
+            indices_ptr = &tag_it->second;
+        }
+    }
+    if (indices_ptr == nullptr || indices_ptr->empty()) {
+        return meta;
+    }
+
+    const auto& indices = *indices_ptr;
+    const auto upper = std::upper_bound(
+        indices.begin(),
+        indices.end(),
+        upper_ts_ms,
+        [&records](int64_t ts, size_t idx) {
+            return ts < records[idx].data_ts_ms;
+        }
+    );
+    meta.count = static_cast<size_t>(upper - indices.begin());
+    if (has_matched_ts && meta.count > 0) {
+        const auto range_end = indices.begin() + static_cast<std::ptrdiff_t>(meta.count);
+        const auto low = std::lower_bound(
+            indices.begin(),
+            range_end,
+            matched_ts_ms,
+            [&records](size_t idx, int64_t ts) {
+                return records[idx].data_ts_ms < ts;
+            }
+        );
+        const auto high = std::upper_bound(
+            low,
+            range_end,
+            matched_ts_ms,
+            [&records](int64_t ts, size_t idx) {
+                return ts < records[idx].data_ts_ms;
+            }
+        );
+        if (low < high) {
+            meta.active_first = static_cast<int>(low - indices.begin());
+            meta.active_last = static_cast<int>((high - indices.begin()) - 1);
+        }
+    }
+    return meta;
+}
+
+bool TimelineStore::ReadLogRowAt(const std::string& topic,
+                                 const std::string& tag_filter,
+                                 size_t row_index,
+                                 LogRowView& out_row) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = buckets_.find(TopicKey{DataType::TextLog, topic});
+    if (it == buckets_.end() || it->second.records.empty()) {
+        return false;
+    }
+
+    const auto& bucket = it->second;
+    const auto& records = bucket.records;
+    const DataRecord* rec = nullptr;
+
+    if (tag_filter.empty() || tag_filter == "All") {
+        if (row_index >= records.size()) {
+            return false;
+        }
+        rec = &records[row_index];
+    } else {
+        const std::vector<size_t>* indices_ptr = nullptr;
+        if (tag_filter == "Tagged") {
+            indices_ptr = &bucket.tagged_indices;
+        } else {
+            const auto tag_it = bucket.tag_indices.find(tag_filter);
+            if (tag_it != bucket.tag_indices.end()) {
+                indices_ptr = &tag_it->second;
+            }
+        }
+        if (indices_ptr == nullptr || row_index >= indices_ptr->size()) {
+            return false;
+        }
+        const size_t rec_idx = (*indices_ptr)[row_index];
+        if (rec_idx >= records.size()) {
+            return false;
+        }
+        rec = &records[rec_idx];
+    }
+
+    const auto* payload = dynamic_cast<const TextLogPayload*>(rec->payload.get());
+    if (payload == nullptr) {
+        return false;
+    }
+    out_row.ts_ms = rec->data_ts_ms;
+    out_row.tag = payload->tag;
+    out_row.content = payload->content;
+    return true;
+}
+
+int TimelineStore::FindLastLogIndexAtOrBefore(const std::string& topic,
+                                              const std::string& tag_filter,
+                                              int64_t ts_ms,
+                                              size_t max_count) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = buckets_.find(TopicKey{DataType::TextLog, topic});
+    if (it == buckets_.end() || it->second.records.empty()) {
+        return -1;
+    }
+
+    const auto& bucket = it->second;
+    const auto& records = bucket.records;
+
+    if (tag_filter.empty() || tag_filter == "All") {
+        const size_t limit = (max_count > 0 && max_count < records.size()) ? max_count : records.size();
+        const auto end_it = records.begin() + static_cast<std::ptrdiff_t>(limit);
+        const auto upper = std::upper_bound(
+            records.begin(),
+            end_it,
+            ts_ms,
+            [](int64_t ts, const DataRecord& item) {
+                return ts < item.data_ts_ms;
+            }
+        );
+        if (upper == records.begin()) {
+            return -1;
+        }
+        return static_cast<int>((upper - records.begin()) - 1);
+    }
+
+    const std::vector<size_t>* indices_ptr = nullptr;
+    if (tag_filter == "Tagged") {
+        indices_ptr = &bucket.tagged_indices;
+    } else {
+        const auto tag_it = bucket.tag_indices.find(tag_filter);
+        if (tag_it != bucket.tag_indices.end()) {
+            indices_ptr = &tag_it->second;
+        }
+    }
+    if (indices_ptr == nullptr || indices_ptr->empty()) {
+        return -1;
+    }
+
+    const auto& indices = *indices_ptr;
+    const size_t limit = (max_count > 0 && max_count < indices.size()) ? max_count : indices.size();
+    const auto end_it = indices.begin() + static_cast<std::ptrdiff_t>(limit);
+    const auto upper = std::upper_bound(
+        indices.begin(),
+        end_it,
+        ts_ms,
+        [&records](int64_t ts, size_t idx) {
+            return ts < records[idx].data_ts_ms;
+        }
+    );
+    if (upper == indices.begin()) {
+        return -1;
+    }
+    return static_cast<int>((upper - indices.begin()) - 1);
 }
 
 std::vector<std::string> TimelineStore::ListLogTagsUpTo(const std::string& topic,

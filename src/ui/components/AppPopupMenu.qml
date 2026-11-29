@@ -52,25 +52,42 @@ Rectangle {
 
                 Rectangle {
                     id: itemRow
-                    objectName: "popupMenuItemRow"
                     required property var modelData
+                    readonly property bool isSeparator: modelData.type === "separator"
+                    objectName: isSeparator ? "popupMenuSeparator" : "popupMenuItemRow"
                     readonly property alias deleteButtonItem: deleteBtn
                     readonly property string itemLabel: modelData.label || ""
-                    readonly property bool isEnabled: modelData.enabled !== false
-                    readonly property bool showDelete: root.deletable && (modelData.deletable !== false)
+                    readonly property bool isEnabled: !isSeparator && modelData.enabled !== false
+                    readonly property bool showDelete: !isSeparator && root.deletable && (modelData.deletable !== false)
                     // 删除按钮位于条目内部，鼠标悬浮在删除按钮上时仍视为悬浮在该条目范围内，保持整行高亮
-                    readonly property bool isHovered: rowMouse.containsMouse ||
-                                                      (itemRow.showDelete && deleteMouse.containsMouse)
+                    readonly property bool isHovered: !isSeparator &&
+                                                      (rowMouse.containsMouse ||
+                                                       (itemRow.showDelete && deleteMouse.containsMouse))
 
                     width: menuColumn.width
-                    height: root.multiline
-                                ? Math.max(24, Math.ceil(itemText.implicitHeight) + 8)
-                                : 24
+                    height: isSeparator
+                                ? 7
+                                : (root.multiline
+                                       ? Math.max(24, Math.ceil(itemText.implicitHeight) + 8)
+                                       : 24)
                     color: (itemRow.isEnabled && itemRow.isHovered) ? Theme.bgHover : "transparent"
+
+                    // 分隔线
+                    Rectangle {
+                        visible: itemRow.isSeparator
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.leftMargin: 6
+                        anchors.rightMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 1
+                        color: Theme.borderSubtle
+                    }
 
                     // 整行点击热区（置于右侧删除按钮之下，确保点击删除按钮时互不干扰；悬浮时完整展示条目原文）
                     MouseArea {
                         id: rowMouse
+                        visible: !itemRow.isSeparator
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: itemRow.isEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
@@ -98,6 +115,7 @@ Rectangle {
                     // 左侧固定宽度选中标记槽位（多行时始终在条目中垂直居中）
                     Item {
                         id: checkSlot
+                        visible: !itemRow.isSeparator
                         anchors.left: parent.left
                         anchors.leftMargin: Theme.spacingSm
                         anchors.verticalCenter: parent.verticalCenter
@@ -117,6 +135,7 @@ Rectangle {
                     // 中间条目文本（多行模式允许长路径自动换行显示，普通下拉保持单行省略）
                     Text {
                         id: itemText
+                        visible: !itemRow.isSeparator
                         anchors.left: checkSlot.right
                         anchors.leftMargin: Theme.spacingXs
                         anchors.right: itemRow.showDelete ? deleteBtn.left : parent.right
@@ -125,7 +144,7 @@ Rectangle {
                         wrapMode: root.multiline ? Text.WrapAnywhere : Text.NoWrap
                         elide: root.multiline ? Text.ElideNone : Text.ElideRight
                         lineHeight: root.multiline ? 1.25 : 1.0
-                        text: modelData.label
+                        text: modelData.label || ""
                         font.family: root.deletable ? Theme.monoFontFamily : Theme.fontFamily
                         font.pixelSize: root.deletable ? Theme.fontSizeXs : Theme.fontSizeSm
                         font.weight: Boolean(modelData.checked) ? Font.DemiBold : Font.Normal

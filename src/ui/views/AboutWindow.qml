@@ -42,8 +42,10 @@ Window {
     }
 
     onClosing: function(closeEvent) {
-        closeEvent.accepted = false
-        aboutWindow.closeRequested()
+        void closeEvent
+        if (aboutWindow.visible) {
+            aboutWindow.closeRequested()
+        }
     }
 
     Column {

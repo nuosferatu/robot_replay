@@ -614,7 +614,13 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure("Missing boolean parameter: open");
             }
 
-            state_.config_window_open = *field->AsBool();
+            const bool open = *field->AsBool();
+            if (open && playback_.GetState().status != PlaybackStatus::Stopped) {
+                return CommandResult::Failure(
+                    "Cannot open configuration window while playback is active");
+            }
+
+            state_.config_window_open = open;
 
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("config_window_open", state_.config_window_open);
@@ -672,6 +678,11 @@ void AppController::RegisterBuiltinCommands() {
             {{"path", "string", "Absolute or relative path to the log directory.", true}}
         },
         [this](const JsonValue& args) -> CommandResult {
+            if (playback_.GetState().status != PlaybackStatus::Stopped) {
+                return CommandResult::Failure(
+                    "Cannot change log directory while playback is active");
+            }
+
             const JsonValue* field = args.FindField("path");
             if (field == nullptr || !field->AsString().has_value() || field->AsString()->empty()) {
                 return CommandResult::Failure("Missing non-empty string parameter: path");
@@ -697,6 +708,11 @@ void AppController::RegisterBuiltinCommands() {
             {{"path", "string", "Directory path to remove from history.", true}}
         },
         [this](const JsonValue& args) -> CommandResult {
+            if (playback_.GetState().status != PlaybackStatus::Stopped) {
+                return CommandResult::Failure(
+                    "Cannot modify log directory history while playback is active");
+            }
+
             const JsonValue* field = args.FindField("path");
             if (field == nullptr || !field->AsString().has_value()) {
                 return CommandResult::Failure("Missing string parameter: path");
@@ -734,6 +750,11 @@ void AppController::RegisterBuiltinCommands() {
             {{"name", "string", "Workspace name.", true}}
         },
         [this](const JsonValue& args) -> CommandResult {
+            if (playback_.GetState().status != PlaybackStatus::Stopped) {
+                return CommandResult::Failure(
+                    "Cannot switch workspace while playback is active");
+            }
+
             const JsonValue* field = args.FindField("name");
             if (field == nullptr || !field->AsString().has_value() || field->AsString()->empty()) {
                 return CommandResult::Failure("Missing non-empty string parameter: name");
@@ -963,6 +984,8 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure(
                     "Cannot start playback: log directory is missing or unreadable");
             }
+            // 开始播放时自动关闭工作区参数配置窗口，避免播放期间修改配置
+            state_.config_window_open = false;
             state_.status_message = "Playing";
             state_.status_level = "info";
             return CommandResult::Success(playback_.GetState().ToJson());
