@@ -714,8 +714,8 @@ void TestPreferencesAndWorkspacePersistence() {
         robot_replay::AppController c1(robot_replay::DualBufferConfig{}, config_dir);
 
         robot_replay::JsonValue theme_args = robot_replay::JsonValue::MakeObject();
-        theme_args.SetField("theme", "system");
-        ExpectTrue(c1.ExecuteCommand("ui.set_theme", theme_args).ok, "set_theme(system)");
+        theme_args.SetField("theme", "light");
+        ExpectTrue(c1.ExecuteCommand("ui.set_theme", theme_args).ok, "set_theme(light)");
 
         robot_replay::JsonValue icon_args = robot_replay::JsonValue::MakeObject();
         icon_args.SetField("style", "borderless");
@@ -832,7 +832,7 @@ void TestPreferencesAndWorkspacePersistence() {
         robot_replay::AppController c2(robot_replay::DualBufferConfig{}, config_dir);
         const auto& st = c2.GetState();
 
-        ExpectTrue(st.theme == robot_replay::ThemeMode::System, "restored theme should be system");
+        ExpectTrue(st.theme == robot_replay::ThemeMode::Light, "restored theme should be light");
         ExpectTrue(st.icon_style == robot_replay::IconStyle::Borderless,
                    "restored icon_style should be borderless");
         ExpectTrue(st.confirm_unsaved_workspace,

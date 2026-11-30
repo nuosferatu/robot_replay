@@ -55,7 +55,7 @@ inline std::string SelectionGranularityToString(SelectionGranularity value) {
         case SelectionGranularity::Element:
             return "element";
     }
-    return "object";
+    return "element";
 }
 
 inline bool TryParseSelectionGranularity(const std::string& text,
@@ -309,7 +309,7 @@ struct PickableId {
     int64_t data_ts_ms = 0;         // 来源消息自身时间戳（毫秒）
     int64_t snapshot_ts_ms = 0;     // 选中时刻的世界快照时间戳（毫秒）
     std::string coord_frame = "map";
-    SelectionGranularity level = SelectionGranularity::Object;
+    SelectionGranularity level = SelectionGranularity::Element;
     PickableEntityKind entity_kind = PickableEntityKind::Point;
     int64_t element_index = -1;     // 元素级索引（例如点云中的原始点索引；非索引图元为 -1）
     std::string part_name;          // 部件标识（如 cloud / arrow / ray / robot_circle / robot_cylinder / point）
@@ -378,7 +378,7 @@ struct SelectedItem {
 
 // 选择工具配置项（可在 Selection 窗口或 AI 命令中修改）
 struct SelectionOptions {
-    SelectionGranularity granularity = SelectionGranularity::Object;
+    SelectionGranularity granularity = SelectionGranularity::Element;
     SelectionContainment containment = SelectionContainment::Intersect;
     SelectionOcclusion occlusion = SelectionOcclusion::PassThrough;
     SelectionHighlightStyle highlight_style = SelectionHighlightStyle::Outline;

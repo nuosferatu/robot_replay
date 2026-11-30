@@ -3,7 +3,6 @@
 #include <unordered_map>
 
 #include <QGuiApplication>
-#include <QStyleHints>
 #include <QWindow>
 
 namespace robot_replay {
@@ -196,19 +195,6 @@ void ToggleFullScreenNativeWindow(QWindow* window) {
 
 void ApplyApplicationIconStyle(const QString& /*icon_resource_path*/, bool /*rounded_rect*/) {}
 
-bool IsPlatformDarkTheme() {
-    if (qGuiApp != nullptr && qGuiApp->styleHints() != nullptr) {
-        return qGuiApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark;
-    }
-    return true;
-}
-
 void ApplyPlatformThemeMode(ThemeMode /*mode*/) {}
-
-void* RegisterPlatformThemeObserver(std::function<void()> /*on_changed*/) {
-    return nullptr;
-}
-
-void UnregisterPlatformThemeObserver(void* /*observer_handle*/) {}
 
 }  // namespace robot_replay

@@ -28,7 +28,7 @@ struct PlatformCapabilities {
 // 获取当前运行平台的特性能力表
 const PlatformCapabilities& GetPlatformCapabilities();
 
-// 强制当前应用进程使用英文区域与系统对话框语言
+// 强制当前应用进程使用英文区域设置
 void ConfigurePlatformEnglishLocale();
 
 // 配置原生窗口标题居中与标题栏按钮策略：
@@ -73,15 +73,8 @@ void ToggleFullScreenNativeWindow(QWindow* window);
 // 动态切换应用图标的显示风格（rounded_rect=true 为圆角矩形底板，false 为无边界悬浮）
 void ApplyApplicationIconStyle(const QString& icon_resource_path, bool rounded_rect);
 
-// 检测当前操作系统主题是否为暗色模式（优先适配 macOS 系统外观）
-bool IsPlatformDarkTheme();
-
-// 将应用主题模式同步到平台原生窗口外观（System 跟随系统，Dark/Light 强制指定原生标题栏风格）
+// 将应用主题模式同步到平台原生窗口外观（仅 Dark / Light 手动切换）
 void ApplyPlatformThemeMode(ThemeMode mode);
-
-// 订阅操作系统外观实时切换通知（如 macOS 系统设置切换深浅色），返回观察者句柄供析构时注销
-void* RegisterPlatformThemeObserver(std::function<void()> on_changed);
-void UnregisterPlatformThemeObserver(void* observer_handle);
 
 }  // namespace robot_replay
 

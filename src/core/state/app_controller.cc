@@ -512,12 +512,12 @@ void AppController::RegisterBuiltinCommands() {
         }
     );
 
-    // 切换全局与视口主题（system / dark / light）
+    // 切换全局与视口主题（dark / light）
     commands_.RegisterCommand(
         CommandDescriptor{
             "ui.set_theme",
-            "Switch UI and viewport color theme between 'system', 'dark', and 'light'.",
-            {{"theme", "string", "Target theme name: 'system', 'dark', or 'light'.", true}}
+            "Switch UI and viewport color theme between 'dark' and 'light'.",
+            {{"theme", "string", "Target theme name: 'dark' or 'light'.", true}}
         },
         [this](const JsonValue& args) -> CommandResult {
             const JsonValue* field = args.FindField("theme");
@@ -1458,8 +1458,8 @@ void AppController::RegisterBuiltinCommands() {
     commands_.RegisterCommand(
         CommandDescriptor{
             "selection.set_tool_active",
-            "Enable or disable the 3D viewport box-selection tool (only allowed while playback is paused).",
-            {{"active", "bool", "Whether box-selection drag mode is active.", true}}
+            "Switch 3D viewport between Play mode (active=false) and Select mode (active=true). Entering Select mode pauses playback and opens Selection Panel if closed; returning to Play mode keeps playback paused and panel visibility unchanged.",
+            {{"active", "bool", "True for Select mode, false for Play mode.", true}}
         },
         [this](const JsonValue& args) -> CommandResult {
             const JsonValue* field = args.FindField("active");
@@ -1468,13 +1468,21 @@ void AppController::RegisterBuiltinCommands() {
             }
 
             const bool target_active = *field->AsBool();
-            if (target_active && playback_.GetState().status != PlaybackStatus::Paused) {
+            if (target_active) {
+                if (playback_.GetState().status == PlaybackStatus::Playing) {
+                    playback_.Pause();
+                    state_.status_message = "Paused";
+                    state_.status_level = "info";
+                }
+                state_.selection.tool_active = true;
+                if (!state_.selection_panel_visible) {
+                    state_.selection_panel_visible = true;
+                }
+            } else {
+                // 回到 Play 模式：保持当前暂停状态与 Selection Panel 显隐状态不变，仅关闭视口选择能力
                 state_.selection.tool_active = false;
-                return CommandResult::Failure(
-                    "Box selection can only be activated while playback is paused");
             }
 
-            state_.selection.tool_active = target_active;
             return CommandResult::Success(state_.selection.ToJson(false));
         }
     );
@@ -1542,9 +1550,9 @@ void AppController::RegisterBuiltinCommands() {
             }
         },
         [this](const JsonValue& args) -> CommandResult {
-            if (playback_.GetState().status != PlaybackStatus::Paused) {
+            if (playback_.GetState().status == PlaybackStatus::Playing) {
                 return CommandResult::Failure(
-                    "Box selection is only available while playback is paused");
+                    "Box selection is not available while playback is actively running");
             }
 
             ScreenSelectionBox box;

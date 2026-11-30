@@ -3,8 +3,8 @@ import RobotReplay
 import RobotReplay.App 1.0
 
 // 可停靠/可弹出 3D 视口选择面板（与 Displays / Debug 面板同款 AppPanel 容器）：
-// - 提供框选开关（播放中禁用，仅暂停时可用）、清空选择、粒度（Object / Element）、
-//   包含规则（Intersect / Contain）与穿透规则（Pass-Through / Visible Only）控制；
+// - 提供粒度（Object / Element，默认 Element）、包含规则（Intersect / Contain）与穿透规则（Pass-Through / Visible Only）控制；
+// - 选择模式的开关统一由 3D 视口右下角 Play / Select 模式按钮控制，选择模式下轻点视口任意位置即可清空选区；
 // - 下方以与渲染器卡片一致的可折叠无复选框只读卡片列表展示已选中的对象/元素详情；
 // - 只要不取消选中，即使恢复播放列表内容也保持冻结不刷新，方便与动态画面对比观察。
 Item {
@@ -82,7 +82,7 @@ Item {
             anchors.fill: parent
             anchors.margins: Theme.spacingSm
 
-            // 顶部选择工具与规则配置区
+            // 顶部选择规则配置区
             Column {
                 id: controlsCol
                 anchors.top: parent.top
@@ -90,44 +90,7 @@ Item {
                 anchors.right: parent.right
                 spacing: Theme.spacingXs
 
-                // 1. 主操作行：Box Select（仅暂停态可用） + Clear
-                Row {
-                    id: actionRow
-                    width: parent.width
-                    spacing: Theme.spacingXs
-
-                    readonly property int clearWidth: 56
-                    readonly property int selectWidth: Math.max(80, width - clearWidth - spacing)
-
-                    AppButton {
-                        id: boxSelectBtn
-                        objectName: "selectionBoxSelectButton"
-                        width: actionRow.selectWidth
-                        implicitWidth: actionRow.selectWidth
-                        text: AppViewModel.selectionToolActive ? "Box Select (On)" : "Box Select"
-                        active: AppViewModel.selectionToolActive
-                        enabled: AppViewModel.selectionCanUse
-                        tooltipText: TooltipBus.text("selection.box_select_button")
-                        statusHint: AppViewModel.selectionCanUse
-                                        ? TooltipBus.text("status.selection_box_select")
-                                        : TooltipBus.text("status.selection_paused_only")
-                        onClicked: AppViewModel.setSelectionToolActive(!AppViewModel.selectionToolActive)
-                    }
-
-                    AppButton {
-                        id: clearSelectionBtn
-                        objectName: "selectionClearButton"
-                        width: actionRow.clearWidth
-                        implicitWidth: actionRow.clearWidth
-                        text: "Clear"
-                        enabled: AppViewModel.hasSelection
-                        tooltipText: TooltipBus.text("selection.clear_button")
-                        statusHint: TooltipBus.text("status.selection_clear")
-                        onClicked: AppViewModel.clearSelection()
-                    }
-                }
-
-                // 2. 选中粒度（Object 对象级 / Element 元素级）
+                // 1. 选中粒度（Object 对象级 / Element 元素级，默认 Element）
                 Item {
                     width: parent.width
                     height: Theme.controlHeight
@@ -497,9 +460,9 @@ Item {
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeXs
                 color: Theme.textMuted
-                text: AppViewModel.selectionCanUse
-                          ? "Enable Box Select and drag a dashed rectangle in the 3D viewport to inspect objects or elements."
-                          : "Pause playback to enable 3D viewport box selection."
+                text: AppViewModel.selectionToolActive
+                          ? "Drag a dashed rectangle in the 3D viewport to inspect objects or elements. Click anywhere in the viewport to clear."
+                          : "Switch to Select mode in the bottom-right of the 3D viewport to box-select objects or elements."
             }
         }
     }

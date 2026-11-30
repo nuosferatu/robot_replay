@@ -416,17 +416,14 @@ bool TestControllerPlaybackGatingFrozenGhostAndAiApi() {
 
     AppController controller(DualBufferConfig{}, cfg_dir);
 
-    // 1. Stopped 状态下不允许启用框选工具与执行框选
-    {
-        JsonValue args = JsonValue::MakeObject();
-        args.SetField("active", true);
-        const auto res = controller.ExecuteCommand("selection.set_tool_active", args);
-        if (!Expect(!res.ok, "selection.set_tool_active(true) must fail while Stopped")) {
-            return false;
-        }
+    // 1. 默认处于 Play 模式且默认选择粒度为 Element
+    if (!Expect(!controller.GetState().selection.tool_active &&
+                    controller.GetState().selection.options.granularity == SelectionGranularity::Element,
+                "default mode must be Play (tool_active=false) with Element granularity")) {
+        return false;
     }
 
-    // 2. 加载日志并播放 -> 播放中同样禁用框选工具
+    // 2. 加载日志并播放 -> 播放中直接调用 box_select 应拒绝；切换到 Select 模式应自动暂停并打开 Selection Panel
     {
         JsonValue args = JsonValue::MakeObject();
         args.SetField("path", log_dir.string());
@@ -442,18 +439,39 @@ bool TestControllerPlaybackGatingFrozenGhostAndAiApi() {
             controller.TickPlayback(20);
         }
 
+        JsonValue playing_box = JsonValue::MakeObject();
+        playing_box.SetField("ndc_x_min", -1.0);
+        playing_box.SetField("ndc_y_min", -1.0);
+        playing_box.SetField("ndc_x_max", 1.0);
+        playing_box.SetField("ndc_y_max", 1.0);
+        if (!Expect(!controller.ExecuteCommand("selection.box_select", playing_box).ok,
+                    "selection.box_select must fail while Playing")) {
+            return false;
+        }
+
+        // 点击 Select 进入选择模式：自动暂停播放，且若 Selection Panel 未打开则自动打开
         JsonValue active_args = JsonValue::MakeObject();
         active_args.SetField("active", true);
-        if (!Expect(!controller.ExecuteCommand("selection.set_tool_active", active_args).ok,
-                    "selection.set_tool_active(true) must fail while Playing")) {
+        if (!Expect(controller.ExecuteCommand("selection.set_tool_active", active_args).ok &&
+                        controller.Playback().GetState().status == PlaybackStatus::Paused &&
+                        controller.GetState().selection.tool_active &&
+                        controller.GetState().selection_panel_visible,
+                    "entering Select mode while Playing must pause playback and open Selection Panel")) {
+            return false;
+        }
+
+        // 点击 Play 回到播放模式：保持暂停状态与 Selection Panel 显隐现状，仅关闭选择模式
+        active_args.SetField("active", false);
+        if (!Expect(controller.ExecuteCommand("selection.set_tool_active", active_args).ok &&
+                        controller.Playback().GetState().status == PlaybackStatus::Paused &&
+                        !controller.GetState().selection.tool_active &&
+                        controller.GetState().selection_panel_visible,
+                    "returning to Play mode must keep playback paused and Selection Panel open")) {
             return false;
         }
     }
 
-    // 3. 暂停后启用框选、修改选项、执行全屏框选并通过 selection.state 探针验证
-    if (!Expect(controller.ExecuteCommand("playback.pause").ok, "pause playback")) {
-        return false;
-    }
+    // 3. 重新进入选择模式、修改选项、执行全屏框选并通过 selection.state 探针验证
     if (!Expect(controller.Playback().GetCurrentSnapshot().valid, "snapshot must be valid after pause")) {
         return false;
     }

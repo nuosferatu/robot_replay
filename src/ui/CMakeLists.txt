@@ -80,6 +80,9 @@ set_source_files_properties(views/ConfigurationWindow.qml
 set_source_files_properties(views/UnsavedChangesWindow.qml
     PROPERTIES QT_RESOURCE_ALIAS "UnsavedChangesWindow.qml"
 )
+set_source_files_properties(views/DirectoryPickerWindow.qml
+    PROPERTIES QT_RESOURCE_ALIAS "DirectoryPickerWindow.qml"
+)
 set_source_files_properties(views/Main.qml
     PROPERTIES QT_RESOURCE_ALIAS "Main.qml"
 )
@@ -117,6 +120,7 @@ qt_add_qml_module(robot_replay_ui
         views/SettingsWindow.qml
         views/ConfigurationWindow.qml
         views/UnsavedChangesWindow.qml
+        views/DirectoryPickerWindow.qml
         views/Main.qml
 )
 

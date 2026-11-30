@@ -67,11 +67,10 @@
     "persp_view_button": "Perspective 3D projection",
     "top_view_button": "Top-down orthographic view",
     "side_view_button": "Side orthographic view",
-    "select_tool_button": "Toggle 3D box selection (paused only)"
+    "play_mode_button": "Play mode (disable viewport selection)",
+    "select_tool_button": "Select mode (pause playback & open Selection Panel)"
   },
   "selection": {
-    "box_select_button": "Toggle box-selection drag mode in the 3D viewport (available while paused)",
-    "clear_button": "Clear selected items and remove frozen viewport outlines",
     "granularity_label": "Choose whether box selection picks whole messages (Object) or individual primitives (Element).",
     "granularity_object": "Object level: select complete message entities (Point Cloud, Pose Arrow/Ray/Robot).",
     "granularity_element": "Element level: select individual points, arrows, rays, and separate robot body/arrow parts.",
@@ -142,15 +141,13 @@
     "renderer_enable_checkbox": "Click to enable or disable this renderer.",
     "name_input": "Type a new display name and press Enter to apply.",
     "viewport_3d": "Left-drag to orbit; Shift+left-drag, middle-drag, or right-drag to pan; scroll to zoom.",
-    "viewport_3d_select": "Left-drag to draw a dashed selection box; click to clear selection; right/middle-drag to pan.",
-    "viewport_select_tool": "Click to toggle 3D viewport box-selection mode (available while paused).",
+    "viewport_3d_select": "Left-drag to draw a dashed selection box; click anywhere in viewport to clear selection; right/middle-drag to pan.",
+    "viewport_play_mode": "Switch to Play mode: disables viewport selection while keeping playback state and Selection Panel unchanged.",
+    "viewport_select_tool": "Switch to Select mode: pauses playback and opens Selection Panel if closed.",
     "reset_view_button": "Click to restore the workspace's saved default 3D camera view.",
     "persp_view_button": "Click to restore normal 3D perspective projection.",
     "top_view_button": "Click to switch to top-down orthographic projection (drag rotates around Z).",
     "side_view_button": "Click to switch to side orthographic projection (drag rotates around Z).",
-    "selection_box_select": "Click to enable or disable dragging a dashed selection box in the 3D viewport.",
-    "selection_paused_only": "Box selection is disabled during playback; pause replay first to select.",
-    "selection_clear": "Click to clear all selected items and remove frozen outline ghosts from the viewport.",
     "selection_granularity_object": "Switch selection granularity to Object (complete message) level.",
     "selection_granularity_element": "Switch selection granularity to Element (points, arrows, rays, robot body) level.",
     "selection_containment_intersect": "Select items that intersect or touch the dashed selection box.",
@@ -178,8 +175,7 @@
   },
   "preferences": {
     "default_hint": "Hover over any preference option to view its detailed description.",
-    "theme_label": "Choose the application color appearance. 'System' follows your macOS light/dark appearance automatically; 'Dark' and 'Light' lock the interface and 3D viewport to that theme.",
-    "theme_system": "Follow the operating system's light or dark appearance automatically across all windows and the 3D viewport.",
+    "theme_label": "Choose the application color appearance. Manually switch between 'Dark' and 'Light' themes for the interface and 3D viewport.",
     "theme_dark": "Always use the dark industrial color theme for UI panels and the 3D viewport.",
     "theme_light": "Always use the light industrial color theme for UI panels and the 3D viewport.",
     "app_icon_label": "Choose how the Robot Replay application icon is presented in the macOS Dock and app switcher.",
@@ -204,5 +200,15 @@
       "feed_mode": "Controls how staged timeline data is dispatched to the simulation workspace: 'Follow Playback' advances strictly with the viewer cursor; 'Fixed Speed' dispatches independently in the background at the configured rate.",
       "sim_speed": "Target background dispatch multiplier used when Feed Mode is set to 'Fixed Speed'. Set to MAX for unthrottled simulation processing."
     }
+  },
+  "dir_picker": {
+    "back": "Navigate back to the previous directory (Alt+Left).",
+    "forward": "Navigate forward to the next directory (Alt+Right).",
+    "up": "Go to the parent directory.",
+    "go": "Navigate directly to the path entered in the address bar.",
+    "workdir": "Jump to the current working directory.",
+    "shared_dir": "Jump to the COPY_LOG_HERE shared log directory.",
+    "show_files": "Show or hide regular files in the directory listing.",
+    "show_hidden": "Show or hide hidden files and directories (dot-prefixed)."
   }
 }

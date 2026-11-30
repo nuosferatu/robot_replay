@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -2967,19 +2968,39 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // 验证 Selection Panel：通过 View 菜单开关、停靠在 Displays 旁边、独立浮动/状态栏选项以及工具按钮状态
+    // 验证视口右下角 Play / Select 模式切换按钮与 Selection Panel：
+    // - 默认处于 Play 模式、默认 Level 为 Element；
+    // - 点击 Select 进入选择模式并自动打开 Selection Panel，点击 Play 回到播放模式且保持面板现状；
+    // - Selection Panel 不再包含独立的 Box Select 与 Clear 按钮，支持停靠/浮动与规则切换。
     {
-        if (view_model.SelectionPanelVisible()) {
-            std::cerr << "[FAIL] Selection Panel should be hidden by default\n";
+        if (view_model.SelectionPanelVisible() ||
+            view_model.SelectionToolActive() ||
+            view_model.SelectionGranularityString() != QStringLiteral("element")) {
+            std::cerr << "[FAIL] Defaults must be SelectionPanel hidden, Play mode active, and Level=element\n";
             return 1;
         }
 
-        if (!ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_selection"))) {
+        auto* vp_play_btn =
+            FindItemByObjectName(window->contentItem(), QStringLiteral("viewportPlayButton"));
+        auto* vp_select_btn =
+            FindItemByObjectName(window->contentItem(), QStringLiteral("viewportSelectButton"));
+        if (vp_play_btn == nullptr || vp_select_btn == nullptr ||
+            !vp_play_btn->isVisible() || !vp_select_btn->isVisible() ||
+            !vp_play_btn->property("active").toBool() ||
+            vp_select_btn->property("active").toBool() ||
+            vp_select_btn->mapToScene(QPointF(0, 0)).y() <= vp_play_btn->mapToScene(QPointF(0, 0)).y()) {
+            std::cerr << "[FAIL] Viewport bottom-right must display Play above Select with Play active by default\n";
+            return 1;
+        }
+
+        // 点击 Select 进入选择模式，自动打开 Selection Panel
+        if (!ClickQmlItem(window, vp_select_btn)) {
             return 1;
         }
         QTest::qWait(40);
-        if (!view_model.SelectionPanelVisible()) {
-            std::cerr << "[FAIL] Clicking View -> Selection Panel must open Selection Panel\n";
+        if (!view_model.SelectionToolActive() || !view_model.SelectionPanelVisible() ||
+            !vp_select_btn->property("active").toBool() || vp_play_btn->property("active").toBool()) {
+            std::cerr << "[FAIL] Clicking viewport Select must activate Select mode and open Selection Panel\n";
             return 1;
         }
 
@@ -2989,25 +3010,36 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        // 未暂停（stopped）时，框选按钮应处于禁用状态
-        auto* vp_select_btn =
-            FindItemByObjectName(window->contentItem(), QStringLiteral("viewportSelectButton"));
-        auto* panel_select_btn =
-            FindItemByObjectName(window->contentItem(), QStringLiteral("selectionBoxSelectButton"));
-        if (vp_select_btn == nullptr || panel_select_btn == nullptr ||
-            vp_select_btn->isEnabled() || panel_select_btn->isEnabled()) {
-            std::cerr << "[FAIL] Box select buttons must be disabled when playback is not paused\n";
+        // Selection Panel 中已移除独立的 Box Select 与 Clear 按钮
+        if (FindItemByObjectName(window->contentItem(), QStringLiteral("selectionBoxSelectButton")) != nullptr ||
+            FindItemByObjectName(window->contentItem(), QStringLiteral("selectionClearButton")) != nullptr) {
+            std::cerr << "[FAIL] Selection Panel must NOT contain removed Box Select or Clear buttons\n";
             return 1;
         }
 
-        // 切换粒度/包含/穿透选项按钮
+        // 点击 Play 回到播放模式：关闭选择模式，但保持 Selection Panel 仍为打开状态
+        if (!ClickQmlItem(window, vp_play_btn)) {
+            return 1;
+        }
+        QTest::qWait(40);
+        if (view_model.SelectionToolActive() || !view_model.SelectionPanelVisible() ||
+            !vp_play_btn->property("active").toBool() || vp_select_btn->property("active").toBool()) {
+            std::cerr << "[FAIL] Clicking viewport Play must exit Select mode while keeping Selection Panel open\n";
+            return 1;
+        }
+
+        // 切换粒度（Element -> Object -> Element）与包含/穿透选项按钮
+        auto* obj_btn =
+            FindItemByObjectName(window->contentItem(), QStringLiteral("selectionGranularityObjectBtn"));
         auto* elem_btn =
             FindItemByObjectName(window->contentItem(), QStringLiteral("selectionGranularityElementBtn"));
         auto* contain_btn =
             FindItemByObjectName(window->contentItem(), QStringLiteral("selectionContainmentContainBtn"));
         auto* vis_btn =
             FindItemByObjectName(window->contentItem(), QStringLiteral("selectionOcclusionVisibleBtn"));
-        if (!ClickQmlItem(window, elem_btn) || !ClickQmlItem(window, contain_btn) ||
+        if (!ClickQmlItem(window, obj_btn) ||
+            view_model.SelectionGranularityString() != QStringLiteral("object") ||
+            !ClickQmlItem(window, elem_btn) || !ClickQmlItem(window, contain_btn) ||
             !ClickQmlItem(window, vis_btn)) {
             std::cerr << "[FAIL] Failed to click Selection Panel option buttons\n";
             return 1;
@@ -3226,6 +3258,238 @@ int main(int argc, char* argv[]) {
         view_model.closeImagesPanel();
         QTest::qWait(30);
         std::filesystem::remove_all(di_dir, ec);
+    }
+
+    // 验证全平台自建 QML 模态日志目录选择器：
+    // 前进/后退、路径输入 + Go 跳转、Name/Type/Modified 升降序排序、Show Files / Show Hidden 切换刷新、
+    // 窗口与列宽调整、Workdir 与 COPY_LOG_HERE 固定快捷按钮以及最终确认选定目录
+    {
+        std::error_code ec;
+        const std::filesystem::path picker_root =
+            std::filesystem::temp_directory_path() / "robot_replay_dir_picker_test";
+        std::filesystem::remove_all(picker_root, ec);
+        std::filesystem::create_directories(picker_root / "alpha_run", ec);
+        std::filesystem::create_directories(picker_root / "zeta_run", ec);
+        std::filesystem::create_directories(picker_root / ".hidden_run", ec);
+
+        {
+            std::ofstream f1(picker_root / "b_trace.log");
+            f1 << "log\n";
+        }
+        {
+            std::ofstream f2(picker_root / "a_cloud.bin");
+            f2 << "bin\n";
+        }
+        {
+            std::ofstream f3(picker_root / ".secret.txt");
+            f3 << "secret\n";
+        }
+
+        const auto base_time = std::filesystem::file_time_type::clock::now() - std::chrono::hours(2);
+        std::filesystem::last_write_time(picker_root / "alpha_run", base_time + std::chrono::minutes(10), ec);
+        std::filesystem::last_write_time(picker_root / "zeta_run", base_time + std::chrono::minutes(50), ec);
+        std::filesystem::last_write_time(picker_root / "b_trace.log", base_time + std::chrono::minutes(30), ec);
+        std::filesystem::last_write_time(picker_root / "a_cloud.bin", base_time + std::chrono::minutes(5), ec);
+
+        auto* browse_btn = window->findChild<QQuickItem*>(QStringLiteral("browseButton"));
+        if (browse_btn == nullptr) {
+            std::cerr << "[FAIL] Could not find browseButton\n";
+            return 1;
+        }
+        click_item(browse_btn);
+        QTest::qWait(50);
+
+        auto* picker_win = window->findChild<QQuickWindow*>(QStringLiteral("directoryPickerWindow"));
+        if (picker_win == nullptr || !picker_win->isVisible()) {
+            std::cerr << "[FAIL] Clicking Browse... must open QML modal directoryPickerWindow\n";
+            return 1;
+        }
+
+        auto* path_input = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerPathInput"));
+        auto* go_btn = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerGoButton"));
+        auto* back_btn = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerBackButton"));
+        auto* fwd_btn = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerForwardButton"));
+        auto* workdir_btn = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerWorkdirButton"));
+        auto* shared_btn = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerSharedDirButton"));
+        auto* show_files_toggle = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerShowFilesToggle"));
+        auto* show_hidden_toggle = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerShowHiddenToggle"));
+        auto* hdr_name = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerHeaderName"));
+        auto* hdr_type = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerHeaderType"));
+        auto* hdr_mod = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerHeaderModified"));
+        auto* select_btn = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerSelectButton"));
+        auto* list_view = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerListView"));
+        if (path_input == nullptr || go_btn == nullptr || back_btn == nullptr || fwd_btn == nullptr ||
+            workdir_btn == nullptr || shared_btn == nullptr || show_files_toggle == nullptr ||
+            show_hidden_toggle == nullptr || hdr_name == nullptr || hdr_type == nullptr ||
+            hdr_mod == nullptr || select_btn == nullptr || list_view == nullptr) {
+            std::cerr << "[FAIL] Missing required controls inside directoryPickerWindow\n";
+            return 1;
+        }
+
+        auto click_picker = [&](QQuickItem* item) {
+            const QPoint pt = item->mapToScene(QPointF(item->width() * 0.5, item->height() * 0.5)).toPoint();
+            QTest::mouseClick(picker_win, Qt::LeftButton, Qt::NoModifier, pt);
+            QTest::qWait(35);
+        };
+
+        // 1) 在路径框输入临时测试目录并点击 Go 直接跳转
+        const QString picker_root_qstr = QString::fromStdString(picker_root.string());
+        path_input->setProperty("text", picker_root_qstr);
+        click_picker(go_btn);
+        if (picker_win->property("currentPath").toString() != picker_root_qstr ||
+            picker_win->property("dirCount").toInt() != 2 ||
+            picker_win->property("fileCount").toInt() != 0 ||
+            list_view->property("count").toInt() != 2) {
+            std::cerr << "[FAIL] Go button did not jump to test directory or default filter count mismatch\n";
+            return 1;
+        }
+
+        // 2) 非法路径应展示错误条且保留当前有效目录
+        path_input->setProperty("text", picker_root_qstr + QStringLiteral("/non_existent_dir_xyz"));
+        click_picker(go_btn);
+        if (picker_win->property("errorMessage").toString().isEmpty() ||
+            picker_win->property("currentPath").toString() != picker_root_qstr) {
+            std::cerr << "[FAIL] Invalid path must show error banner without losing current directory\n";
+            return 1;
+        }
+
+        // 3) 勾选 Show Files 与 Show Hidden 后列表必须立即正确刷新，取消勾选后恢复
+        click_picker(show_files_toggle);
+        if (!picker_win->property("showFiles").toBool() ||
+            picker_win->property("fileCount").toInt() != 2 ||
+            list_view->property("count").toInt() != 4) {
+            std::cerr << "[FAIL] Enabling Show Files must refresh list to 2 folders + 2 files\n";
+            return 1;
+        }
+
+        click_picker(show_hidden_toggle);
+        if (!picker_win->property("showHidden").toBool() ||
+            picker_win->property("dirCount").toInt() != 3 ||
+            picker_win->property("fileCount").toInt() != 3 ||
+            list_view->property("count").toInt() != 6) {
+            std::cerr << "[FAIL] Enabling Show Hidden must refresh list to include .hidden_run and .secret.txt\n";
+            return 1;
+        }
+
+        // 取消 Show Hidden 回到 4 项（2 文件夹 + 2 文件），检查各列升降序排序
+        click_picker(show_hidden_toggle);
+        if (list_view->property("count").toInt() != 4) {
+            std::cerr << "[FAIL] Disabling Show Hidden must immediately hide hidden entries\n";
+            return 1;
+        }
+
+        // 默认按 Name 升序：a_cloud.bin 应在首行；再次点击 Name 表头切换降序：zeta_run 应在首行
+        auto* row0_name_asc = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerRow_0"));
+        if (row0_name_asc == nullptr || row0_name_asc->property("name").toString() != QStringLiteral("a_cloud.bin")) {
+            std::cerr << "[FAIL] Expected a_cloud.bin first under Name ascending sort\n";
+            return 1;
+        }
+        click_picker(hdr_name);
+        auto* row0_name_desc = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerRow_0"));
+        if (row0_name_desc == nullptr ||
+            picker_win->property("sortAscending").toBool() ||
+            row0_name_desc->property("name").toString() != QStringLiteral("zeta_run")) {
+            std::cerr << "[FAIL] Expected zeta_run first under Name descending sort\n";
+            return 1;
+        }
+
+        // 按 Type 升序（BIN File -> Folder -> LOG File）与降序（LOG File 在首）
+        click_picker(hdr_type);
+        auto* row0_type_asc = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerRow_0"));
+        if (row0_type_asc == nullptr || row0_type_asc->property("typeLabel").toString() != QStringLiteral("BIN File")) {
+            std::cerr << "[FAIL] Expected BIN File first under Type ascending sort\n";
+            return 1;
+        }
+        click_picker(hdr_type);
+        auto* row0_type_desc = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerRow_0"));
+        if (row0_type_desc == nullptr || row0_type_desc->property("typeLabel").toString() != QStringLiteral("LOG File")) {
+            std::cerr << "[FAIL] Expected LOG File first under Type descending sort\n";
+            return 1;
+        }
+
+        // 按 Modified 升序（a_cloud.bin 最早）与降序（zeta_run 最新）
+        click_picker(hdr_mod);
+        auto* row0_mod_asc = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerRow_0"));
+        if (row0_mod_asc == nullptr || row0_mod_asc->property("name").toString() != QStringLiteral("a_cloud.bin")) {
+            std::cerr << "[FAIL] Expected oldest entry a_cloud.bin first under Modified ascending sort\n";
+            return 1;
+        }
+        click_picker(hdr_mod);
+        auto* row0_mod_desc = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerRow_0"));
+        if (row0_mod_desc == nullptr || row0_mod_desc->property("name").toString() != QStringLiteral("zeta_run")) {
+            std::cerr << "[FAIL] Expected newest entry zeta_run first under Modified descending sort\n";
+            return 1;
+        }
+
+        // 4) 验证 Work Dir 与 COPY_LOG_HERE 固定普通按钮（无高亮态）及后退 / 前进历史栈
+        if (workdir_btn->property("text").toString() != QStringLiteral("Work Dir") ||
+            FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerOptionsBar")) != nullptr ||
+            FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerSelectedPathText")) != nullptr) {
+            std::cerr << "[FAIL] Expected 'Work Dir' button and removal of old options bar & Selected text\n";
+            return 1;
+        }
+        click_picker(shared_btn);
+        if (picker_win->property("currentPath").toString() != view_model.sharedLogDirectoryPath() ||
+            shared_btn->property("active").toBool()) {
+            std::cerr << "[FAIL] COPY_LOG_HERE shortcut button did not jump cleanly as a plain button\n";
+            return 1;
+        }
+        click_picker(workdir_btn);
+        if (picker_win->property("currentPath").toString() != view_model.workingDirectoryPath() ||
+            workdir_btn->property("active").toBool()) {
+            std::cerr << "[FAIL] Work Dir shortcut button did not jump cleanly as a plain button\n";
+            return 1;
+        }
+        click_picker(back_btn);
+        if (picker_win->property("currentPath").toString() != view_model.sharedLogDirectoryPath()) {
+            std::cerr << "[FAIL] Back button did not return to COPY_LOG_HERE\n";
+            return 1;
+        }
+        click_picker(back_btn);
+        if (picker_win->property("currentPath").toString() != picker_root_qstr) {
+            std::cerr << "[FAIL] Second Back click did not return to picker_root\n";
+            return 1;
+        }
+        click_picker(fwd_btn);
+        if (picker_win->property("currentPath").toString() != view_model.sharedLogDirectoryPath()) {
+            std::cerr << "[FAIL] Forward button did not advance back to COPY_LOG_HERE\n";
+            return 1;
+        }
+        click_picker(back_btn);
+
+        // 5) 验证窗口尺寸与三列列宽调整约束有效
+        picker_win->setWidth(920);
+        picker_win->setHeight(600);
+        picker_win->setProperty("desiredTypeColWidth", 150.0);
+        picker_win->setProperty("desiredModifiedColWidth", 200.0);
+        QTest::qWait(30);
+        const double name_col_w = picker_win->property("nameColWidth").toDouble();
+        const double type_col_w = picker_win->property("typeColWidth").toDouble();
+        const double mod_col_w = picker_win->property("modifiedColWidth").toDouble();
+        if (std::abs(type_col_w - 150.0) > 1.0 || std::abs(mod_col_w - 200.0) > 1.0 || name_col_w < 180.0) {
+            std::cerr << "[FAIL] Directory picker column width resizing failed\n";
+            return 1;
+        }
+
+        // 6) 单击选中 zeta_run 目录并点击 Select，应关闭弹窗并更新回放日志目录（且不预加载）
+        click_picker(show_files_toggle);  // 关闭 Show Files，确保列表仅含目录
+        auto* row0_dir = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerRow_0"));
+        if (row0_dir == nullptr) {
+            std::cerr << "[FAIL] Could not find first directory row for selection\n";
+            return 1;
+        }
+        const QString expected_selected = row0_dir->property("path").toString();
+        click_picker(row0_dir);
+        click_picker(select_btn);
+        QTest::qWait(40);
+        if (picker_win->isVisible() ||
+            QString::fromStdString(controller.Playback().GetState().log_directory) != expected_selected ||
+            controller.Playback().GetState().has_data) {
+            std::cerr << "[FAIL] Selecting folder in QML directory picker must close window and set log directory without preloading\n";
+            return 1;
+        }
+
+        std::filesystem::remove_all(picker_root, ec);
     }
 
     // 验证关闭主窗口时，归属于主窗口的浮动独立窗口也一并自动关闭

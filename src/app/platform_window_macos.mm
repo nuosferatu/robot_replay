@@ -11,7 +11,6 @@
 #include <QImage>
 #include <QRect>
 #include <QScreen>
-#include <QStyleHints>
 #include <QWindow>
 
 #include "app/app_icon_renderer.h"
@@ -325,38 +324,12 @@ void ApplyApplicationIconStyle(const QString& icon_resource_path, bool rounded_r
     }
 }
 
-bool IsPlatformDarkTheme() {
-    // 1. 优先读取 macOS 全局外观偏好（准确反映系统设置的 Dark / Light / Auto 实时状态，且不受进程强制外观覆盖）
-    NSString* style = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"];
-    if (style != nil) {
-        return [style caseInsensitiveCompare:@"Dark"] == NSOrderedSame;
-    }
-
-    // 2. 若未设置该键且应用处于跟随系统态，再回退检查 NSApp 当前有效外观
-    if (NSApp != nil && NSApp.appearance == nil) {
-        NSAppearanceName matched = [NSApp.effectiveAppearance
-            bestMatchFromAppearancesWithNames:@[NSAppearanceNameDarkAqua, NSAppearanceNameAqua]];
-        if (matched != nil) {
-            return [matched isEqualToString:NSAppearanceNameDarkAqua];
-        }
-    }
-
-    // 3. 最后回退至 Qt 平台色系提示
-    if (qGuiApp != nullptr && qGuiApp->styleHints() != nullptr) {
-        return qGuiApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark;
-    }
-    return false;
-}
-
 void ApplyPlatformThemeMode(ThemeMode mode) {
     if (NSApp == nil) {
         return;
     }
 
-    // System 模式将 NSApp.appearance 置空，让 macOS 原生标题栏与菜单跟随系统自动切换
-    if (mode == ThemeMode::System) {
-        NSApp.appearance = nil;
-    } else if (mode == ThemeMode::Dark) {
+    if (mode == ThemeMode::Dark) {
         NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     } else {
         NSApp.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
@@ -369,41 +342,6 @@ void ApplyPlatformThemeMode(ThemeMode mode) {
             [win displayIfNeeded];
         }
     }
-}
-
-void* RegisterPlatformThemeObserver(std::function<void()> on_changed) {
-    if (!on_changed) {
-        return nullptr;
-    }
-
-    // 监听 macOS 分布式通知中心的系统深浅色切换事件，确保系统切换外观时即时刷新
-    id observer = [[NSDistributedNotificationCenter defaultCenter]
-        addObserverForName:@"AppleInterfaceThemeChangedNotification"
-                    object:nil
-                     queue:[NSOperationQueue mainQueue]
-                usingBlock:^(NSNotification* /*note*/) {
-                    on_changed();
-                }];
-#if __has_feature(objc_arc)
-    return (__bridge_retained void*)observer;
-#else
-    return static_cast<void*>([observer retain]);
-#endif
-}
-
-void UnregisterPlatformThemeObserver(void* observer_handle) {
-    if (observer_handle == nullptr) {
-        return;
-    }
-
-#if __has_feature(objc_arc)
-    id observer = (__bridge_transfer id)observer_handle;
-    [[NSDistributedNotificationCenter defaultCenter] removeObserver:observer];
-#else
-    id observer = static_cast<id>(observer_handle);
-    [[NSDistributedNotificationCenter defaultCenter] removeObserver:observer];
-    [observer release];
-#endif
 }
 
 }  // namespace robot_replay

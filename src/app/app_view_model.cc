@@ -1,10 +1,14 @@
 #include "app/app_view_model.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include <QClipboard>
+#include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QJSEngine>
 #include <QJsonDocument>
@@ -13,7 +17,6 @@
 #include <QPointer>
 #include <QQuickWindow>
 #include <QStandardPaths>
-#include <QStyleHints>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -122,16 +125,10 @@ AppViewModel::AppViewModel(AppController& controller,
       tooltips_catalog_(LoadTooltipsCatalog()),
       applied_icon_style_(controller.GetState().icon_style),
       applied_theme_mode_(controller.GetState().theme) {
-    // 启动时先同步原生窗口外观，再读取系统当前深浅色
+    // 启动时同步平台原生窗口外观（仅手动 Dark / Light）
     ApplyPlatformThemeMode(applied_theme_mode_);
-    system_is_dark_ = IsPlatformDarkTheme();
 
     if (qGuiApp != nullptr) {
-        if (qGuiApp->styleHints() != nullptr) {
-            connect(qGuiApp->styleHints(), &QStyleHints::colorSchemeChanged, this, [this]() {
-                RefreshSystemTheme();
-            });
-        }
         connect(qGuiApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow* win) {
             if (win != nullptr && win->isVisible()) {
                 last_active_window_ = win;
@@ -139,22 +136,6 @@ AppViewModel::AppViewModel(AppController& controller,
             }
         });
     }
-
-    QPointer<AppViewModel> weak_self(this);
-    platform_theme_observer_ = RegisterPlatformThemeObserver([weak_self]() {
-        if (!weak_self) {
-            return;
-        }
-        QMetaObject::invokeMethod(
-            weak_self,
-            [weak_self]() {
-                if (weak_self) {
-                    weak_self->RefreshSystemTheme();
-                }
-            },
-            Qt::QueuedConnection
-        );
-    });
 
     playback_timer_.setInterval(PLAYBACK_TICK_INTERVAL_MS);
     connect(&playback_timer_, &QTimer::timeout, this, [this]() {
@@ -175,9 +156,6 @@ AppViewModel::AppViewModel(AppController& controller,
         if (state.theme != applied_theme_mode_) {
             applied_theme_mode_ = state.theme;
             ApplyPlatformThemeMode(applied_theme_mode_);
-            if (applied_theme_mode_ == ThemeMode::System) {
-                system_is_dark_ = IsPlatformDarkTheme();
-            }
             need_window_repaint = true;
         }
         if (state.settings_window_open != applied_settings_open_) {
@@ -218,8 +196,6 @@ AppViewModel::AppViewModel(AppController& controller,
 
 AppViewModel::~AppViewModel() {
     playback_timer_.stop();
-    UnregisterPlatformThemeObserver(platform_theme_observer_);
-    platform_theme_observer_ = nullptr;
     controller_.RemoveStateListener(listener_id_);
 }
 
@@ -253,21 +229,6 @@ void AppViewModel::ScheduleRepaintAllWindows() {
     }
 }
 
-void AppViewModel::RefreshSystemTheme() {
-    const bool next_dark = IsPlatformDarkTheme();
-    if (next_dark == system_is_dark_) {
-        return;
-    }
-
-    system_is_dark_ = next_dark;
-    if (controller_.GetState().theme == ThemeMode::System) {
-        ApplyPlatformThemeMode(ThemeMode::System);
-        ++scene_revision_;
-        emit stateChanged();
-        ScheduleRepaintAllWindows();
-    }
-}
-
 void AppViewModel::SyncPlaybackTimer() {
     const auto status = controller_.Playback().GetState().status;
     const bool need_timer = (status != PlaybackStatus::Stopped);
@@ -285,11 +246,7 @@ QString AppViewModel::ThemeModeString() const {
 }
 
 bool AppViewModel::IsLightTheme() const {
-    const ThemeMode mode = controller_.GetState().theme;
-    if (mode == ThemeMode::System) {
-        return !system_is_dark_;
-    }
-    return mode == ThemeMode::Light;
+    return controller_.GetState().theme == ThemeMode::Light;
 }
 
 QString AppViewModel::IconStyleString() const {
@@ -2254,7 +2211,7 @@ bool AppViewModel::SelectionToolActive() const {
 }
 
 bool AppViewModel::SelectionCanUse() const {
-    return controller_.Playback().GetState().status == PlaybackStatus::Paused;
+    return true;
 }
 
 QString AppViewModel::SelectionGranularityString() const {
@@ -2391,6 +2348,220 @@ void AppViewModel::setSelectionItemExpanded(const QString& key, bool expanded) {
     args.SetField("key", key.toStdString());
     args.SetField("expanded", expanded);
     controller_.ExecuteCommand("selection.set_item_expanded", args);
+}
+
+QString AppViewModel::workingDirectoryPath() const {
+    return QDir::cleanPath(QDir::currentPath());
+}
+
+QString AppViewModel::sharedLogDirectoryPath() const {
+    const QString env_path = qEnvironmentVariable("ROBOT_REPLAY_SHARED_LOG_DIR").trimmed();
+    if (!env_path.isEmpty()) {
+        const QFileInfo env_info(env_path);
+        if (env_info.exists() && env_info.isDir()) {
+            return QDir::cleanPath(env_info.absoluteFilePath());
+        }
+    }
+
+    auto find_copy_log_here = [](const QString& start_dir) -> QString {
+        if (start_dir.isEmpty()) {
+            return QString();
+        }
+        QDir cursor(start_dir);
+        for (int depth = 0; depth < 6; ++depth) {
+            const QString candidate = cursor.filePath(QStringLiteral("COPY_LOG_HERE"));
+            const QFileInfo info(candidate);
+            if (info.exists() && info.isDir()) {
+                return QDir::cleanPath(info.absoluteFilePath());
+            }
+            if (!cursor.cdUp()) {
+                break;
+            }
+        }
+        return QString();
+    };
+
+    const QString from_cwd = find_copy_log_here(QDir::currentPath());
+    if (!from_cwd.isEmpty()) {
+        return from_cwd;
+    }
+
+    const QString from_app = find_copy_log_here(QCoreApplication::applicationDirPath());
+    if (!from_app.isEmpty()) {
+        return from_app;
+    }
+
+    if (!env_path.isEmpty()) {
+        return QDir::cleanPath(env_path);
+    }
+    return QDir::cleanPath(QDir::currentPath() + QStringLiteral("/COPY_LOG_HERE"));
+}
+
+QVariantMap AppViewModel::browseDirectory(const QString& path,
+                                          bool show_files,
+                                          bool show_hidden,
+                                          const QString& sort_field,
+                                          bool sort_ascending) const {
+    QString resolved = path.trimmed();
+    if (resolved.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive)) {
+        const QString local = QUrl(resolved).toLocalFile();
+        if (!local.isEmpty()) {
+            resolved = local;
+        }
+    }
+    if (resolved == QStringLiteral("~")) {
+        resolved = QDir::homePath();
+    } else if (resolved.startsWith(QStringLiteral("~/")) ||
+               resolved.startsWith(QStringLiteral("~\\"))) {
+        resolved = QDir::homePath() + resolved.mid(1);
+    }
+    if (resolved.isEmpty()) {
+        resolved = workingDirectoryPath();
+    }
+
+    QVariantMap result;
+    const QFileInfo dir_info(resolved);
+    if (!dir_info.exists() || !dir_info.isDir()) {
+        result.insert(QStringLiteral("ok"), false);
+        result.insert(QStringLiteral("error"),
+                      QStringLiteral("Directory not found: ") + resolved);
+        result.insert(QStringLiteral("currentPath"), resolved);
+        result.insert(QStringLiteral("parentPath"), QString());
+        result.insert(QStringLiteral("canGoUp"), false);
+        result.insert(QStringLiteral("entries"), QVariantList{});
+        result.insert(QStringLiteral("dirCount"), 0);
+        result.insert(QStringLiteral("fileCount"), 0);
+        result.insert(QStringLiteral("totalFileCount"), 0);
+        return result;
+    }
+
+    const QDir dir(dir_info.absoluteFilePath());
+    const QString current_path = QDir::cleanPath(dir.absolutePath());
+
+    QString parent_path;
+    bool can_go_up = false;
+    QDir parent_dir(current_path);
+    if (parent_dir.cdUp()) {
+        const QString candidate = QDir::cleanPath(parent_dir.absolutePath());
+        if (candidate != current_path) {
+            parent_path = candidate;
+            can_go_up = true;
+        }
+    }
+
+    // 统一扫描目录与文件，确保跨平台隐藏文件规则一致（含 Unix dotfile）
+    QDir::Filters all_filters = QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot;
+    if (show_hidden) {
+        all_filters |= QDir::Hidden;
+    }
+    const QFileInfoList raw_entries = dir.entryInfoList(all_filters, QDir::NoSort);
+
+    struct DirEntryRow {
+        QString name;
+        QString path;
+        QString type_label;
+        QString modified_text;
+        qint64 modified_ms = 0;
+        bool is_dir = false;
+        bool is_hidden = false;
+    };
+
+    std::vector<DirEntryRow> rows;
+    rows.reserve(static_cast<size_t>(raw_entries.size()));
+    int dir_count = 0;
+    int file_count = 0;
+    int total_file_count = 0;
+
+    for (const QFileInfo& info : raw_entries) {
+        const QString name = info.fileName();
+        const bool is_hidden = info.isHidden() || name.startsWith(QLatin1Char('.'));
+        if (!show_hidden && is_hidden) {
+            continue;
+        }
+        const bool is_dir = info.isDir();
+        if (!is_dir) {
+            ++total_file_count;
+            if (!show_files) {
+                continue;
+            }
+            ++file_count;
+        } else {
+            ++dir_count;
+        }
+
+        DirEntryRow row;
+        row.name = name;
+        row.path = QDir::cleanPath(info.absoluteFilePath());
+        row.is_dir = is_dir;
+        row.is_hidden = is_hidden;
+        if (is_dir) {
+            row.type_label = QStringLiteral("Folder");
+        } else {
+            const QString suffix = info.suffix().trimmed();
+            row.type_label = suffix.isEmpty()
+                                 ? QStringLiteral("File")
+                                 : (suffix.toUpper() + QStringLiteral(" File"));
+        }
+        const QDateTime modified = info.lastModified();
+        row.modified_ms = modified.isValid() ? modified.toMSecsSinceEpoch() : 0;
+        row.modified_text = modified.isValid()
+                                ? modified.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"))
+                                : QStringLiteral("--");
+        rows.push_back(std::move(row));
+    }
+
+    const QString field = sort_field.trimmed().toLower();
+    std::stable_sort(rows.begin(), rows.end(), [&](const DirEntryRow& a, const DirEntryRow& b) {
+        int primary = 0;
+        if (field == QStringLiteral("type")) {
+            primary = QString::compare(a.type_label, b.type_label, Qt::CaseInsensitive);
+        } else if (field == QStringLiteral("modified")) {
+            if (a.modified_ms < b.modified_ms) {
+                primary = -1;
+            } else if (a.modified_ms > b.modified_ms) {
+                primary = 1;
+            }
+        } else {
+            primary = QString::compare(a.name, b.name, Qt::CaseInsensitive);
+            if (primary == 0) {
+                primary = QString::compare(a.name, b.name, Qt::CaseSensitive);
+            }
+        }
+
+        if (primary != 0) {
+            return sort_ascending ? (primary < 0) : (primary > 0);
+        }
+        const int tie = QString::compare(a.name, b.name, Qt::CaseInsensitive);
+        if (tie != 0) {
+            return tie < 0;
+        }
+        return QString::compare(a.name, b.name, Qt::CaseSensitive) < 0;
+    });
+
+    QVariantList entries;
+    entries.reserve(static_cast<qsizetype>(rows.size()));
+    for (const DirEntryRow& row : rows) {
+        QVariantMap item;
+        item.insert(QStringLiteral("name"), row.name);
+        item.insert(QStringLiteral("path"), row.path);
+        item.insert(QStringLiteral("typeLabel"), row.type_label);
+        item.insert(QStringLiteral("modifiedMs"), row.modified_ms);
+        item.insert(QStringLiteral("modifiedText"), row.modified_text);
+        item.insert(QStringLiteral("isDir"), row.is_dir);
+        item.insert(QStringLiteral("isHidden"), row.is_hidden);
+        entries.push_back(std::move(item));
+    }
+
+    result.insert(QStringLiteral("ok"), true);
+    result.insert(QStringLiteral("error"), QString());
+    result.insert(QStringLiteral("currentPath"), current_path);
+    result.insert(QStringLiteral("parentPath"), parent_path);
+    result.insert(QStringLiteral("canGoUp"), can_go_up);
+    result.insert(QStringLiteral("entries"), entries);
+    result.insert(QStringLiteral("dirCount"), dir_count);
+    result.insert(QStringLiteral("fileCount"), file_count);
+    result.insert(QStringLiteral("totalFileCount"), total_file_count);
+    return result;
 }
 
 }  // namespace robot_replay

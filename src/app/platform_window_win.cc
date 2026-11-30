@@ -9,15 +9,10 @@
 #include <windows.h>
 #include <dwmapi.h>
 
-#include <cwchar>
-#include <memory>
 #include <unordered_map>
 
-#include <QAbstractNativeEventFilter>
-#include <QByteArray>
 #include <QGuiApplication>
 #include <QIcon>
-#include <QStyleHints>
 #include <QWindow>
 
 #include "app/app_icon_renderer.h"
@@ -37,14 +32,9 @@ struct WindowTitlebarEntry {
     WindowTitlebarMenuConfig config;
 };
 
-struct ThemeObserverHandle {
-    std::function<void()> callback;
-};
-
 ThemeMode g_theme_mode = ThemeMode::Dark;
 QIcon g_current_app_icon;
 std::unordered_map<QWindow*, WindowTitlebarEntry> g_titlebar_entries;
-ThemeObserverHandle* g_active_theme_observer = nullptr;
 
 HWND ResolveHwnd(QWindow* window) {
     if (window == nullptr) {
@@ -59,13 +49,7 @@ HWND ResolveHwnd(QWindow* window) {
 }
 
 bool ComputeEffectiveDarkMode() {
-    if (g_theme_mode == ThemeMode::Dark) {
-        return true;
-    }
-    if (g_theme_mode == ThemeMode::Light) {
-        return false;
-    }
-    return IsPlatformDarkTheme();
+    return g_theme_mode == ThemeMode::Dark;
 }
 
 void ApplyDwmDarkModeToHwnd(HWND hwnd, bool use_dark) {
@@ -91,58 +75,6 @@ void ApplyDwmDarkModeToAllWindows() {
         }
         ApplyDwmDarkModeToHwnd(ResolveHwnd(win), use_dark);
     }
-}
-
-class WindowsNativeEventFilter final : public QAbstractNativeEventFilter {
-public:
-    bool nativeEventFilter(const QByteArray& event_type,
-                           void* message,
-                           qintptr* /*result*/) override {
-        if (message == nullptr ||
-            (event_type != "windows_generic_MSG" && event_type != "windows_dispatcher_MSG")) {
-            return false;
-        }
-
-        const auto* msg = static_cast<const MSG*>(message);
-
-        // 监听 Windows 系统浅色/深色主题切换广播（标题栏与右键菜单已全平台统一由 QML 自绘托管）
-        if (msg->message == WM_SETTINGCHANGE && msg->lParam != 0) {
-            const auto* setting_name = reinterpret_cast<const wchar_t*>(msg->lParam);
-            if (_wcsicmp(setting_name, L"ImmersiveColorSet") == 0) {
-                if (g_theme_mode == ThemeMode::System) {
-                    ApplyDwmDarkModeToAllWindows();
-                }
-                if (g_active_theme_observer != nullptr && g_active_theme_observer->callback) {
-                    g_active_theme_observer->callback();
-                }
-            }
-        }
-
-        return false;
-    }
-};
-
-std::unique_ptr<WindowsNativeEventFilter> g_native_event_filter;
-
-void EnsureNativeEventFilterInstalled() {
-    if (qGuiApp == nullptr || g_native_event_filter != nullptr) {
-        return;
-    }
-    g_native_event_filter = std::make_unique<WindowsNativeEventFilter>();
-    qGuiApp->installNativeEventFilter(g_native_event_filter.get());
-}
-
-void RemoveNativeEventFilterIfUnused() {
-    if (g_native_event_filter == nullptr) {
-        return;
-    }
-    if (g_active_theme_observer != nullptr) {
-        return;
-    }
-    if (qGuiApp != nullptr) {
-        qGuiApp->removeNativeEventFilter(g_native_event_filter.get());
-    }
-    g_native_event_filter.reset();
 }
 
 }  // namespace
@@ -398,57 +330,9 @@ void ApplyApplicationIconStyle(const QString& icon_resource_path, bool rounded_r
     }
 }
 
-bool IsPlatformDarkTheme() {
-    // 1. 优先读取 Windows 10/11 注册表 AppsUseLightTheme（0 = Dark，1 = Light）
-    DWORD apps_use_light_theme = 1;
-    DWORD data_size = sizeof(apps_use_light_theme);
-    const LONG status = RegGetValueW(
-        HKEY_CURRENT_USER,
-        L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-        L"AppsUseLightTheme",
-        RRF_RT_REG_DWORD,
-        nullptr,
-        &apps_use_light_theme,
-        &data_size
-    );
-    if (status == ERROR_SUCCESS) {
-        return apps_use_light_theme == 0;
-    }
-
-    // 2. 回退至 Qt 平台色系提示
-    if (qGuiApp != nullptr && qGuiApp->styleHints() != nullptr) {
-        return qGuiApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark;
-    }
-    return true;
-}
-
 void ApplyPlatformThemeMode(ThemeMode mode) {
     g_theme_mode = mode;
     ApplyDwmDarkModeToAllWindows();
-}
-
-void* RegisterPlatformThemeObserver(std::function<void()> on_changed) {
-    if (!on_changed) {
-        return nullptr;
-    }
-
-    auto* handle = new ThemeObserverHandle{std::move(on_changed)};
-    g_active_theme_observer = handle;
-    EnsureNativeEventFilterInstalled();
-    return static_cast<void*>(handle);
-}
-
-void UnregisterPlatformThemeObserver(void* observer_handle) {
-    if (observer_handle == nullptr) {
-        return;
-    }
-
-    auto* handle = static_cast<ThemeObserverHandle*>(observer_handle);
-    if (g_active_theme_observer == handle) {
-        g_active_theme_observer = nullptr;
-    }
-    delete handle;
-    RemoveNativeEventFilterIfUnused();
 }
 
 }  // namespace robot_replay

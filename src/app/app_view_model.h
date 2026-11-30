@@ -373,6 +373,15 @@ public:
     Q_INVOKABLE void setDetailsDecayMs(double decay_ms);
     Q_INVOKABLE void setImagesDecayMs(double decay_ms);
 
+    // 跨平台 QML 模态目录选择器专用文件系统浏览接口
+    Q_INVOKABLE QString workingDirectoryPath() const;
+    Q_INVOKABLE QString sharedLogDirectoryPath() const;
+    Q_INVOKABLE QVariantMap browseDirectory(const QString& path,
+                                            bool show_files,
+                                            bool show_hidden,
+                                            const QString& sort_field,
+                                            bool sort_ascending) const;
+
 signals:
     void stateChanged();
     void selectionItemsChanged();
@@ -386,7 +395,6 @@ private:
     void SyncLogModels();
     LogListModel* EnsureLogModel(const std::string& renderer_id);
     void SyncPlaybackTimer();
-    void RefreshSystemTheme();
     void ScheduleRepaintAllWindows();
     void OnTitlebarMenuWindowDestroyed(QObject* obj);
 
@@ -400,8 +408,6 @@ private:
     ThemeMode applied_theme_mode_ = ThemeMode::Dark;
     bool applied_settings_open_ = false;
     bool applied_config_open_ = false;
-    bool system_is_dark_ = true;
-    void* platform_theme_observer_ = nullptr;
     int scene_revision_ = 0;
     int window_state_revision_ = 0;
     uint64_t applied_selection_revision_ = 0;

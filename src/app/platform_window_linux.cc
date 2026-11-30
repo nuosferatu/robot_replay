@@ -4,7 +4,6 @@
 
 #include <QGuiApplication>
 #include <QIcon>
-#include <QStyleHints>
 #include <QWindow>
 
 #include "app/app_icon_renderer.h"
@@ -226,20 +225,6 @@ void ApplyApplicationIconStyle(const QString& icon_resource_path, bool rounded_r
     }
 }
 
-bool IsPlatformDarkTheme() {
-    if (qGuiApp != nullptr && qGuiApp->styleHints() != nullptr) {
-        return qGuiApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark;
-    }
-    return true;
-}
-
 void ApplyPlatformThemeMode(ThemeMode /*mode*/) {}
-
-void* RegisterPlatformThemeObserver(std::function<void()> /*on_changed*/) {
-    // Linux 下依赖 Qt QStyleHints::colorSchemeChanged 信号响应系统主题切换
-    return nullptr;
-}
-
-void UnregisterPlatformThemeObserver(void* /*observer_handle*/) {}
 
 }  // namespace robot_replay

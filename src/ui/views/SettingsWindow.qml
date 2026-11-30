@@ -16,7 +16,7 @@ Window {
 
     readonly property int contentPadding: Theme.spacingMd
     readonly property int rowWidth: 420
-    readonly property int themeOptionWidth: 74
+    readonly property int themeOptionWidth: 113
     readonly property int iconOptionWidth: 113
     readonly property int statusBarHeight: 60
     readonly property int targetWidth: rowWidth + contentPadding * 2 + 2
@@ -82,7 +82,7 @@ Window {
             anchors.margins: settingsWindow.contentPadding
             spacing: Theme.spacingSm
 
-        // 设置项 1：主题模式（左标签，右可选项：System / Dark / Light）
+        // 设置项 1：主题模式（左标签，右可选项：Dark / Light）
         Item {
             objectName: "settingsRowTheme"
             width: parent.width
@@ -105,14 +105,6 @@ Window {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Theme.spacingXs
-
-                AppButton {
-                    text: "System"
-                    implicitWidth: settingsWindow.themeOptionWidth
-                    active: AppViewModel.themeMode === "system"
-                    statusHint: TooltipBus.text("preferences.theme_system")
-                    onClicked: AppViewModel.setTheme("system")
-                }
 
                 AppButton {
                     text: "Dark"

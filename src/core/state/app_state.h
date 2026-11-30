@@ -33,8 +33,8 @@ constexpr int MAX_RIGHT_PANEL_WIDTH = 640;
 // 显示坐标系枚举
 enum class CoordFrame { BaseLink, Map };
 
-// 界面与视口主题枚举（支持跟随系统、暗色、亮色）
-enum class ThemeMode { System, Dark, Light };
+// 界面与视口主题枚举（仅支持手动切换暗色、亮色）
+enum class ThemeMode { Dark, Light };
 
 // 应用图标表现形式枚举（圆角矩形底板 / 无边界悬浮）
 enum class IconStyle { Rounded, Borderless };
@@ -94,8 +94,6 @@ inline bool TryParseCoordFrame(const std::string& text, CoordFrame& out_frame) {
 
 inline std::string ThemeModeToString(ThemeMode mode) {
     switch (mode) {
-        case ThemeMode::System:
-            return "system";
         case ThemeMode::Dark:
             return "dark";
         case ThemeMode::Light:
@@ -105,10 +103,6 @@ inline std::string ThemeModeToString(ThemeMode mode) {
 }
 
 inline bool TryParseThemeMode(const std::string& text, ThemeMode& out_mode) {
-    if (text == "system") {
-        out_mode = ThemeMode::System;
-        return true;
-    }
     if (text == "dark") {
         out_mode = ThemeMode::Dark;
         return true;

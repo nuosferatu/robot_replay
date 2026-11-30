@@ -44,6 +44,7 @@ Rectangle {
     readonly property int resizeCornerSize: 6
 
     readonly property alias titleBarItem: titleBar
+    readonly property alias menuBarItem: titleBar.menuBarItem
     readonly property alias contentAreaItem: contentArea
     readonly property alias contextMenuPanelItem: titleBarContextMenu
 

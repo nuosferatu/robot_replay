@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Window
 import QtQml
-import Qt.labs.platform as Platform
 import RobotReplay
 import RobotReplay.App 1.0
 import RobotReplay.Render 1.0
@@ -22,7 +21,7 @@ Window {
     title: "Robot Replay"
     flags: Qt.Window | Qt.FramelessWindowHint
 
-    readonly property alias appMenuBar: mainWindowFrame.titleBarItem.menuBarItem
+    readonly property alias appMenuBar: mainWindowFrame.menuBarItem
     readonly property alias mainTitleBar: mainWindowFrame.titleBarItem
 
     // 停靠边栏可调宽度（随工作区自动同步并在拖拽结束时写回）
@@ -67,8 +66,9 @@ Window {
     property string pendingWorkspaceTarget: ""
     property bool allowCloseNow: false
 
-    // “关于”独立模态窗口开关状态
+    // “关于”与自建日志目录选择器独立模态窗口开关状态
     property bool aboutWindowOpen: false
+    property bool directoryPickerOpen: false
 
     // UI 布局调试器状态（Debug 面板 UI 标签页：列出所有 UI 元素并可勾选绘制实时 Frame 边框）
     // - 使用持久化 ListModel 原地更新属性，避免勾选/全选/定时刷新导致 ListView 滚回顶部；
@@ -660,7 +660,7 @@ Window {
             mainWindow.requestApplicationQuit()
         } else if (itemId === "file_open_log_dir") {
             if (mainWindow.playbackStopped) {
-                folderDialog.open()
+                mainWindow.openDirectoryPicker()
             }
         } else if (itemId === "file_save_layout") {
             AppViewModel.saveWorkspaceLayout()
@@ -1050,6 +1050,7 @@ Window {
             { id: "viewportContainer", label: "Viewport Container", item: viewportContainer },
             { id: "timestampHud", label: "Timestamp HUD", item: timestampHud },
             { id: "viewButtonsRow", label: "View Mode Buttons", item: viewButtonsColumn },
+            { id: "playModeButton", label: "Viewport Play Button", item: playModeButton },
             { id: "selectToolButton", label: "Viewport Select Button", item: selectToolButton },
             { id: "resetViewButton", label: "Reset View Button", item: resetViewButton }
         )
@@ -1502,7 +1503,7 @@ Window {
         enabled: mainWindow.playbackStopped
         onActivated: {
             if (mainWindow.playbackStopped) {
-                folderDialog.open()
+                mainWindow.openDirectoryPicker()
             }
         }
     }
@@ -1530,13 +1531,24 @@ Window {
         }
     }
 
-    // 系统原生目录选择器（选定目录后只显示路径，绝不在点击 Play 前预加载）
-    Platform.FolderDialog {
-        id: folderDialog
-        title: "Select Log Directory"
-        onAccepted: {
-            AppViewModel.setLogDirectory(folderDialog.folder.toString())
+    function openDirectoryPicker() {
+        closePopup()
+        directoryPickerWindow.openWithInitialPath(AppViewModel.logDirectory)
+        mainWindow.directoryPickerOpen = true
+    }
+
+    // 全平台统一自建 QML 模态日志目录选择器（选定目录后只显示路径，绝不在点击 Play 前预加载）
+    DirectoryPickerWindow {
+        id: directoryPickerWindow
+        transientParent: mainWindow
+        visible: mainWindow.directoryPickerOpen
+        uiDebugActive: mainWindow.uiDebugSecondaryActive
+        uiDebugShowLabels: mainWindow.uiDebugShowLabels
+        onDirectorySelected: function(selectedPath) {
+            mainWindow.directoryPickerOpen = false
+            AppViewModel.setLogDirectory(selectedPath)
         }
+        onCancelRequested: mainWindow.directoryPickerOpen = false
     }
 
     AboutWindow {
@@ -1905,7 +1917,7 @@ Window {
                 statusHint: TooltipBus.text("status.browse_button")
                 onClicked: {
                     if (mainWindow.playbackStopped) {
-                        folderDialog.open()
+                        mainWindow.openDirectoryPicker()
                     }
                 }
             }
@@ -4382,11 +4394,32 @@ Window {
                     statusHint: TooltipBus.text("status.side_view_button")
                     onClicked: AppViewModel.setCameraViewMode("side_ortho")
                 }
+            }
 
-                Rectangle {
-                    width: viewButtonsColumn.modeButtonWidth
-                    height: 1
-                    color: Theme.borderSubtle
+            // 右下角：Play / Select 两个视口模式按钮纵向排列（默认 Play 模式）
+            // - 点击 Select：进入选择模式（若正在播放则自动暂停，若 Selection Panel 未打开则自动打开）；
+            // - 点击 Play：回到播放模式（保持暂停状态与 Selection Panel 显隐现状不变，仅关闭视口选择）。
+            Column {
+                id: viewportModeColumn
+                objectName: "viewportModeColumn"
+                anchors.bottom: parent.bottom
+                anchors.right: parent.right
+                anchors.margins: Theme.spacingSm
+                spacing: Theme.spacingXs
+
+                readonly property int modeButtonWidth: 56
+
+                AppButton {
+                    id: playModeButton
+                    objectName: "viewportPlayButton"
+                    text: "Play"
+                    horizontalPadding: 6
+                    width: viewportModeColumn.modeButtonWidth
+                    implicitWidth: viewportModeColumn.modeButtonWidth
+                    active: !AppViewModel.selectionToolActive
+                    tooltipText: TooltipBus.text("viewport.play_mode_button")
+                    statusHint: TooltipBus.text("status.viewport_play_mode")
+                    onClicked: AppViewModel.setSelectionToolActive(false)
                 }
 
                 AppButton {
@@ -4394,32 +4427,24 @@ Window {
                     objectName: "viewportSelectButton"
                     text: "Select"
                     horizontalPadding: 6
-                    width: viewButtonsColumn.modeButtonWidth
-                    implicitWidth: viewButtonsColumn.modeButtonWidth
+                    width: viewportModeColumn.modeButtonWidth
+                    implicitWidth: viewportModeColumn.modeButtonWidth
                     active: AppViewModel.selectionToolActive
-                    enabled: AppViewModel.selectionCanUse
                     tooltipText: TooltipBus.text("viewport.select_tool_button")
-                    statusHint: AppViewModel.selectionCanUse
-                                    ? TooltipBus.text("status.viewport_select_tool")
-                                    : TooltipBus.text("status.selection_paused_only")
-                    onClicked: {
-                        const nextActive = !AppViewModel.selectionToolActive
-                        AppViewModel.setSelectionToolActive(nextActive)
-                        if (nextActive && !AppViewModel.selectionPanelVisible) {
-                            AppViewModel.setSelectionPanelVisible(true)
-                        }
-                    }
+                    statusHint: TooltipBus.text("status.viewport_select_tool")
+                    onClicked: AppViewModel.setSelectionToolActive(true)
                 }
             }
 
-            // 右下角：仅当发生真实相机移动/旋转/缩放（偏离已保存视角）时显示 Reset View
+            // 右下角（位于 Play / Select 模式列左侧）：仅当偏离已保存视角时显示 Reset View
             AppButton {
                 id: resetViewButton
                 objectName: "resetViewButton"
                 visible: AppViewModel.isCameraModified
                 anchors.bottom: parent.bottom
-                anchors.right: parent.right
-                anchors.margins: Theme.spacingSm
+                anchors.right: viewportModeColumn.left
+                anchors.bottomMargin: Theme.spacingSm
+                anchors.rightMargin: Theme.spacingSm
                 text: "Reset View"
                 tooltipText: TooltipBus.text("viewport.reset_view_button")
                 statusHint: TooltipBus.text("status.reset_view_button")
