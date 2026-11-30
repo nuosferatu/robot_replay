@@ -235,6 +235,195 @@ void TestMultiTofDataTypeAndRendererConfig() {
                "Second picked point should record tof_id=2");
 }
 
+void TestStereoPointsMultiLaserAndGyroOdo() {
+    using namespace robot_replay;
+
+    // 1. 验证 StereoPoints / MultiLaser / GyroOdo 均为非 POD C++20 类型及同步位姿约束
+    static_assert(!std::is_trivial_v<StereoPointsPayload>,
+                  "StereoPointsPayload must not be trivial POD");
+    static_assert(!std::is_standard_layout_v<StereoPointsPayload>,
+                  "StereoPointsPayload must not be standard-layout POD");
+    static_assert(!std::is_trivial_v<MultiLaserPayload>,
+                  "MultiLaserPayload must not be trivial POD");
+    static_assert(!std::is_standard_layout_v<MultiLaserPayload>,
+                  "MultiLaserPayload must not be standard-layout POD");
+    static_assert(!std::is_trivial_v<GyroOdoPayload>,
+                  "GyroOdoPayload must not be trivial POD");
+    static_assert(!std::is_standard_layout_v<GyroOdoPayload>,
+                  "GyroOdoPayload must not be standard-layout POD");
+
+    DataType dt = DataType::Unknown;
+    ExpectTrue(TryParseDataType("stereo_points", dt) && dt == DataType::StereoPoints,
+               "TryParseDataType should parse stereo_points");
+    ExpectTrue(TryParseDataType("multi_laser", dt) && dt == DataType::MultiLaser,
+               "TryParseDataType should parse multi_laser");
+    ExpectTrue(TryParseDataType("gyro_odo", dt) && dt == DataType::GyroOdo,
+               "TryParseDataType should parse gyro_odo");
+    ExpectTrue(IsPoseLikeDataType(DataType::GyroOdo),
+               "GyroOdo must be classified as a pose-like data type");
+
+    const auto stereo_sync = ListSupportedSyncPoseTypes(DataType::StereoPoints);
+    ExpectTrue(stereo_sync.size() == 1 && stereo_sync[0] == DataType::Pose3D,
+               "StereoPoints must support ONLY Pose3D sync");
+    ExpectTrue(IsSyncCompatible(DataType::StereoPoints, DataType::Pose3D),
+               "StereoPoints must be compatible with Pose3D");
+    ExpectTrue(!IsSyncCompatible(DataType::StereoPoints, DataType::Pose2D),
+               "StereoPoints must NOT be compatible with Pose2D");
+    ExpectTrue(!IsSyncCompatible(DataType::StereoPoints, DataType::GyroOdo),
+               "StereoPoints must NOT be compatible with GyroOdo");
+
+    ExpectTrue(IsSyncCompatible(DataType::MultiLaser, DataType::Pose2D),
+               "MultiLaser must support Pose2D sync");
+    ExpectTrue(IsSyncCompatible(DataType::MultiLaser, DataType::Pose3D),
+               "MultiLaser must support Pose3D sync");
+    ExpectTrue(IsSyncCompatible(DataType::MultiLaser, DataType::GyroOdo),
+               "MultiLaser must support GyroOdo sync");
+
+    // 2. 验证 MultiLaserRendererConfig 配置、校验与 JSON 往返
+    RendererKind ml_kind = RendererKind::PointCloud;
+    ExpectTrue(TryParseRendererKind("multi_laser", ml_kind) && ml_kind == RendererKind::MultiLaser,
+               "TryParseRendererKind should parse multi_laser");
+    ExpectTrue(ExpectedDataTypeForRenderer(RendererKind::MultiLaser) == DataType::MultiLaser,
+               "ExpectedDataTypeForRenderer should map MultiLaser");
+
+    auto ml_cfg = std::dynamic_pointer_cast<MultiLaserRendererConfig>(
+        CreateDefaultRendererConfig(RendererKind::MultiLaser));
+    ExpectTrue(ml_cfg != nullptr, "CreateDefaultRendererConfig should return MultiLaserRendererConfig");
+    ExpectTrue(ml_cfg->color_mode == "per_layer", "MultiLaser default color_mode should be per_layer");
+    ExpectNear(ml_cfg->layer_height_step, 0.1, 1e-5, "MultiLaser default layer_height_step should be 0.1");
+
+    std::string err;
+    JsonValue bad_mode = JsonValue::MakeObject();
+    bad_mode.SetField("color_mode", "custom_per_layer");
+    ExpectTrue(!ml_cfg->ApplyPatch(bad_mode, err),
+               "MultiLaserRendererConfig must reject unsupported color_mode");
+
+    JsonValue ml_patch = JsonValue::MakeObject();
+    ml_patch.SetField("topic", "/input/rrldr/multi_laser");
+    ml_patch.SetField("sync_pose_type", "gyro_odo");
+    ml_patch.SetField("sync_pose_topic", "/input/rrldr/gyro_odo");
+    ml_patch.SetField("color_mode", "uniform");
+    ml_patch.SetField("color_name", "amber");
+    ml_patch.SetField("layer_height_step", 0.25);
+    ml_patch.SetField("point_size", 4.0);
+    ExpectTrue(ml_cfg->ApplyPatch(ml_patch, err),
+               "MultiLaserRendererConfig should accept uniform mode, gyro_odo sync, and layer_height_step");
+
+    auto ml_restored = std::dynamic_pointer_cast<MultiLaserRendererConfig>(
+        DeserializeRendererConfig(ml_cfg->ToJson()));
+    ExpectTrue(ml_restored != nullptr &&
+                   ml_restored->color_mode == "uniform" &&
+                   ml_restored->color_name == "amber" &&
+                   ml_restored->sync_pose_type == "gyro_odo",
+               "MultiLaserRendererConfig must round-trip through JSON");
+    ExpectNear(ml_restored->layer_height_step, 0.25, 1e-5,
+               "MultiLaser layer_height_step must round-trip through JSON");
+
+    // 3. 验证 TimelineStore::BuildSnapshot 预解析 GyroOdo 同步位姿，及 ScenePicker 支持 StereoPoints/MultiLaser/GyroOdo
+    TimelineStore store;
+    auto stereo_payload = std::make_shared<StereoPointsPayload>();
+    stereo_payload->sub_version = 5;
+    stereo_payload->point_size = 12;
+    stereo_payload->points.push_back(StereoPoint3D{
+        1.0f, 0.0f, 0.2f, 0.2f, static_cast<uint8_t>(StereoClassify::Obstacle), -1
+    });
+    store.AppendRecord(DataRecord{"/input/stereo/points", DataType::StereoPoints, 3000, 3000, stereo_payload});
+
+    auto ml_payload = std::make_shared<MultiLaserPayload>();
+    ml_payload->id = 42;
+    ml_payload->scans.resize(2);
+    ml_payload->scans[0].push_back(LaserBeam{1.0f, 0.0f, 100, 0});   // (1, 0, 0)
+    ml_payload->scans[1].push_back(LaserBeam{2.0f, 0.0f, 100, 0});   // (2, 0, 0.25)
+    store.AppendRecord(DataRecord{"/input/rrldr/multi_laser", DataType::MultiLaser, 3000, 3000, ml_payload});
+
+    auto gyro_payload = std::make_shared<GyroOdoPayload>();
+    gyro_payload->pose = GyroOdoPose2D{10.0, 20.0, 0.0};
+    gyro_payload->actual_v = 0.35;
+    gyro_payload->actual_w = 0.12;
+    store.AppendRecord(DataRecord{"/input/rrldr/gyro_odo", DataType::GyroOdo, 3000, 3000, gyro_payload});
+
+    auto pose3d_payload = std::make_shared<Pose3DPayload>(
+        Pose3DPayload::FromPositionYaw(5.0, -3.0, 0.5, 0.0));
+    store.AppendRecord(DataRecord{"/input/localization/slam_pose_3d", DataType::Pose3D, 3000, 3000, pose3d_payload});
+
+    const WorldSnapshot snap = store.BuildSnapshot(3000);
+    ExpectTrue(snap.FindSyncedPose(DataType::GyroOdo, "/input/rrldr/gyro_odo", 3000) != nullptr,
+               "TimelineStore::BuildSnapshot must resolve GyroOdo as a sync pose");
+
+    auto pc_cfg = std::dynamic_pointer_cast<PointCloudRendererConfig>(
+        CreateDefaultRendererConfig(RendererKind::PointCloud));
+    pc_cfg->id = "renderer_stereo";
+    pc_cfg->name = "Stereo Cloud";
+    pc_cfg->enabled = true;
+    pc_cfg->topic = "/input/stereo/points";
+    pc_cfg->sync_pose_type = "pose_3d";
+    pc_cfg->sync_pose_topic = "/input/localization/slam_pose_3d";
+
+    ml_cfg->id = "renderer_ml";
+    ml_cfg->name = "Multi Laser";
+    ml_cfg->enabled = true;
+
+    auto pose2d_cfg = std::dynamic_pointer_cast<Pose2DRendererConfig>(
+        CreateDefaultRendererConfig(RendererKind::Pose2D));
+    pose2d_cfg->id = "renderer_gyro";
+    pose2d_cfg->name = "Gyro Odo Pose";
+    pose2d_cfg->enabled = true;
+    pose2d_cfg->topic = "/input/rrldr/gyro_odo";
+
+    CameraState cam;
+    cam.target_x = 8.0;
+    cam.target_y = 10.0;
+    cam.target_z = 0.3;
+    cam.distance = 35.0;
+
+    ScreenSelectionBox full_ndc;
+    full_ndc.x0 = -1.0;
+    full_ndc.y0 = -1.0;
+    full_ndc.x1 = 1.0;
+    full_ndc.y1 = 1.0;
+    full_ndc.viewport_width = 800.0;
+    full_ndc.viewport_height = 600.0;
+    full_ndc.use_ndc = true;
+
+    SelectionOptions elem_opts;
+    elem_opts.granularity = SelectionGranularity::Element;
+
+    // StereoPoints 通过已有 PointCloud 渲染器 + Pose3D 同步
+    const auto stereo_elem = ExecuteBoxSelection(snap, {pc_cfg}, CoordFrame::Map, cam, full_ndc, elem_opts);
+    ExpectTrue(stereo_elem.items.size() == 1, "PointCloud renderer should pick StereoPoints element");
+    if (!stereo_elem.items.empty()) {
+        ExpectNear(stereo_elem.items[0].details.FindField("x")->AsDouble().value_or(0.0),
+                   6.0, 1e-4, "StereoPoints X synced with Pose3D should equal 5.0 + 1.0");
+    }
+
+    // MultiLaser 通过专用渲染器 + GyroOdo 同步 + layer_height_step=0.25
+    const auto ml_elem = ExecuteBoxSelection(snap, {ml_cfg}, CoordFrame::Map, cam, full_ndc, elem_opts);
+    ExpectTrue(ml_elem.items.size() == 2, "MultiLaser renderer should pick 2 beam points across 2 layers");
+    if (ml_elem.items.size() == 2) {
+        ExpectNear(ml_elem.items[0].details.FindField("x")->AsDouble().value_or(0.0),
+                   11.0, 1e-4, "Layer 0 beam X synced with GyroOdo should equal 10.0 + 1.0");
+        ExpectNear(ml_elem.items[0].details.FindField("z")->AsDouble().value_or(0.0),
+                   0.0, 1e-4, "Layer 0 beam Z should equal 0.0");
+        ExpectNear(ml_elem.items[1].details.FindField("z")->AsDouble().value_or(0.0),
+                   0.25, 1e-4, "Layer 1 beam Z should equal layer_height_step (0.25)");
+        ExpectTrue(ml_elem.items[1].details.FindField("layer_index")->AsInt().value_or(-1) == 1,
+                   "Layer 1 beam should record layer_index=1");
+    }
+
+    SelectionOptions obj_opts;
+    obj_opts.granularity = SelectionGranularity::Object;
+    const auto ml_obj = ExecuteBoxSelection(snap, {ml_cfg}, CoordFrame::Map, cam, full_ndc, obj_opts);
+    ExpectTrue(ml_obj.items.size() == 1 &&
+                   ml_obj.items[0].id.entity_kind == PickableEntityKind::MultiLaserObject,
+               "Object-level pick should yield MultiLaserObject");
+
+    // GyroOdo 通过 Pose2D 渲染器可视化与拾取
+    const auto gyro_obj = ExecuteBoxSelection(snap, {pose2d_cfg}, CoordFrame::Map, cam, full_ndc, obj_opts);
+    ExpectTrue(gyro_obj.items.size() == 1 &&
+                   gyro_obj.items[0].id.entity_kind == PickableEntityKind::GyroOdoObject,
+               "Pose2D renderer should pick GyroOdo as GyroOdoObject");
+}
+
 void TestSyntheticParsersAndWorkspaceSplit() {
     using namespace robot_replay;
 
@@ -559,7 +748,93 @@ void TestRealNezhaMergedLogDirectory() {
                    "Real PERCEPTOR_normal.log timestamp range should match [41554644, 41718523]");
     }
 
-    // 4. 端到端验证：使用 tof_dynamic_obstacle 工作区加载真实日志目录并校验同步与拆分发布
+    // 4. 直接验证 NAV_binId19.log -> StereoPointsParser
+    {
+        StereoPointsParser parser;
+        const auto bin19_path = log_dir / "NAV_binId19.log";
+        ExpectTrue(parser.CanParse(bin19_path) && parser.Open(bin19_path),
+                   "StereoPointsParser should open real NAV_binId19.log");
+        size_t frame_count = 0;
+        size_t total_points = 0;
+        int64_t first_ts = 0;
+        int64_t last_ts = 0;
+        std::vector<DataRecord> batch;
+        while (parser.ReadNextBatch(256, batch)) {
+            for (const auto& rec : batch) {
+                if (frame_count == 0) {
+                    first_ts = rec.data_ts_ms;
+                }
+                last_ts = rec.data_ts_ms;
+                const auto* sp = dynamic_cast<const StereoPointsPayload*>(rec.payload.get());
+                ExpectTrue(sp != nullptr, "Real NAV_binId19 record must carry StereoPointsPayload");
+                if (sp != nullptr) {
+                    ExpectTrue(sp->sub_version == 5 && sp->point_size == 12,
+                               "Real NAV_binId19 frames should have sub_version=5, point_size=12");
+                    total_points += sp->points.size();
+                }
+                ++frame_count;
+            }
+            batch.clear();
+        }
+        parser.Close();
+        std::cout << "[INFO] NAV_binId19.log parsed: frames=" << frame_count
+                  << ", total_points=" << total_points
+                  << ", ts=[" << first_ts << ", " << last_ts << "]\n";
+        ExpectTrue(frame_count == 756, "Real NAV_binId19.log should yield 756 StereoPoints frames");
+        ExpectTrue(total_points > 0, "Real NAV_binId19.log should decode non-zero stereo points");
+        ExpectTrue(first_ts == 41559647 && last_ts == 41717981,
+                   "Real NAV_binId19.log timestamp range should match [41559647, 41717981]");
+    }
+
+    // 5. 直接验证 RRLDR_fprintf.log -> RrldrFprintfParser (MultiLaserInfo / MultiLaser / GyroOdo)
+    {
+        RrldrFprintfParser parser;
+        const auto rrldr_path = log_dir / "RRLDR_fprintf.log";
+        ExpectTrue(parser.CanParse(rrldr_path) && parser.Open(rrldr_path),
+                   "RrldrFprintfParser should open real RRLDR_fprintf.log");
+        size_t info_count = 0;
+        size_t ml_count = 0;
+        size_t gyro_count = 0;
+        size_t ml_five_layer_count = 0;
+        std::vector<DataRecord> batch;
+        while (parser.ReadNextBatch(1024, batch)) {
+            for (const auto& rec : batch) {
+                if (rec.data_type == DataType::Details &&
+                    rec.topic == "/input/rrldr/multi_laser_info") {
+                    const auto* det = dynamic_cast<const DetailsPayload*>(rec.payload.get());
+                    ExpectTrue(det != nullptr && det->entries.size() >= 3,
+                               "MultiLaserInfo Details payload should carry ID, Laser Count, and layer bounds");
+                    ++info_count;
+                } else if (rec.data_type == DataType::MultiLaser &&
+                           rec.topic == "/input/rrldr/multi_laser") {
+                    const auto* ml = dynamic_cast<const MultiLaserPayload*>(rec.payload.get());
+                    ExpectTrue(ml != nullptr && !ml->scans.empty(),
+                               "MultiLaser record must carry non-empty MultiLaserPayload");
+                    if (ml != nullptr && ml->scans.size() == 5) {
+                        ++ml_five_layer_count;
+                    }
+                    ++ml_count;
+                } else if (rec.data_type == DataType::GyroOdo &&
+                           rec.topic == "/input/rrldr/gyro_odo") {
+                    const auto* go = dynamic_cast<const GyroOdoPayload*>(rec.payload.get());
+                    ExpectTrue(go != nullptr && std::isfinite(go->pose.x) && std::isfinite(go->pose.y),
+                               "GyroOdo record must carry finite GyroOdoPayload");
+                    ++gyro_count;
+                }
+            }
+            batch.clear();
+        }
+        parser.Close();
+        std::cout << "[INFO] RRLDR_fprintf.log parsed: info=" << info_count
+                  << ", multi_laser=" << ml_count << " (5-layer=" << ml_five_layer_count << ")"
+                  << ", gyro_odo=" << gyro_count << "\n";
+        ExpectTrue(info_count == 758, "Real RRLDR_fprintf.log should yield 758 MultiLaserInfo records");
+        ExpectTrue(ml_count == 758 && ml_five_layer_count == 758,
+                   "Real RRLDR_fprintf.log should yield 758 complete 5-layer MultiLaser records");
+        ExpectTrue(gyro_count == 7489, "Real RRLDR_fprintf.log should yield 7489 GyroOdo records");
+    }
+
+    // 6. 端到端验证：使用 tof_dynamic_obstacle 工作区加载真实日志目录并校验同步与拆分发布
     {
         AppController controller;
         JsonValue ws_args = JsonValue::MakeObject();
@@ -579,10 +854,10 @@ void TestRealNezhaMergedLogDirectory() {
         ExpectTrue(controller.ExecuteCommand("playback.play").ok,
                    "Start playback on real Nezha log directory");
 
-        // 推进至加载并回放过首批 MultiTofPoints + SlamPose3D（t >= 41560500）
+        // 推进至加载并回放过首批 MultiTofPoints + SlamPose3D + StereoPoints + MultiLaser + GyroOdo（t >= 41562000）
         for (int iter = 0; iter < 400; ++iter) {
             controller.Playback().Tick(50);
-            if (controller.Playback().GetState().max_played_ts_ms >= 41560500) {
+            if (controller.Playback().GetState().max_played_ts_ms >= 41562000) {
                 break;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -627,6 +902,23 @@ void TestRealNezhaMergedLogDirectory() {
         ExpectTrue(!logs.empty(),
                    "Real replay should populate /input/perceptor/log TextLog entries");
 
+        // 推进后的时间戳（>= 首个 gyroOdo 41561464）上校验 StereoPoints、MultiLaserInfo、MultiLaser 与 GyroOdo
+        const auto snap_stereo = controller.Playback().Store().BuildSnapshot(41561600);
+        const auto* ml_slice = snap_stereo.FindTopic(DataType::MultiLaser, "/input/rrldr/multi_laser");
+        ExpectTrue(snap_stereo.FindTopic(DataType::StereoPoints, "/input/stereo/points") != nullptr,
+                   "Real replay snapshot at 41561600 should have /input/stereo/points");
+        ExpectTrue(snap_stereo.FindTopic(DataType::Details, "/input/rrldr/multi_laser_info") != nullptr,
+                   "Real replay snapshot at 41561600 should have /input/rrldr/multi_laser_info");
+        ExpectTrue(ml_slice != nullptr && ml_slice->LatestRecord() != nullptr,
+                   "Real replay snapshot at 41561600 should have /input/rrldr/multi_laser");
+        ExpectTrue(snap_stereo.FindTopic(DataType::GyroOdo, "/input/rrldr/gyro_odo") != nullptr,
+                   "Real replay snapshot at 41561600 should have /input/rrldr/gyro_odo");
+        if (ml_slice != nullptr) {
+            ExpectTrue(snap_stereo.FindSyncedPose(
+                           DataType::GyroOdo, "/input/rrldr/gyro_odo", ml_slice->matched_ts_ms) != nullptr,
+                       "Real MultiLaser at 41561600 should resolve GyroOdo sync pose at matched_ts_ms");
+        }
+
         controller.ExecuteCommand("playback.stop");
     }
 }
@@ -635,6 +927,7 @@ void TestRealNezhaMergedLogDirectory() {
 
 int main() {
     TestMultiTofDataTypeAndRendererConfig();
+    TestStereoPointsMultiLaserAndGyroOdo();
     TestSyntheticParsersAndWorkspaceSplit();
     TestRealNezhaMergedLogDirectory();
 

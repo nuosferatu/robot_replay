@@ -884,6 +884,8 @@ std::vector<std::unique_ptr<IFileParser>> CreateBuiltinParsers() {
     parsers.push_back(std::make_unique<MultiTofPointsParser>());
     parsers.push_back(std::make_unique<SlamPose3DParser>());
     parsers.push_back(std::make_unique<PerceptorLogParser>());
+    parsers.push_back(std::make_unique<StereoPointsParser>());
+    parsers.push_back(std::make_unique<RrldrFprintfParser>());
     return parsers;
 }
 

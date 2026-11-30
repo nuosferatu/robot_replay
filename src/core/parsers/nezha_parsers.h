@@ -61,6 +61,54 @@ private:
     std::string topic_ = "/input/perceptor/log";
 };
 
+// 11. NAV_binId19 双目点云解析器（解析 NAV_binId19*，输出 StereoPoints）
+class StereoPointsParser : public IFileParser {
+public:
+    std::string Name() const override { return "StereoPointsParser"; }
+    bool CanParse(const std::filesystem::path& file_path) const override;
+    bool Open(const std::filesystem::path& file_path) override;
+    bool ReadNextBatch(size_t max_records, std::vector<DataRecord>& out_records) override;
+    void Close() override;
+
+private:
+    std::ifstream file_;
+    std::streamoff file_size_ = 0;
+    std::streamoff pos_ = 0;
+    std::string source_path_;
+    std::vector<uint8_t> scratch_bytes_;
+    std::string topic_ = "/input/stereo/points";
+};
+
+// 12. RRLDR_fprintf 文本解析器（解析 RRLDR_fprintf*，输出 MultiLaserInfo(Details)、MultiLaser 与 GyroOdo）
+class RrldrFprintfParser : public IFileParser {
+public:
+    std::string Name() const override { return "RrldrFprintfParser"; }
+    bool CanParse(const std::filesystem::path& file_path) const override;
+    bool Open(const std::filesystem::path& file_path) override;
+    bool ReadNextBatch(size_t max_records, std::vector<DataRecord>& out_records) override;
+    void Close() override;
+
+private:
+    struct PendingMultiLaser {
+        uint32_t id = 0;
+        float max_range = 0.0f;
+        int64_t timestamp_ms = 0;
+        uint32_t laser_count = 5;
+        bool has_header = false;
+        std::vector<MultiLaserPayload::Scan> scans;
+    };
+
+    std::ifstream file_;
+    int laser_version_ = 0;
+    PendingMultiLaser pending_multi_laser_;
+    std::optional<GyroOdoMouse> prev_mouse_;
+    int64_t prev_mouse_ts_ms_ = 0;
+
+    std::string multi_laser_info_topic_ = "/input/rrldr/multi_laser_info";
+    std::string multi_laser_topic_ = "/input/rrldr/multi_laser";
+    std::string gyro_odo_topic_ = "/input/rrldr/gyro_odo";
+};
+
 }  // namespace robot_replay
 
 #endif  // ROBOT_REPLAY_CORE_PARSERS_NEZHA_PARSERS_H_

@@ -51,9 +51,11 @@
     "tof_top_color_label": "Independent color preset for the Top ToF sub-cloud (tof_id = 0).",
     "tof_rear_color_label": "Independent color preset for the Rear ToF sub-cloud (tof_id = 1).",
     "tof_bottom_color_label": "Independent color preset for the Bottom ToF sub-cloud (tof_id = 2).",
+    "ml_color_mode_label": "Multi-layer laser coloring mode: distinct palette per layer or single uniform color.",
+    "ml_layer_height_step_label": "Vertical spacing in meters between consecutive laser layers (z = layer_index * step).",
     "pose_style_label": "Pose visual representation: Arrow, Ray, or Robot.",
     "pose_length_label": "Physical length in meters of the rendered pose indicator.",
-    "sync_pose_type_label": "Pose data type (Pose2D or Pose3D) used to transform into the 'map' frame.",
+    "sync_pose_type_label": "Pose data type (Pose2D, Pose3D, or GyroOdo) used to transform into the 'map' frame.",
     "sync_pose_topic_label": "Pose topic synchronized with this layer in the 'map' frame (stays bound to the data frame's own timestamp during decay).",
     "color_label": "Primary rendering color preset for this layer.",
     "line_width_label": "Line width in meters for rendered path segments or geometric marker lines.",
@@ -119,6 +121,7 @@
     "step_prev_button": "Step backward",
     "step_next_button": "Step forward",
     "step_filter_dropdown": "Single-frame step topic",
+    "tracks_button": "Open Tracks timeline window",
     "speed_decrease": "Decrease speed",
     "speed_value": "Target playback speed",
     "speed_increase": "Increase speed",
@@ -139,7 +142,7 @@
     "workspace_config_button": "Click to open workspace parser and simulation configuration.",
     "frame_dropdown": "Click to switch 3D display frame between 'map' and 'base_link'.",
     "camera_header": "Click to expand or collapse live 3D camera telemetry.",
-    "add_renderer_button": "Click to add a new Grid, Axes, Point Cloud, Multi ToF Points, Pose, Path, Marker Array, Log View, Details, or Images renderer.",
+    "add_renderer_button": "Click to add a new Grid, Axes, Point Cloud, Multi ToF Points, Multi Laser, Pose, Path, Marker Array, Log View, Details, or Images renderer.",
     "renderer_card_header": "Left-click to expand or collapse; right-click to reorder, duplicate, or remove.",
     "renderer_enable_checkbox": "Click to enable or disable this renderer.",
     "name_input": "Type a new display name and press Enter to apply.",
@@ -174,6 +177,7 @@
     "stop_button": "Click to stop replay and clear loaded buffers and snapshots.",
     "step_prev_button": "Click to step back one frame on the selected step filter.",
     "step_next_button": "Click to step forward one frame on the selected step filter.",
+    "tracks_button": "Click to open the non-modal Tracks window showing timeline tracks for enabled renderers.",
     "speed_max": "Click to toggle unlimited maximum speed; click again to restore previous speed."
   },
   "preferences": {
@@ -186,7 +190,10 @@
     "app_icon_borderless": "Display the Robot Replay icon directly without a surrounding background tile.",
     "unsaved_prompt_label": "Control whether a confirmation dialog appears when switching workspaces or closing the app while unsaved layout or parameter edits exist.",
     "unsaved_prompt_off": "Switch workspaces or exit immediately without prompting when unsaved workspace changes exist.",
-    "unsaved_prompt_on": "Ask whether to save or discard changes before switching workspaces or closing with unsaved edits."
+    "unsaved_prompt_on": "Ask whether to save or discard changes before switching workspaces or closing with unsaved edits.",
+    "async_load_label": "Choose how the background incremental loader reads log files during replay: full speed up front or adaptively paced to playback and simulation.",
+    "async_load_full_speed": "Full Speed: load and reorder all log files in the background as fast as possible once playback starts.",
+    "async_load_adaptive": "Adaptive: pace background loading to whichever consumer advances faster (playback or simulation), pausing when buffered data is sufficient and loading more on demand."
   },
   "config": {
     "default_hint": "Hover over any workspace parameter to view its detailed description.",
@@ -200,7 +207,9 @@
       "MarkerArrayTextParser": "Enable parsing markers.txt 2D/3D geometric primitives grouped by timestamp into /input/markers/all.",
       "MultiTofPointsParser": "Enable parsing NAV_binId10 binary ToF logs into aggregated MultiTofPoints frames on /input/tof/multi_points.",
       "SlamPose3DParser": "Enable parsing PERCEPTOR_slamPose3D logs into Pose3D records on /input/localization/slam_pose_3d.",
-      "PerceptorLogParser": "Enable parsing PERCEPTOR_normal text logs with severity/dispatch/response tag classification into /input/perceptor/log."
+      "PerceptorLogParser": "Enable parsing PERCEPTOR_normal text logs with severity/dispatch/response tag classification into /input/perceptor/log.",
+      "StereoPointsParser": "Enable parsing NAV_binId19 binary stereo point cloud logs into StereoPoints frames on /input/stereo/points.",
+      "RrldrFprintfParser": "Enable parsing RRLDR_fprintf text logs into MultiLaserInfo (Details), MultiLaser scans, and GyroOdo pose records."
     },
     "simulation": {
       "feed_mode": "Controls how staged timeline data is dispatched to the simulation workspace: 'Follow Playback' advances strictly with the viewer cursor; 'Fixed Speed' dispatches independently in the background at the configured rate.",

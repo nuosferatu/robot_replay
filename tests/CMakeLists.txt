@@ -83,6 +83,8 @@ add_executable(ui_menu_test
     ui_menu_test.cc
     ../src/app/log_list_model.h
     ../src/app/log_list_model.cc
+    ../src/app/track_timeline_item.h
+    ../src/app/track_timeline_item.cc
     ../src/app/app_view_model.h
     ../src/app/app_view_model.cc
     ../src/app/platform_window_stub.cc

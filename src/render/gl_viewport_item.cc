@@ -939,8 +939,30 @@ RigidTransform3D ResolveSyncTransform(const ViewportSceneData& scene,
         if (const auto* p3 = dynamic_cast<const Pose3DPayload*>(pose_rec->payload.get())) {
             return RigidTransform3D::FromPose3D(*p3);
         }
+    } else if (expected_pose_type == DataType::GyroOdo) {
+        if (const auto* g = dynamic_cast<const GyroOdoPayload*>(pose_rec->payload.get())) {
+            return RigidTransform3D::FromPose2D(g->pose.x, g->pose.y, g->pose.yaw_rad);
+        }
     }
     return RigidTransform3D::Identity();
+}
+
+// MultiLaser 各层内置区分配色表（参考 base_tools_2 MultiLaserColors.hpp，不提供单层自定义选色）
+ColorRgb ResolveMultiLaserLayerColor(size_t layer_index, bool light_theme) {
+    static constexpr std::array<ColorRgb, 16> DARK_PALETTE = {{
+        {1.00f, 0.22f, 0.22f}, {0.20f, 0.90f, 0.35f}, {0.28f, 0.55f, 1.00f}, {0.98f, 0.88f, 0.20f},
+        {0.95f, 0.30f, 0.90f}, {0.18f, 0.88f, 0.95f}, {1.00f, 0.56f, 0.15f}, {0.62f, 0.35f, 1.00f},
+        {0.58f, 0.95f, 0.22f}, {0.18f, 0.62f, 1.00f}, {1.00f, 0.25f, 0.58f}, {0.20f, 0.95f, 0.62f},
+        {1.00f, 0.76f, 0.52f}, {0.76f, 0.56f, 1.00f}, {0.55f, 0.78f, 1.00f}, {0.92f, 0.94f, 0.97f}
+    }};
+    static constexpr std::array<ColorRgb, 16> LIGHT_PALETTE = {{
+        {0.82f, 0.14f, 0.14f}, {0.10f, 0.60f, 0.22f}, {0.14f, 0.36f, 0.84f}, {0.74f, 0.58f, 0.04f},
+        {0.72f, 0.16f, 0.68f}, {0.06f, 0.56f, 0.66f}, {0.82f, 0.40f, 0.04f}, {0.44f, 0.20f, 0.78f},
+        {0.36f, 0.64f, 0.08f}, {0.08f, 0.44f, 0.80f}, {0.80f, 0.12f, 0.42f}, {0.06f, 0.62f, 0.40f},
+        {0.76f, 0.48f, 0.22f}, {0.52f, 0.34f, 0.78f}, {0.26f, 0.50f, 0.78f}, {0.28f, 0.32f, 0.38f}
+    }};
+    const auto& palette = light_theme ? LIGHT_PALETTE : DARK_PALETTE;
+    return palette[layer_index % palette.size()];
 }
 
 // 欧拉角（ZYX：Roll-Pitch-Yaw）旋转三维向量
@@ -1655,26 +1677,25 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
             continue;
         }
 
-        // 3. 点云渲染器（支持纯色模式、intensity 色彩映射以及按数据帧时间戳严格绑定的位姿同步）
+        // 3. 点云渲染器（同时兼容 PointCloud3D 与 StereoPoints 双目点云，支持纯色/色彩映射及严格位姿同步）
         if (const auto* cloud_cfg =
                 dynamic_cast<const PointCloudRendererConfig*>(renderer_ptr.get())) {
             if (cloud_cfg->topic.empty()) {
                 continue;
             }
+            DataType resolved_type = DataType::PointCloud3D;
             const TopicSlice* slice =
                 scene.snapshot.FindTopic(DataType::PointCloud3D, cloud_cfg->topic);
+            if (slice == nullptr) {
+                slice = scene.snapshot.FindTopic(DataType::StereoPoints, cloud_cfg->topic);
+                resolved_type = DataType::StereoPoints;
+            }
             if (slice == nullptr ||
                 slice->IsExpiredAt(scene.snapshot.timestamp_ms, cloud_cfg->decay_ms)) {
                 continue;
             }
             const DataRecord* latest = slice->LatestRecord();
-            if (latest == nullptr || !latest->payload ||
-                latest->data_type != DataType::PointCloud3D) {
-                continue;
-            }
-            const auto* cloud_payload =
-                dynamic_cast<const PointCloudPayload*>(latest->payload.get());
-            if (cloud_payload == nullptr || cloud_payload->points.empty()) {
+            if (latest == nullptr || !latest->payload || latest->data_type != resolved_type) {
                 continue;
             }
 
@@ -1685,7 +1706,7 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
 
             const RigidTransform3D sync_tf = ResolveSyncTransform(
                 scene,
-                DataType::PointCloud3D,
+                resolved_type,
                 cloud_cfg->sync_pose_type,
                 cloud_cfg->sync_pose_topic,
                 slice->matched_ts_ms
@@ -1693,23 +1714,51 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
 
             PointCloudDrawBatch batch;
             batch.point_size = cloud_cfg->point_size;
-            batch.vertices.reserve(cloud_payload->points.size());
 
-            for (const auto& pt : cloud_payload->points) {
-                const Vec3f wp = sync_tf.ApplyPoint({pt.x, pt.y, pt.z});
-
-                ColorRgb pt_color = solid_color;
-                if (use_colormap) {
-                    const float norm = (std::abs(range_span) > 1e-6f)
-                                           ? ((pt.intensity - range_min) / range_span)
-                                           : 0.0f;
-                    pt_color = SampleColormap(cloud_cfg->colormap, norm);
+            if (const auto* cloud_payload =
+                    dynamic_cast<const PointCloudPayload*>(latest->payload.get())) {
+                if (cloud_payload->points.empty()) {
+                    continue;
                 }
-
-                batch.vertices.push_back({wp.x, wp.y, wp.z, pt_color.r, pt_color.g, pt_color.b, 1.0f});
+                batch.vertices.reserve(cloud_payload->points.size());
+                for (const auto& pt : cloud_payload->points) {
+                    const Vec3f wp = sync_tf.ApplyPoint({pt.x, pt.y, pt.z});
+                    ColorRgb pt_color = solid_color;
+                    if (use_colormap) {
+                        const float norm = (std::abs(range_span) > 1e-6f)
+                                               ? ((pt.intensity - range_min) / range_span)
+                                               : 0.0f;
+                        pt_color = SampleColormap(cloud_cfg->colormap, norm);
+                    }
+                    batch.vertices.push_back(
+                        {wp.x, wp.y, wp.z, pt_color.r, pt_color.g, pt_color.b, 1.0f});
+                }
+            } else if (const auto* stereo_payload =
+                           dynamic_cast<const StereoPointsPayload*>(latest->payload.get())) {
+                if (stereo_payload->points.empty()) {
+                    continue;
+                }
+                batch.vertices.reserve(stereo_payload->points.size());
+                for (const auto& pt : stereo_payload->points) {
+                    const Vec3f wp = sync_tf.ApplyPoint({pt.x, pt.y, pt.z});
+                    ColorRgb pt_color = solid_color;
+                    if (use_colormap) {
+                        const float intensity = static_cast<float>(pt.classify);
+                        const float norm = (std::abs(range_span) > 1e-6f)
+                                               ? ((intensity - range_min) / range_span)
+                                               : 0.0f;
+                        pt_color = SampleColormap(cloud_cfg->colormap, norm);
+                    }
+                    batch.vertices.push_back(
+                        {wp.x, wp.y, wp.z, pt_color.r, pt_color.g, pt_color.b, 1.0f});
+                }
+            } else {
+                continue;
             }
 
-            out_clouds.push_back(std::move(batch));
+            if (!batch.vertices.empty()) {
+                out_clouds.push_back(std::move(batch));
+            }
             continue;
         }
 
@@ -1772,31 +1821,110 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
             continue;
         }
 
-        // 4. 2D 平面位姿渲染器（支持 arrow / ray / robot 三种 2D 样式）
+        // 3c. 多层激光扫描（MultiLaser）专用渲染器（支持每层同色/异色与每层间隔高度配置，支持 Pose2D/Pose3D/GyroOdo 同步）
+        if (const auto* multi_laser_cfg =
+                dynamic_cast<const MultiLaserRendererConfig*>(renderer_ptr.get())) {
+            if (multi_laser_cfg->topic.empty()) {
+                continue;
+            }
+            const TopicSlice* slice =
+                scene.snapshot.FindTopic(DataType::MultiLaser, multi_laser_cfg->topic);
+            if (slice == nullptr ||
+                slice->IsExpiredAt(scene.snapshot.timestamp_ms, multi_laser_cfg->decay_ms)) {
+                continue;
+            }
+            const DataRecord* latest = slice->LatestRecord();
+            if (latest == nullptr || !latest->payload ||
+                latest->data_type != DataType::MultiLaser) {
+                continue;
+            }
+            const auto* ml_payload =
+                dynamic_cast<const MultiLaserPayload*>(latest->payload.get());
+            if (ml_payload == nullptr || ml_payload->TotalBeamCount() == 0) {
+                continue;
+            }
+
+            const RigidTransform3D sync_tf = ResolveSyncTransform(
+                scene,
+                DataType::MultiLaser,
+                multi_laser_cfg->sync_pose_type,
+                multi_laser_cfg->sync_pose_topic,
+                slice->matched_ts_ms
+            );
+
+            const bool uniform_color = (multi_laser_cfg->color_mode == "uniform");
+            const ColorRgb solid_color =
+                ResolvePresetColor(multi_laser_cfg->color_name, light_theme);
+
+            PointCloudDrawBatch batch;
+            batch.point_size = multi_laser_cfg->point_size;
+            batch.vertices.reserve(ml_payload->TotalBeamCount());
+
+            for (size_t layer_idx = 0; layer_idx < ml_payload->scans.size(); ++layer_idx) {
+                const auto& scan = ml_payload->scans[layer_idx];
+                if (scan.empty()) {
+                    continue;
+                }
+                const float layer_z =
+                    static_cast<float>(layer_idx) * multi_laser_cfg->layer_height_step;
+                const ColorRgb color =
+                    uniform_color ? solid_color
+                                  : ResolveMultiLaserLayerColor(layer_idx, light_theme);
+                for (const auto& beam : scan) {
+                    const float lx = beam.rho * std::cos(beam.theta);
+                    const float ly = beam.rho * std::sin(beam.theta);
+                    const Vec3f wp = sync_tf.ApplyPoint({lx, ly, layer_z});
+                    batch.vertices.push_back({wp.x, wp.y, wp.z, color.r, color.g, color.b, 1.0f});
+                }
+            }
+
+            if (!batch.vertices.empty()) {
+                out_clouds.push_back(std::move(batch));
+            }
+            continue;
+        }
+
+        // 4. 2D 平面位姿渲染器（同时兼容 Pose2D 与 GyroOdo，支持 arrow / ray / robot 三种 2D 样式）
         if (const auto* pose2d_cfg =
                 dynamic_cast<const Pose2DRendererConfig*>(renderer_ptr.get())) {
             if (pose2d_cfg->topic.empty()) {
                 continue;
             }
+            DataType resolved_type = DataType::Pose2D;
             const TopicSlice* slice =
                 scene.snapshot.FindTopic(DataType::Pose2D, pose2d_cfg->topic);
+            if (slice == nullptr) {
+                slice = scene.snapshot.FindTopic(DataType::GyroOdo, pose2d_cfg->topic);
+                resolved_type = DataType::GyroOdo;
+            }
             if (slice == nullptr ||
                 slice->IsExpiredAt(scene.snapshot.timestamp_ms, pose2d_cfg->decay_ms)) {
                 continue;
             }
             const DataRecord* latest = slice->LatestRecord();
-            if (latest == nullptr || !latest->payload || latest->data_type != DataType::Pose2D) {
+            if (latest == nullptr || !latest->payload || latest->data_type != resolved_type) {
                 continue;
             }
-            const auto* pose_2d = dynamic_cast<const Pose2DPayload*>(latest->payload.get());
-            if (pose_2d == nullptr) {
+
+            double px = 0.0;
+            double py = 0.0;
+            double pyaw = 0.0;
+            if (const auto* pose_2d = dynamic_cast<const Pose2DPayload*>(latest->payload.get())) {
+                px = pose_2d->x;
+                py = pose_2d->y;
+                pyaw = pose_2d->yaw_rad;
+            } else if (const auto* gyro_odo =
+                           dynamic_cast<const GyroOdoPayload*>(latest->payload.get())) {
+                px = gyro_odo->pose.x;
+                py = gyro_odo->pose.y;
+                pyaw = gyro_odo->pose.yaw_rad;
+            } else {
                 continue;
             }
 
             const ColorRgb color = ResolvePresetColor(pose2d_cfg->color_name, light_theme);
             const RigidTransform3D tf = (scene.coord_frame == CoordFrame::Map)
-                                            ? RigidTransform3D::FromPose2D(
-                                                  pose_2d->x, pose_2d->y, pose_2d->yaw_rad)
+                                            ? RigidTransform3D::FromPose2D(px, py, pyaw)
                                             : RigidTransform3D::Identity();
 
             if (pose2d_cfg->pose_style == "ray") {

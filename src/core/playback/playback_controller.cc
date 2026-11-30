@@ -19,6 +19,34 @@ constexpr int64_t MAX_MODE_WALL_BUDGET_MS = 30;
 constexpr int64_t MAX_MODE_CHUNK_SPAN_MS = 2000;
 constexpr double MAX_DISPLAY_SPEED_MULTIPLIER = 1000.0;
 
+// 自适应增量加载双水位参数（按墙钟秒数随回放/仿真速率动态伸缩）：
+// 剩余缓冲低于 1.5s 墙钟续航时唤醒加载，加载至 4.0s 墙钟续航后休眠
+constexpr double ADAPTIVE_LOW_WALL_SECONDS = 1.5;
+constexpr double ADAPTIVE_HIGH_WALL_SECONDS = 4.0;
+constexpr int64_t ADAPTIVE_MIN_LOW_BUFFER_MS = 1000;
+constexpr int64_t ADAPTIVE_MAX_LOW_BUFFER_MS = 600000;
+constexpr int64_t ADAPTIVE_MIN_HIGH_BUFFER_MS = 3000;
+constexpr int64_t ADAPTIVE_MAX_HIGH_BUFFER_MS = 1200000;
+constexpr int64_t STEP_NEXT_ADAPTIVE_BUMP_MS = 5000;
+
+int64_t ComputeAdaptiveLowBufferMs(double rate_multiplier) {
+    const double raw = std::max(0.0, rate_multiplier) * ADAPTIVE_LOW_WALL_SECONDS * 1000.0;
+    return std::clamp<int64_t>(
+        static_cast<int64_t>(std::llround(raw)),
+        ADAPTIVE_MIN_LOW_BUFFER_MS,
+        ADAPTIVE_MAX_LOW_BUFFER_MS
+    );
+}
+
+int64_t ComputeAdaptiveHighBufferMs(double rate_multiplier) {
+    const double raw = std::max(0.0, rate_multiplier) * ADAPTIVE_HIGH_WALL_SECONDS * 1000.0;
+    return std::clamp<int64_t>(
+        static_cast<int64_t>(std::llround(raw)),
+        ADAPTIVE_MIN_HIGH_BUFFER_MS,
+        ADAPTIVE_MAX_HIGH_BUFFER_MS
+    );
+}
+
 }  // namespace
 
 PlaybackController::PlaybackController(DualBufferConfig buffer_config)
@@ -87,6 +115,7 @@ bool PlaybackController::Play() {
         sim_cursor_ts_ms_ = 0;
         fractional_sim_ms_ = 0.0;
         fractional_data_ms_ = 0.0;
+        step_demand_ts_ms_ = 0;
         speed_window_wall_ms_ = 0;
         speed_window_data_ms_ = 0;
         sim_speed_window_wall_ms_ = 0;
@@ -139,7 +168,10 @@ bool PlaybackController::Play() {
             active_workspace_->OnStart(*active_sim_ctx_);
         }
 
+        state_.status = PlaybackStatus::Playing;
+        SyncAdaptiveLoadBudget();
         if (!loader_.Start(PathFromUtf8(state_.log_directory), session.workspace_config)) {
+            state_.status = PlaybackStatus::Stopped;
             TeardownWorkspaceSession();
             return false;
         }
@@ -151,6 +183,7 @@ bool PlaybackController::Play() {
     }
 
     state_.status = PlaybackStatus::Playing;
+    SyncAdaptiveLoadBudget();
     SyncBoundsFromPipeline();
 
     if (on_changed_) {
@@ -169,6 +202,7 @@ void PlaybackController::Pause() {
     state_.actual_speed_text = "0.0x";
     speed_window_wall_ms_ = 0;
     speed_window_data_ms_ = 0;
+    SyncAdaptiveLoadBudget();
 
     if (on_changed_) {
         on_changed_();
@@ -192,11 +226,13 @@ void PlaybackController::Stop() {
     state_.target_speed = saved_speed;
     state_.last_normal_speed = saved_normal_speed;
     state_.step_filter = saved_filter;
+    state_.async_load_mode = AsyncLoadModeToString(async_load_mode_);
     state_.status = PlaybackStatus::Stopped;
 
     sim_cursor_ts_ms_ = 0;
     fractional_sim_ms_ = 0.0;
     fractional_data_ms_ = 0.0;
+    step_demand_ts_ms_ = 0;
     speed_window_wall_ms_ = 0;
     speed_window_data_ms_ = 0;
     sim_speed_window_wall_ms_ = 0;
@@ -219,6 +255,7 @@ bool PlaybackController::Seek(int64_t target_ts_ms) {
     const int64_t upper_bound = std::max(state_.start_ts_ms, state_.max_played_ts_ms);
     const int64_t clamped = std::clamp(target_ts_ms, state_.start_ts_ms, upper_bound);
     RefreshSnapshotAt(clamped);
+    SyncAdaptiveLoadBudget();
 
     if (on_changed_) {
         on_changed_();
@@ -251,6 +288,11 @@ bool PlaybackController::StepNext() {
             EmitThroughGateUpTo(sim_cursor_ts_ms_);
             SyncBoundsFromPipeline();
             next_ts = *staged_next;
+        } else if (!state_.loading_finished && async_load_mode_ == AsyncLoadMode::Adaptive) {
+            // 自适应模式下若当前缓冲内尚无后续匹配帧，主动抬升需求水位以唤醒后台增量加载
+            const int64_t base_ts = std::max(state_.current_ts_ms, state_.ready_until_ts_ms);
+            step_demand_ts_ms_ = std::max(step_demand_ts_ms_, base_ts + STEP_NEXT_ADAPTIVE_BUMP_MS);
+            SyncAdaptiveLoadBudget();
         }
     }
 
@@ -262,6 +304,7 @@ bool PlaybackController::StepNext() {
     if (state_.current_ts_ms > state_.max_played_ts_ms) {
         state_.max_played_ts_ms = state_.current_ts_ms;
     }
+    SyncAdaptiveLoadBudget();
 
     if (on_changed_) {
         on_changed_();
@@ -306,6 +349,7 @@ bool PlaybackController::SetTargetSpeed(const std::string& speed_label) {
     state_.target_speed = parsed_max ? "MAX" : speed_label;
     target_multiplier_ = parsed_mult;
     is_max_speed_ = parsed_max;
+    SyncAdaptiveLoadBudget();
 
     if (on_changed_) {
         on_changed_();
@@ -331,6 +375,15 @@ void PlaybackController::SetStepFilter(const std::string& filter) {
     }
 }
 
+void PlaybackController::SetAsyncLoadMode(AsyncLoadMode mode) {
+    async_load_mode_ = mode;
+    state_.async_load_mode = AsyncLoadModeToString(mode);
+    SyncAdaptiveLoadBudget();
+    if (on_changed_) {
+        on_changed_();
+    }
+}
+
 void PlaybackController::Tick(int64_t wall_dt_ms) {
     if (state_.status == PlaybackStatus::Stopped) {
         return;
@@ -339,6 +392,7 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
     const bool had_data_before = state_.has_data;
     const int64_t prev_loaded_end = state_.loaded_end_ts_ms;
     const bool prev_finished = state_.loading_finished;
+    const bool prev_loading_paused = state_.loading_paused;
     const int64_t prev_sim_cursor = state_.sim_cursor_ts_ms;
     const int64_t prev_staging_count = state_.staging_queue_records;
     const uint64_t prev_mem_bytes = state_.approx_memory_bytes;
@@ -348,6 +402,7 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
     bool changed = (had_data_before != state_.has_data) ||
                    (prev_loaded_end != state_.loaded_end_ts_ms) ||
                    (prev_finished != state_.loading_finished) ||
+                   (prev_loading_paused != state_.loading_paused) ||
                    (prev_staging_count != state_.staging_queue_records) ||
                    (prev_mem_bytes != state_.approx_memory_bytes);
 
@@ -530,8 +585,10 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
         changed = true;
     }
 
+    SyncAdaptiveLoadBudget();
     SyncBoundsFromPipeline();
-    if (prev_sim_cursor != state_.sim_cursor_ts_ms) {
+    if (prev_sim_cursor != state_.sim_cursor_ts_ms ||
+        prev_loading_paused != state_.loading_paused) {
         changed = true;
     }
 
@@ -611,9 +668,79 @@ void PlaybackController::SyncBoundsFromPipeline() {
     }
 
     state_.loading = loader_.IsRunning();
+    state_.loading_paused = loader_.IsAdaptivePaused();
     state_.loading_finished = loader_.IsFinished();
+    state_.async_load_mode = AsyncLoadModeToString(async_load_mode_);
     state_.staging_queue_records = static_cast<int64_t>(staging_queue_.Size());
     state_.approx_memory_bytes = staging_queue_.ApproxMemoryBytes() + store_.ApproxMemoryBytes();
+}
+
+AdaptiveLoadBudget PlaybackController::BuildAdaptiveLoadBudget() const {
+    AdaptiveLoadBudget budget;
+    budget.mode = async_load_mode_;
+
+    if (async_load_mode_ == AsyncLoadMode::FullSpeed) {
+        budget.unlimited = true;
+        return budget;
+    }
+
+    const bool playback_active = (state_.status == PlaybackStatus::Playing);
+    const double playback_rate = playback_active ? target_multiplier_ : 0.0;
+    const bool playback_max = playback_active && is_max_speed_;
+
+    const bool sim_independent = (feed_mode_ == FeedMode::FixedSpeed);
+    const double sim_rate = sim_independent ? fixed_sim_multiplier_ : 0.0;
+    const bool sim_max = sim_independent && fixed_sim_is_max_;
+
+    // 播放 / 仿真谁快就以谁为准：
+    // - FollowPlayback 下由回放直接拉动，回放 MAX 时放开全速加载；
+    // - FixedSpeed 下由独立模拟闸门消耗待分发队列，模拟 MAX 时放开全速加载，
+    //   常规倍速下以 max(仿真前瞻需求, 受限回放前瞻需求) 为准。
+    if ((!sim_independent && playback_max) || sim_max) {
+        budget.unlimited = true;
+        return budget;
+    }
+
+    budget.unlimited = false;
+
+    const double init_rate = sim_independent ? sim_rate : playback_rate;
+    budget.initial_lookahead_ms = ComputeAdaptiveHighBufferMs(init_rate);
+
+    if (!state_.has_data) {
+        budget.has_target = false;
+        return budget;
+    }
+
+    budget.has_target = true;
+
+    int64_t resume_ts = state_.current_ts_ms + ComputeAdaptiveLowBufferMs(playback_rate);
+    int64_t target_ts = state_.current_ts_ms + ComputeAdaptiveHighBufferMs(playback_rate);
+
+    if (sim_independent) {
+        const int64_t sim_resume_ts = sim_cursor_ts_ms_ + ComputeAdaptiveLowBufferMs(sim_rate);
+        const int64_t sim_target_ts = sim_cursor_ts_ms_ + ComputeAdaptiveHighBufferMs(sim_rate);
+        const double capped_pb_rate =
+            playback_max ? sim_rate : std::min(playback_rate, sim_rate);
+        const int64_t pb_resume_ts =
+            state_.current_ts_ms + ComputeAdaptiveLowBufferMs(capped_pb_rate);
+        const int64_t pb_target_ts =
+            state_.current_ts_ms + ComputeAdaptiveHighBufferMs(capped_pb_rate);
+        resume_ts = std::max(sim_resume_ts, pb_resume_ts);
+        target_ts = std::max(sim_target_ts, pb_target_ts);
+    }
+
+    if (step_demand_ts_ms_ > 0) {
+        resume_ts = std::max(resume_ts, step_demand_ts_ms_);
+        target_ts = std::max(target_ts, step_demand_ts_ms_);
+    }
+
+    budget.resume_watermark_ts_ms = resume_ts;
+    budget.target_watermark_ts_ms = std::max(resume_ts, target_ts);
+    return budget;
+}
+
+void PlaybackController::SyncAdaptiveLoadBudget() {
+    loader_.UpdateAdaptiveBudget(BuildAdaptiveLoadBudget());
 }
 
 bool PlaybackController::EmitThroughGateUpTo(int64_t target_ts_ms) {

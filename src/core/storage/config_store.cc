@@ -96,6 +96,12 @@ bool ConfigStore::LoadPreferences(AppPreferences& out_prefs) const {
             out_prefs.icon_style = style;
         }
     }
+    if (const auto* v = parsed->FindField("async_load_mode"); v && v->AsString()) {
+        AsyncLoadMode load_mode = AsyncLoadMode::FullSpeed;
+        if (TryParseAsyncLoadMode(*v->AsString(), load_mode)) {
+            out_prefs.async_load_mode = load_mode;
+        }
+    }
     if (const auto* v = parsed->FindField("last_speed"); v && v->AsString()) {
         out_prefs.last_speed = *v->AsString();
     }
@@ -135,6 +141,7 @@ bool ConfigStore::SavePreferences(const AppPreferences& prefs) const {
     JsonValue root = JsonValue::MakeObject();
     root.SetField("theme", ThemeModeToString(prefs.theme));
     root.SetField("icon_style", IconStyleToString(prefs.icon_style));
+    root.SetField("async_load_mode", AsyncLoadModeToString(prefs.async_load_mode));
     root.SetField("last_speed", prefs.last_speed);
     root.SetField("last_normal_speed", prefs.last_normal_speed);
     root.SetField("last_log_directory", prefs.last_log_directory);

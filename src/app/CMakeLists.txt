@@ -27,6 +27,8 @@ qt_add_executable(robot_replay_app
     font_loader.cc
     log_list_model.h
     log_list_model.cc
+    track_timeline_item.h
+    track_timeline_item.cc
     app_view_model.h
     app_view_model.cc
     main.cc

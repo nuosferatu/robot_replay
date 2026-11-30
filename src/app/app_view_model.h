@@ -11,14 +11,28 @@
 #include <QVariantMap>
 #include <QWindow>
 
+#include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "core/state/app_controller.h"
 
 namespace robot_replay {
 
 class LogListModel;
+
+// Tracks 非模态窗口扁平化行描述（组名行或已开启渲染器对应的 Topic 轨道行）
+struct TrackRowDescriptor {
+    bool is_group = false;
+    RendererKind renderer_kind = RendererKind::PointCloud;
+    DataType data_type = DataType::Unknown;
+    std::string label;
+    std::string topic;
+    int topic_count = 0;
+    bool has_matched_slice = false;
+    int64_t matched_ts_ms = 0;
+};
 
 // 极薄的 QML 桥接层：只读暴露核心状态与回放遥测，所有 UI 操作统一转发给 AI-Native 命令中心
 class AppViewModel : public QObject {
@@ -27,6 +41,7 @@ class AppViewModel : public QObject {
     Q_PROPERTY(QString themeMode READ ThemeModeString NOTIFY stateChanged)
     Q_PROPERTY(bool isLightTheme READ IsLightTheme NOTIFY stateChanged)
     Q_PROPERTY(QString iconStyle READ IconStyleString NOTIFY stateChanged)
+    Q_PROPERTY(QString asyncLoadMode READ AsyncLoadModeString NOTIFY stateChanged)
     Q_PROPERTY(QString uiFontFamily READ UiFontFamily CONSTANT)
     Q_PROPERTY(QString monoFontFamily READ MonoFontFamily CONSTANT)
     Q_PROPERTY(QVariantMap tooltipsCatalog READ TooltipsCatalog CONSTANT)
@@ -48,6 +63,8 @@ class AppViewModel : public QObject {
     Q_PROPERTY(bool imagesPanelVisible READ ImagesPanelVisible NOTIFY stateChanged)
     Q_PROPERTY(bool settingsWindowOpen READ SettingsWindowOpen NOTIFY stateChanged)
     Q_PROPERTY(bool configWindowOpen READ ConfigWindowOpen NOTIFY stateChanged)
+    Q_PROPERTY(bool tracksWindowOpen READ TracksWindowOpen NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList tracksRowsModel READ TracksRowsModel NOTIFY stateChanged)
     Q_PROPERTY(QVariantList workspaceConfigGroups READ WorkspaceConfigGroups NOTIFY stateChanged)
 
     Q_PROPERTY(QString activeWorkspace READ ActiveWorkspace NOTIFY stateChanged)
@@ -76,6 +93,7 @@ class AppViewModel : public QObject {
     Q_PROPERTY(bool isPlaying READ IsPlaying NOTIFY stateChanged)
     Q_PROPERTY(bool hasPlaybackData READ HasPlaybackData NOTIFY stateChanged)
     Q_PROPERTY(bool loadingData READ LoadingData NOTIFY stateChanged)
+    Q_PROPERTY(bool loadingPaused READ LoadingPaused NOTIFY stateChanged)
     Q_PROPERTY(bool loadingFinished READ LoadingFinished NOTIFY stateChanged)
     Q_PROPERTY(double startTsMs READ StartTsMs NOTIFY stateChanged)
     Q_PROPERTY(double currentTsMs READ CurrentTsMs NOTIFY stateChanged)
@@ -141,6 +159,7 @@ public:
     QString ThemeModeString() const;
     bool IsLightTheme() const;
     QString IconStyleString() const;
+    QString AsyncLoadModeString() const;
     QString UiFontFamily() const { return ui_font_family_; }
     QString MonoFontFamily() const { return mono_font_family_; }
     QVariantMap TooltipsCatalog() const { return tooltips_catalog_; }
@@ -162,7 +181,19 @@ public:
     bool ImagesPanelVisible() const;
     bool SettingsWindowOpen() const;
     bool ConfigWindowOpen() const;
+    bool TracksWindowOpen() const;
+    QVariantList TracksRowsModel() const;
     QVariantList WorkspaceConfigGroups() const;
+
+    // 供 C++ 轨道画布（TrackTimelineItem）与测试直接读取的零拷贝/轻量化 Tracks 查询接口
+    std::vector<TrackRowDescriptor> BuildTrackRows() const;
+    const PlaybackState& PlaybackStateRef() const { return controller_.Playback().GetState(); }
+    void MarkTrackOccupiedPixels(DataType data_type,
+                                 const std::string& topic,
+                                 int64_t start_ts_ms,
+                                 int64_t end_ts_ms,
+                                 int pixel_bins,
+                                 std::vector<uint8_t>& occupied) const;
 
     QString ActiveWorkspace() const;
     bool WorkspaceModified() const;
@@ -189,6 +220,7 @@ public:
     bool IsPlaying() const;
     bool HasPlaybackData() const;
     bool LoadingData() const;
+    bool LoadingPaused() const;
     bool LoadingFinished() const;
     double StartTsMs() const;
     double CurrentTsMs() const;
@@ -239,6 +271,7 @@ public:
     // 原有基础 UI 与视口命令入口
     Q_INVOKABLE void setTheme(const QString& theme);
     Q_INVOKABLE void setIconStyle(const QString& style);
+    Q_INVOKABLE void setAsyncLoadMode(const QString& mode);
     Q_INVOKABLE void setGridVisible(bool visible);
     Q_INVOKABLE void setAxesVisible(bool visible);
     Q_INVOKABLE void setCoordFrame(const QString& frame);
@@ -261,6 +294,7 @@ public:
     Q_INVOKABLE void setSelectionItemExpanded(const QString& key, bool expanded);
     Q_INVOKABLE void setSettingsWindowOpen(bool open);
     Q_INVOKABLE void setConfigWindowOpen(bool open);
+    Q_INVOKABLE void setTracksWindowOpen(bool open);
     Q_INVOKABLE void setWorkspaceConfigBool(const QString& group,
                                             const QString& key,
                                             bool value);
@@ -341,6 +375,7 @@ public:
     Q_INVOKABLE void setRendererTofColor(const QString& id,
                                          const QString& sensor,
                                          const QString& color_name);
+    Q_INVOKABLE void setRendererLayerHeightStep(const QString& id, double step);
     Q_INVOKABLE void setRendererAxisLength(const QString& id, double length);
     Q_INVOKABLE void setRendererLineRadius(const QString& id, double radius);
     Q_INVOKABLE void setRendererHeadRatio(const QString& id, double ratio);

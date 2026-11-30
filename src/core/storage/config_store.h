@@ -13,6 +13,7 @@ namespace robot_replay {
 struct AppPreferences {
     ThemeMode theme = ThemeMode::Dark;
     IconStyle icon_style = IconStyle::Rounded;
+    AsyncLoadMode async_load_mode = AsyncLoadMode::FullSpeed;
     std::string last_speed = "1x";
     std::string last_normal_speed = "1x";
     std::string last_log_directory;

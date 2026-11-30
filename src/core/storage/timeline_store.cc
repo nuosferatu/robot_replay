@@ -1,6 +1,7 @@
 #include "core/storage/timeline_store.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <set>
 
@@ -73,10 +74,22 @@ void TimelineStore::InsertRecordLocked(DataRecord record) {
         }
     }
 
+    const int64_t rec_ts = record.data_ts_ms;
     const size_t inserted_idx = InsertRecordOrdered(bucket.records, std::move(record));
     const bool was_tail_append = (inserted_idx + 1 == bucket.records.size());
     if (!was_tail_append) {
         ++bucket.structure_revision;
+    }
+
+    // 维护严格升序去重时间戳列表（绝大多数场景直接尾插 O(1)）
+    if (bucket.unique_timestamps.empty() || bucket.unique_timestamps.back() < rec_ts) {
+        bucket.unique_timestamps.push_back(rec_ts);
+    } else if (bucket.unique_timestamps.back() > rec_ts) {
+        const auto pos = std::lower_bound(
+            bucket.unique_timestamps.begin(), bucket.unique_timestamps.end(), rec_ts);
+        if (pos == bucket.unique_timestamps.end() || *pos != rec_ts) {
+            bucket.unique_timestamps.insert(pos, rec_ts);
+        }
     }
 
     // 为 TextLog 轨道维护带标签汇总下标（Tagged）与按原始 tag 分组下标（只存主数组下标，零载荷拷贝）
@@ -243,8 +256,7 @@ WorldSnapshot TimelineStore::BuildSnapshot(int64_t timestamp_ms) const {
     snapshot.has_resolved_sync_poses = true;
     if (!sync_target_timestamps.empty()) {
         for (const auto& [key, bucket] : buckets_) {
-            if ((key.first != DataType::Pose2D && key.first != DataType::Pose3D) ||
-                bucket.records.empty()) {
+            if (!IsPoseLikeDataType(key.first) || bucket.records.empty()) {
                 continue;
             }
             for (int64_t target_ts : sync_target_timestamps) {
@@ -737,6 +749,77 @@ std::vector<std::string> TimelineStore::ListCompatibleSyncTopics(DataType source
         }
     }
     return topics;
+}
+
+std::vector<int64_t> TimelineStore::ListUniqueTimestamps(DataType data_type,
+                                                         const std::string& topic) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = buckets_.find(TopicKey{data_type, topic});
+    if (it == buckets_.end()) {
+        return {};
+    }
+    return it->second.unique_timestamps;
+}
+
+void TimelineStore::MarkOccupiedPixels(DataType data_type,
+                                       const std::string& topic,
+                                       int64_t start_ts_ms,
+                                       int64_t end_ts_ms,
+                                       int pixel_bins,
+                                       std::vector<uint8_t>& occupied) const {
+    if (pixel_bins <= 0 || occupied.size() < static_cast<size_t>(pixel_bins)) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = buckets_.find(TopicKey{data_type, topic});
+    if (it == buckets_.end() || it->second.unique_timestamps.empty()) {
+        return;
+    }
+
+    const auto& ts_list = it->second.unique_timestamps;
+    if (end_ts_ms <= start_ts_ms || pixel_bins == 1) {
+        occupied[0] = 1;
+        return;
+    }
+
+    const double span = static_cast<double>(end_ts_ms - start_ts_ms);
+    const double usable_span = static_cast<double>(pixel_bins - 1);
+
+    if (ts_list.size() <= static_cast<size_t>(pixel_bins) * 2U) {
+        for (int64_t ts : ts_list) {
+            const double ratio = std::clamp(static_cast<double>(ts - start_ts_ms) / span, 0.0, 1.0);
+            const int px = static_cast<int>(std::llround(ratio * usable_span));
+            occupied[static_cast<size_t>(std::clamp(px, 0, pixel_bins - 1))] = 1;
+        }
+        return;
+    }
+
+    for (int px = 0; px < pixel_bins; ++px) {
+        if (occupied[static_cast<size_t>(px)] != 0) {
+            continue;
+        }
+        const double lo_ratio = std::max(0.0, (static_cast<double>(px) - 0.5) / usable_span);
+        const double hi_ratio = std::min(1.0, (static_cast<double>(px) + 0.5) / usable_span);
+        const int64_t lo_ts = start_ts_ms + static_cast<int64_t>(std::floor(lo_ratio * span));
+        const int64_t hi_ts = start_ts_ms + static_cast<int64_t>(std::ceil(hi_ratio * span));
+
+        auto cur = std::lower_bound(ts_list.begin(), ts_list.end(), lo_ts);
+        while (cur != ts_list.end() && *cur <= hi_ts) {
+            const double ratio =
+                std::clamp(static_cast<double>(*cur - start_ts_ms) / span, 0.0, 1.0);
+            const int mapped =
+                std::clamp(static_cast<int>(std::llround(ratio * usable_span)), 0, pixel_bins - 1);
+            if (mapped == px) {
+                occupied[static_cast<size_t>(px)] = 1;
+                break;
+            }
+            if (mapped > px) {
+                break;
+            }
+            ++cur;
+        }
+    }
 }
 
 JsonValue TimelineStore::SummaryToJson() const {

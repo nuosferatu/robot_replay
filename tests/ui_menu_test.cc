@@ -17,6 +17,7 @@
 #include <QtQml>
 
 #include "app/app_view_model.h"
+#include "app/track_timeline_item.h"
 #include "core/parsers/builtin_parsers.h"
 #include "core/state/app_controller.h"
 #include "render/gl_viewport_item.h"
@@ -192,6 +193,8 @@ int main(int argc, char* argv[]) {
 
     qmlRegisterType<robot_replay::GlViewportItem>(
         "RobotReplay.Render", 1, 0, "GlViewport");
+    qmlRegisterType<robot_replay::TrackTimelineItem>(
+        "RobotReplay.App", 1, 0, "TrackTimelineView");
     qmlRegisterSingletonInstance(
         "RobotReplay.App", 1, 0, "AppViewModel", &view_model);
 
@@ -3490,6 +3493,223 @@ int main(int argc, char* argv[]) {
         }
 
         std::filesystem::remove_all(picker_root, ec);
+    }
+
+    // 验证 Tracks 按钮与非模态 Tracks 窗口：分组过滤、左右同步悬浮高亮（含组名行）、加载进度与 TopicSlice 高亮
+    {
+        auto* tracks_btn = FindItemByObjectName(window->contentItem(), QStringLiteral("tracksButton"));
+        auto* step_row = FindItemByObjectName(window->contentItem(), QStringLiteral("playbackControlRow"));
+        if (tracks_btn == nullptr || step_row == nullptr) {
+            std::cerr << "[FAIL] Could not find tracksButton in playbackControlRow\n";
+            return 1;
+        }
+        if (tracks_btn->property("text").toString() != QStringLiteral("Tracks")) {
+            std::cerr << "[FAIL] tracksButton text must be 'Tracks'\n";
+            return 1;
+        }
+
+        // 点击 Tracks 按钮打开非模态窗口
+        if (!ClickQmlItem(window, tracks_btn)) {
+            std::cerr << "[FAIL] Failed to click Tracks button\n";
+            return 1;
+        }
+        QTest::qWait(40);
+
+        auto* tracks_win = window->findChild<QQuickWindow*>(QStringLiteral("tracksWindow"));
+        if (tracks_win == nullptr || !tracks_win->isVisible()) {
+            std::cerr << "[FAIL] Clicking Tracks button must open TracksWindow\n";
+            return 1;
+        }
+        if (tracks_win->modality() != Qt::NonModal) {
+            std::cerr << "[FAIL] TracksWindow must be non-modal (Qt::NonModal)\n";
+            return 1;
+        }
+        if (!controller.GetState().tracks_window_open) {
+            std::cerr << "[FAIL] AppState::tracks_window_open must be true when TracksWindow is open\n";
+            return 1;
+        }
+
+        // 校验左侧仅列出已开启且绑定非空 Topic 的渲染器，并按渲染器类型分组（不含 Grid/Axes）
+        const auto rows = view_model.BuildTrackRows();
+        bool saw_group = false;
+        bool saw_topic = false;
+        for (const auto& row : rows) {
+            if (row.renderer_kind == robot_replay::RendererKind::Grid ||
+                row.renderer_kind == robot_replay::RendererKind::Axes) {
+                std::cerr << "[FAIL] TracksWindow must not list Grid or Axes renderers\n";
+                return 1;
+            }
+            if (row.is_group) {
+                saw_group = true;
+            } else {
+                saw_topic = true;
+                if (row.topic.empty()) {
+                    std::cerr << "[FAIL] TracksWindow topic row must have non-empty topic\n";
+                    return 1;
+                }
+            }
+        }
+        if (!saw_group || !saw_topic) {
+            std::cerr << "[FAIL] Default workspace must produce grouped topic rows in TracksWindow\n";
+            return 1;
+        }
+
+        // 校验鼠标悬浮左侧组名行与 Topic 行、右侧组名行与轨道行均同步高亮整行
+        auto* first_group_row = FindItemByObjectName(
+            tracks_win->contentItem(),
+            QStringLiteral("tracksGroupRow_") +
+                QString::fromStdString(robot_replay::RendererKindToString(rows[0].renderer_kind)));
+        auto* right_canvas =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("trackTimelineCanvas"));
+        if (first_group_row == nullptr || right_canvas == nullptr) {
+            std::cerr << "[FAIL] Could not find TracksWindow group row or right timeline canvas\n";
+            return 1;
+        }
+
+        // 悬浮左侧第 0 行（组名行）
+        const QPoint left_group_pt = first_group_row
+                                         ->mapToScene(QPointF(first_group_row->width() * 0.5,
+                                                              first_group_row->height() * 0.5))
+                                         .toPoint();
+        QTest::mouseMove(tracks_win, left_group_pt);
+        QTest::qWait(30);
+        if (tracks_win->property("hoveredRowIndex").toInt() != 0 ||
+            right_canvas->property("hoveredRowIndex").toInt() != 0) {
+            std::cerr << "[FAIL] Hovering left group header row must highlight row 0 on both left and right\n";
+            return 1;
+        }
+
+        // 悬浮右侧第 0 行（组名行）与第 1 行（Topic 轨道行）
+        const int group_h = tracks_win->property("groupRowHeight").toInt();
+        const int topic_h = tracks_win->property("topicRowHeight").toInt();
+        const QPoint right_group_pt =
+            right_canvas->mapToScene(QPointF(right_canvas->width() * 0.5, group_h * 0.5)).toPoint();
+        QTest::mouseMove(tracks_win, right_group_pt);
+        QTest::qWait(30);
+        if (tracks_win->property("hoveredRowIndex").toInt() != 0 ||
+            right_canvas->property("hoveredRowIndex").toInt() != 0) {
+            std::cerr << "[FAIL] Hovering right side of group header row must highlight row 0 on both sides\n";
+            return 1;
+        }
+
+        const QPoint right_topic_pt =
+            right_canvas->mapToScene(QPointF(right_canvas->width() * 0.5, group_h + topic_h * 0.5))
+                .toPoint();
+        QTest::mouseMove(tracks_win, right_topic_pt);
+        QTest::qWait(30);
+        if (tracks_win->property("hoveredRowIndex").toInt() != 1 ||
+            right_canvas->property("hoveredRowIndex").toInt() != 1) {
+            std::cerr << "[FAIL] Hovering right side of topic row 1 must highlight row 1 on both sides\n";
+            return 1;
+        }
+
+        // 生成样本日志并启动播放，验证加载进度、TopicSlice 命中与 TracksWindow 实时刷新
+        std::error_code tracks_ec;
+        const auto tracks_sample_dir =
+            std::filesystem::temp_directory_path(tracks_ec) / "robot_replay_tracks_ui_test";
+        std::filesystem::remove_all(tracks_sample_dir, tracks_ec);
+        std::filesystem::create_directories(tracks_sample_dir, tracks_ec);
+        {
+            std::ofstream pose_out(tracks_sample_dir / "pose.txt");
+            for (int i = 0; i < 20; ++i) {
+                pose_out << (10000 + i * 100) << " " << i << " " << (i * 0.1) << " 0.0 0.0 0.0\n";
+            }
+            std::ofstream log_out(tracks_sample_dir / "runtime.log");
+            for (int i = 0; i < 20; ++i) {
+                log_out << (10000 + i * 100) << "|INFO|nav|tracks_msg_" << i << "\n";
+            }
+        }
+
+        view_model.setLogDirectory(QString::fromStdString(tracks_sample_dir.string()));
+        view_model.togglePlayPause();
+        for (int iter = 0; iter < 40 && !controller.Playback().GetState().loading_finished; ++iter) {
+            controller.TickPlayback(50);
+            QTest::qWait(15);
+        }
+        controller.TickPlayback(100);
+        QTest::qWait(40);
+
+        const auto pb_after = controller.Playback().GetState();
+        if (!pb_after.has_data || pb_after.loaded_end_ts_ms <= pb_after.start_ts_ms) {
+            std::cerr << "[FAIL] Sample log failed to load during TracksWindow playback test\n";
+            return 1;
+        }
+
+        const auto rows_playing = view_model.BuildTrackRows();
+        bool found_active_slice = false;
+        bool found_occupied_pixel = false;
+        for (const auto& r : rows_playing) {
+            if (!r.is_group && r.has_matched_slice) {
+                found_active_slice = true;
+            }
+            if (!r.is_group) {
+                std::vector<uint8_t> occ(200, 0);
+                view_model.MarkTrackOccupiedPixels(
+                    r.data_type, r.topic, pb_after.start_ts_ms, pb_after.loaded_end_ts_ms, 200, occ);
+                for (uint8_t v : occ) {
+                    if (v != 0) {
+                        found_occupied_pixel = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!found_active_slice || !found_occupied_pixel) {
+            std::cerr << "[FAIL] TracksWindow must display loaded track rectangles and active TopicSlice\n";
+            return 1;
+        }
+
+        view_model.stopPlayback();
+        view_model.setTracksWindowOpen(false);
+        QTest::qWait(30);
+        if (tracks_win->isVisible() || controller.GetState().tracks_window_open) {
+            std::cerr << "[FAIL] Closing TracksWindow must hide window and update tracks_window_open\n";
+            return 1;
+        }
+        std::filesystem::remove_all(tracks_sample_dir, tracks_ec);
+    }
+
+    // 验证 Preferences 窗口中的 Async Loading（Full Speed / Adaptive）选项及即时切换
+    {
+        view_model.setSettingsWindowOpen(true);
+        QTest::qWait(40);
+        auto* pref_win = window->findChild<QQuickWindow*>(QStringLiteral("settingsWindow"));
+        if (pref_win == nullptr || !pref_win->isVisible()) {
+            std::cerr << "[FAIL] Failed to open SettingsWindow for Async Loading check\n";
+            return 1;
+        }
+        auto* btn_full = FindItemByObjectName(
+            pref_win->contentItem(), QStringLiteral("prefAsyncLoadFullSpeed"));
+        auto* btn_adaptive = FindItemByObjectName(
+            pref_win->contentItem(), QStringLiteral("prefAsyncLoadAdaptive"));
+        if (btn_full == nullptr || btn_adaptive == nullptr) {
+            std::cerr << "[FAIL] Could not find Async Loading preference buttons in SettingsWindow\n";
+            return 1;
+        }
+        if (view_model.AsyncLoadModeString() != QStringLiteral("full_speed")) {
+            std::cerr << "[FAIL] Default asyncLoadMode must be 'full_speed'\n";
+            return 1;
+        }
+        if (!ClickQmlItem(pref_win, btn_adaptive)) {
+            std::cerr << "[FAIL] Failed to click Adaptive preference button\n";
+            return 1;
+        }
+        if (view_model.AsyncLoadModeString() != QStringLiteral("adaptive") ||
+            controller.GetState().async_load_mode != robot_replay::AsyncLoadMode::Adaptive) {
+            std::cerr << "[FAIL] Clicking Adaptive must switch asyncLoadMode to 'adaptive'\n";
+            return 1;
+        }
+        if (!ClickQmlItem(pref_win, btn_full)) {
+            std::cerr << "[FAIL] Failed to click Full Speed preference button\n";
+            return 1;
+        }
+        if (view_model.AsyncLoadModeString() != QStringLiteral("full_speed") ||
+            controller.GetState().async_load_mode != robot_replay::AsyncLoadMode::FullSpeed) {
+            std::cerr << "[FAIL] Clicking Full Speed must switch asyncLoadMode back to 'full_speed'\n";
+            return 1;
+        }
+        view_model.setSettingsWindowOpen(false);
+        QTest::qWait(30);
     }
 
     // 验证关闭主窗口时，归属于主窗口的浮动独立窗口也一并自动关闭

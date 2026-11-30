@@ -9,6 +9,7 @@
 #include "core/model/data_types.h"
 #include "core/selection/selection_types.h"
 #include "core/state/renderer_config.h"
+#include "core/storage/dual_buffer_loader.h"
 
 namespace robot_replay {
 
@@ -208,12 +209,14 @@ struct AppState {
     // 1. 全局偏好与记忆状态（独立于具体 Workspace，持久化至 preferences.json）
     ThemeMode theme = ThemeMode::Dark;
     IconStyle icon_style = IconStyle::Rounded;
+    AsyncLoadMode async_load_mode = AsyncLoadMode::FullSpeed;
     std::string active_workspace = "default";
     std::vector<std::string> available_workspaces = {"default"};
     std::vector<std::string> recent_log_directories;
     bool confirm_unsaved_workspace = false;  // 切换工作区或关闭窗口前，有未保存变更时是否弹窗提示
     bool settings_window_open = false;
     bool config_window_open = false;
+    bool tracks_window_open = false;
 
     // 2. 当前 Workspace 状态（布局持久化至 workspaces/<name>/layout.json，参数持久化至 config.json）
     bool workspace_modified = false;  // 当前工作区的 layout.json 或 config.json 是否存在未保存修改
@@ -246,6 +249,7 @@ struct AppState {
         JsonValue root = JsonValue::MakeObject();
         root.SetField("theme", ThemeModeToString(theme));
         root.SetField("icon_style", IconStyleToString(icon_style));
+        root.SetField("async_load_mode", AsyncLoadModeToString(async_load_mode));
         root.SetField("active_workspace", active_workspace);
 
         JsonValue ws_arr = JsonValue::MakeArray();
@@ -274,6 +278,7 @@ struct AppState {
         root.SetField("confirm_unsaved_workspace", confirm_unsaved_workspace);
         root.SetField("settings_window_open", settings_window_open);
         root.SetField("config_window_open", config_window_open);
+        root.SetField("tracks_window_open", tracks_window_open);
         root.SetField("workspace_modified", workspace_modified);
         root.SetField("workspace_config", workspace_config);
         root.SetField("selection", selection.ToJson(false));

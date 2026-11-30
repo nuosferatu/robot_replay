@@ -209,6 +209,50 @@ Window {
                 }
             }
         }
+
+        // 设置项 4：异步增量数据加载模式（Full Speed 全速加载 / Adaptive 自适应按需加载）
+        Item {
+            objectName: "settingsRowAsyncLoadMode"
+            width: parent.width
+            height: Theme.controlHeight
+
+            AppTooltipArea {
+                statusHint: TooltipBus.text("preferences.async_load_label")
+            }
+
+            Text {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                text: "Async Loading"
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSm
+                color: Theme.textPrimary
+            }
+
+            Row {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: Theme.spacingXs
+
+                AppButton {
+                    objectName: "prefAsyncLoadFullSpeed"
+                    text: "Full Speed"
+                    implicitWidth: settingsWindow.iconOptionWidth
+                    active: AppViewModel.asyncLoadMode === "full_speed"
+                    statusHint: TooltipBus.text("preferences.async_load_full_speed")
+                    onClicked: AppViewModel.setAsyncLoadMode("full_speed")
+                }
+
+                AppButton {
+                    objectName: "prefAsyncLoadAdaptive"
+                    text: "Adaptive"
+                    implicitWidth: settingsWindow.iconOptionWidth
+                    active: AppViewModel.asyncLoadMode === "adaptive"
+                    statusHint: TooltipBus.text("preferences.async_load_adaptive")
+                    onClicked: AppViewModel.setAsyncLoadMode("adaptive")
+                }
+            }
+        }
     }
 
     // 底部 4 行实时详细说明状态栏（0ms 响应鼠标悬浮）

@@ -2,6 +2,7 @@
 #define ROBOT_REPLAY_CORE_STORAGE_STAGING_QUEUE_H_
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <map>
@@ -9,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "core/model/data_types.h"
@@ -49,6 +51,28 @@ public:
             stat.payload_bytes += payload_sz;
             approx_payload_bytes_ += payload_sz;
 
+            // 维护按轨道分组的严格升序去重时间戳计数队列（绝大多数场景直接尾插 O(1)）
+            auto& ts_dq = topic_timestamps_[key];
+            if (!ts_dq.empty() && ts_dq.back().first == rec.data_ts_ms) {
+                ++ts_dq.back().second;
+            } else if (ts_dq.empty() || ts_dq.back().first < rec.data_ts_ms) {
+                ts_dq.emplace_back(rec.data_ts_ms, 1U);
+            } else {
+                const auto pos = std::lower_bound(
+                    ts_dq.begin(),
+                    ts_dq.end(),
+                    rec.data_ts_ms,
+                    [](const std::pair<int64_t, uint32_t>& entry, int64_t ts) {
+                        return entry.first < ts;
+                    }
+                );
+                if (pos != ts_dq.end() && pos->first == rec.data_ts_ms) {
+                    ++pos->second;
+                } else {
+                    ts_dq.emplace(pos, rec.data_ts_ms, 1U);
+                }
+            }
+
             // 绝大多数情况下按序尾插；若局部跨窗出现极少数逆序则向前插回有序位置
             if (queue_.empty() || queue_.back().data_ts_ms <= rec.data_ts_ms) {
                 queue_.push_back(std::move(rec));
@@ -85,6 +109,7 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         queue_.clear();
         track_stats_.clear();
+        topic_timestamps_.clear();
         has_ever_received_ = false;
         finished_ = false;
         first_ts_ms_ = 0;
@@ -156,6 +181,91 @@ public:
         return queue_.size();
     }
 
+    std::vector<int64_t> ListUniqueTimestamps(DataType data_type,
+                                              const std::string& topic) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<int64_t> out;
+        const auto it = topic_timestamps_.find(TopicKey{data_type, topic});
+        if (it == topic_timestamps_.end()) {
+            return out;
+        }
+        out.reserve(it->second.size());
+        for (const auto& entry : it->second) {
+            out.push_back(entry.first);
+        }
+        return out;
+    }
+
+    // 将待分发队列中指定轨道的已加载时间戳投影到 [0, pixel_bins - 1] 像素占用数组（仅置 1）
+    void MarkOccupiedPixels(DataType data_type,
+                            const std::string& topic,
+                            int64_t start_ts_ms,
+                            int64_t end_ts_ms,
+                            int pixel_bins,
+                            std::vector<uint8_t>& occupied) const {
+        if (pixel_bins <= 0 || occupied.size() < static_cast<size_t>(pixel_bins)) {
+            return;
+        }
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = topic_timestamps_.find(TopicKey{data_type, topic});
+        if (it == topic_timestamps_.end() || it->second.empty()) {
+            return;
+        }
+
+        const auto& ts_dq = it->second;
+        if (end_ts_ms <= start_ts_ms || pixel_bins == 1) {
+            occupied[0] = 1;
+            return;
+        }
+
+        const double span = static_cast<double>(end_ts_ms - start_ts_ms);
+        const double usable_span = static_cast<double>(pixel_bins - 1);
+
+        if (ts_dq.size() <= static_cast<size_t>(pixel_bins) * 2U) {
+            for (const auto& entry : ts_dq) {
+                const double ratio =
+                    std::clamp(static_cast<double>(entry.first - start_ts_ms) / span, 0.0, 1.0);
+                const int px = static_cast<int>(std::llround(ratio * usable_span));
+                occupied[static_cast<size_t>(std::clamp(px, 0, pixel_bins - 1))] = 1;
+            }
+            return;
+        }
+
+        for (int px = 0; px < pixel_bins; ++px) {
+            if (occupied[static_cast<size_t>(px)] != 0) {
+                continue;
+            }
+            const double lo_ratio = std::max(0.0, (static_cast<double>(px) - 0.5) / usable_span);
+            const double hi_ratio = std::min(1.0, (static_cast<double>(px) + 0.5) / usable_span);
+            const int64_t lo_ts = start_ts_ms + static_cast<int64_t>(std::floor(lo_ratio * span));
+            const int64_t hi_ts = start_ts_ms + static_cast<int64_t>(std::ceil(hi_ratio * span));
+
+            auto cur = std::lower_bound(
+                ts_dq.begin(),
+                ts_dq.end(),
+                lo_ts,
+                [](const std::pair<int64_t, uint32_t>& entry, int64_t ts) {
+                    return entry.first < ts;
+                }
+            );
+            while (cur != ts_dq.end() && cur->first <= hi_ts) {
+                const double ratio =
+                    std::clamp(static_cast<double>(cur->first - start_ts_ms) / span, 0.0, 1.0);
+                const int mapped = std::clamp(
+                    static_cast<int>(std::llround(ratio * usable_span)), 0, pixel_bins - 1);
+                if (mapped == px) {
+                    occupied[static_cast<size_t>(px)] = 1;
+                    break;
+                }
+                if (mapped > px) {
+                    break;
+                }
+                ++cur;
+            }
+        }
+    }
+
     uint64_t ApproxMemoryBytes() const {
         std::lock_guard<std::mutex> lock(mutex_);
         return approx_payload_bytes_ + static_cast<uint64_t>(queue_.size()) * sizeof(DataRecord);
@@ -210,7 +320,8 @@ private:
             approx_payload_bytes_ = 0;
         }
 
-        const auto it = track_stats_.find(TopicKey{rec.data_type, rec.topic});
+        const TopicKey key{rec.data_type, rec.topic};
+        const auto it = track_stats_.find(key);
         if (it != track_stats_.end()) {
             if (it->second.record_count > 0) {
                 --it->second.record_count;
@@ -224,11 +335,43 @@ private:
                 track_stats_.erase(it);
             }
         }
+
+        const auto ts_it = topic_timestamps_.find(key);
+        if (ts_it != topic_timestamps_.end() && !ts_it->second.empty()) {
+            auto& ts_dq = ts_it->second;
+            if (ts_dq.front().first == rec.data_ts_ms) {
+                if (ts_dq.front().second > 1U) {
+                    --ts_dq.front().second;
+                } else {
+                    ts_dq.pop_front();
+                }
+            } else {
+                const auto pos = std::lower_bound(
+                    ts_dq.begin(),
+                    ts_dq.end(),
+                    rec.data_ts_ms,
+                    [](const std::pair<int64_t, uint32_t>& entry, int64_t ts) {
+                        return entry.first < ts;
+                    }
+                );
+                if (pos != ts_dq.end() && pos->first == rec.data_ts_ms) {
+                    if (pos->second > 1U) {
+                        --pos->second;
+                    } else {
+                        ts_dq.erase(pos);
+                    }
+                }
+            }
+            if (ts_dq.empty()) {
+                topic_timestamps_.erase(ts_it);
+            }
+        }
     }
 
     mutable std::mutex mutex_;
     std::deque<DataRecord> queue_;
     std::map<TopicKey, TrackMemoryStat> track_stats_;
+    std::map<TopicKey, std::deque<std::pair<int64_t, uint32_t>>> topic_timestamps_;
     bool has_ever_received_ = false;
     bool finished_ = false;
     int64_t first_ts_ms_ = 0;

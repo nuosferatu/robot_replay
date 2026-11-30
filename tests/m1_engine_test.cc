@@ -1711,6 +1711,230 @@ void TestPathMarkerArrayWorkspaceAndSyncPoseDecay() {
     std::filesystem::remove_all(cfg_dir, ec);
 }
 
+void TestTrackTimestampIndexingAndPixelProjection() {
+    using robot_replay::DataRecord;
+    using robot_replay::DataType;
+    using robot_replay::OrderedStagingQueue;
+    using robot_replay::Pose3DPayload;
+    using robot_replay::TimelineStore;
+
+    TimelineStore store;
+    OrderedStagingQueue queue;
+
+    auto make_pose_rec = [](const std::string& topic, int64_t ts) {
+        auto payload = std::make_shared<Pose3DPayload>();
+        payload->x = static_cast<double>(ts) * 0.001;
+        return DataRecord{topic, DataType::Pose3D, ts, ts, payload};
+    };
+
+    // 1) 待分发队列：推送含同毫秒多条与少量乱序记录，验证严格升序去重索引
+    queue.PushSortedBatch(
+        {
+            make_pose_rec("/pose", 1000),
+            make_pose_rec("/pose", 1000),
+            make_pose_rec("/pose", 1500),
+            make_pose_rec("/pose", 2000),
+        },
+        2000
+    );
+    queue.PushSortedBatch({make_pose_rec("/pose", 1250)}, 2000);
+
+    const auto staged_ts = queue.ListUniqueTimestamps(DataType::Pose3D, "/pose");
+    ExpectTrue(staged_ts.size() == 4 && staged_ts[0] == 1000 && staged_ts[1] == 1250 &&
+                   staged_ts[2] == 1500 && staged_ts[3] == 2000,
+               "OrderedStagingQueue must maintain strictly ascending deduplicated timestamps per topic");
+
+    // 2) 弹出 <= 1250 进入 TimelineStore，验证两级仓库各自索引与联合像素投影保持完整连续
+    auto popped = queue.PopUpTo(1250);
+    store.AppendSortedBatch(std::move(popped), 1250);
+
+    const auto store_ts = store.ListUniqueTimestamps(DataType::Pose3D, "/pose");
+    const auto remain_ts = queue.ListUniqueTimestamps(DataType::Pose3D, "/pose");
+    ExpectTrue(store_ts.size() == 2 && store_ts[0] == 1000 && store_ts[1] == 1250,
+               "TimelineStore must index emitted unique timestamps");
+    ExpectTrue(remain_ts.size() == 2 && remain_ts[0] == 1500 && remain_ts[1] == 2000,
+               "OrderedStagingQueue must decrement and pop consumed timestamps cleanly");
+
+    std::vector<uint8_t> combined_px(101, 0);
+    store.MarkOccupiedPixels(DataType::Pose3D, "/pose", 1000, 2000, 101, combined_px);
+    queue.MarkOccupiedPixels(DataType::Pose3D, "/pose", 1000, 2000, 101, combined_px);
+    ExpectTrue(combined_px[0] == 1 && combined_px[25] == 1 && combined_px[50] == 1 &&
+                   combined_px[100] == 1 && combined_px[10] == 0 && combined_px[75] == 0,
+               "Combined TimelineStore + StagingQueue pixel projection must match loaded timestamps");
+
+    // 3) 高密度分支（unique_timestamps.size() > 2 * pixel_bins）必须与稀疏逐点投影结果完全一致
+    TimelineStore dense_store;
+    for (int64_t ts = 0; ts <= 200; ++ts) {
+        if (ts >= 80 && ts <= 120) {
+            continue;  // 留出中段空洞以校验二分投影不会误报空像素
+        }
+        dense_store.AppendRecord(make_pose_rec("/dense", ts));
+    }
+    std::vector<uint8_t> dense_px(21, 0);
+    dense_store.MarkOccupiedPixels(DataType::Pose3D, "/dense", 0, 200, 21, dense_px);
+    ExpectTrue(dense_px[0] == 1 && dense_px[7] == 1 && dense_px[9] == 0 && dense_px[10] == 0 &&
+                   dense_px[11] == 0 && dense_px[13] == 1 && dense_px[20] == 1,
+               "Dense binary-search pixel projection must preserve gaps and endpoints accurately");
+
+    // 4) 单时间戳（span == 0）必须安全投影到像素 0 而不除零
+    std::vector<uint8_t> single_px(10, 0);
+    store.MarkOccupiedPixels(DataType::Pose3D, "/pose", 1000, 1000, 10, single_px);
+    ExpectTrue(single_px[0] == 1 && single_px[1] == 0,
+               "Zero-span projection must map to pixel 0 without division by zero");
+
+    queue.Clear();
+    ExpectTrue(queue.ListUniqueTimestamps(DataType::Pose3D, "/pose").empty(),
+               "OrderedStagingQueue::Clear must clear per-topic timestamp indices");
+}
+
+void TestAsyncLoadModeAdaptiveAndPersistence() {
+    using robot_replay::AppController;
+    using robot_replay::AsyncLoadMode;
+    using robot_replay::DualBufferConfig;
+    using robot_replay::JsonValue;
+
+    std::error_code ec;
+    const auto temp_dir =
+        std::filesystem::temp_directory_path(ec) / "robot_replay_adaptive_load_test";
+    const auto cfg_dir =
+        std::filesystem::temp_directory_path(ec) / "robot_replay_adaptive_load_cfg";
+    std::filesystem::remove_all(temp_dir, ec);
+    std::filesystem::remove_all(cfg_dir, ec);
+    std::filesystem::create_directories(temp_dir, ec);
+    std::filesystem::create_directories(cfg_dir, ec);
+
+    // 构造 30 秒跨度（t = 10000 .. 40000，每 100ms 一帧，共 301 条）的双文件日志
+    {
+        std::ofstream pose_out(temp_dir / "pose.txt");
+        std::ofstream log_out(temp_dir / "runtime.log");
+        for (int i = 0; i <= 300; ++i) {
+            const int64_t ts = 10000 + static_cast<int64_t>(i) * 100;
+            pose_out << ts << " " << i << " " << (i * 0.05) << " 0.0 0.0 0.0\n";
+            log_out << ts << "|INFO|nav|adaptive_line_" << i << "\n";
+        }
+    }
+
+    // 1) 验证默认模式、参数校验与 preferences.json 持久化恢复
+    {
+        AppController c1(DualBufferConfig{}, cfg_dir);
+        ExpectTrue(c1.GetState().async_load_mode == AsyncLoadMode::FullSpeed,
+                   "Default async_load_mode must be FullSpeed");
+
+        JsonValue bad = JsonValue::MakeObject();
+        bad.SetField("mode", "invalid_mode");
+        ExpectTrue(!c1.ExecuteCommand("ui.set_async_load_mode", bad).ok,
+                   "Invalid async_load_mode must be rejected");
+
+        JsonValue set_adaptive = JsonValue::MakeObject();
+        set_adaptive.SetField("mode", "adaptive");
+        ExpectTrue(c1.ExecuteCommand("ui.set_async_load_mode", set_adaptive).ok,
+                   "Setting async_load_mode to adaptive must succeed");
+        ExpectTrue(c1.GetState().async_load_mode == AsyncLoadMode::Adaptive &&
+                       c1.Playback().GetAsyncLoadMode() == AsyncLoadMode::Adaptive,
+                   "AppState and PlaybackController must reflect Adaptive mode");
+    }
+
+    // 新实例应自动从 preferences.json 恢复 Adaptive 模式
+    {
+        AppController c2(DualBufferConfig{}, cfg_dir);
+        ExpectTrue(c2.GetState().async_load_mode == AsyncLoadMode::Adaptive &&
+                       c2.Playback().GetAsyncLoadMode() == AsyncLoadMode::Adaptive,
+                   "Adaptive async_load_mode must persist across restarts via preferences.json");
+
+        JsonValue dir_args = JsonValue::MakeObject();
+        dir_args.SetField("path", temp_dir.string());
+        ExpectTrue(c2.ExecuteCommand("data.set_directory", dir_args).ok,
+                   "Setting log directory must succeed");
+
+        JsonValue speed_1x = JsonValue::MakeObject();
+        speed_1x.SetField("speed", "1x");
+        ExpectTrue(c2.ExecuteCommand("playback.set_speed", speed_1x).ok,
+                   "Setting 1x speed must succeed");
+
+        // 2) 自适应模式下以 1x 启动：应仅预加载约 4s 前瞻窗口并自动进入休眠（够用就不加载）
+        ExpectTrue(c2.ExecuteCommand("playback.play").ok, "Play in adaptive mode must succeed");
+        bool paused_midway = false;
+        for (int i = 0; i < 60; ++i) {
+            c2.TickPlayback(20);
+            if (c2.Playback().GetState().has_data && c2.Playback().GetState().loading_paused) {
+                paused_midway = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+        const auto pb_initial = c2.Playback().GetState();
+        ExpectTrue(paused_midway && pb_initial.has_data && !pb_initial.loading_finished,
+                   "Adaptive loader at 1x must pause once initial buffer window is sufficient");
+        ExpectTrue(pb_initial.loaded_end_ts_ms >= 13000 && pb_initial.loaded_end_ts_ms < 25000,
+                   "Adaptive loader initial loaded range should stay bounded around lookahead window");
+
+        // 3) 继续推进回放 4 秒：剩余缓冲低于低水位后应自动唤醒再加载一批（不够用就加载一些）
+        const int64_t loaded_before_advance = pb_initial.loaded_end_ts_ms;
+        for (int i = 0; i < 40; ++i) {
+            c2.TickPlayback(100);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        const auto pb_after_advance = c2.Playback().GetState();
+        ExpectTrue(pb_after_advance.loaded_end_ts_ms > loaded_before_advance,
+                   "Advancing playback must wake adaptive loader to fetch more data on demand");
+
+        // 4) 运行中即时切换为 FullSpeed：应立即唤醒休眠中的加载器并全速读完整个 30 秒日志
+        JsonValue set_full = JsonValue::MakeObject();
+        set_full.SetField("mode", "full_speed");
+        ExpectTrue(c2.ExecuteCommand("ui.set_async_load_mode", set_full).ok,
+                   "Live switching to full_speed must succeed");
+        for (int i = 0; i < 80 && !c2.Playback().GetState().loading_finished; ++i) {
+            c2.TickPlayback(10);
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        }
+        ExpectTrue(c2.Playback().GetState().loading_finished &&
+                       c2.Playback().GetState().loaded_end_ts_ms == 40000,
+                   "Switching to full_speed must wake adaptive loader and load full 30s log");
+        c2.ExecuteCommand("playback.stop");
+
+        // 5) FixedSpeed 仿真比回放快（回放暂停、仿真 8x）：自适应加载应以更快的仿真前沿为准持续按需推进
+        JsonValue set_adaptive_again = JsonValue::MakeObject();
+        set_adaptive_again.SetField("mode", "adaptive");
+        ExpectTrue(c2.ExecuteCommand("ui.set_async_load_mode", set_adaptive_again).ok,
+                   "Switching back to adaptive must succeed");
+        JsonValue set_fixed_mode = JsonValue::MakeObject();
+        set_fixed_mode.SetField("group", "simulation");
+        set_fixed_mode.SetField("key", "feed_mode");
+        set_fixed_mode.SetField("value", "Fixed Speed");
+        ExpectTrue(c2.ExecuteCommand("workspace.set_config_value", set_fixed_mode).ok,
+                   "Setting simulation feed_mode to Fixed Speed must succeed");
+        JsonValue set_sim_4x = JsonValue::MakeObject();
+        set_sim_4x.SetField("group", "simulation");
+        set_sim_4x.SetField("key", "sim_speed");
+        set_sim_4x.SetField("value", "4x");
+        ExpectTrue(c2.ExecuteCommand("workspace.set_config_value", set_sim_4x).ok,
+                   "Setting simulation sim_speed to 4x must succeed");
+
+        ExpectTrue(c2.ExecuteCommand("playback.play").ok, "Play in fixed_speed adaptive mode must succeed");
+        for (int i = 0; i < 30 && !c2.Playback().GetState().has_data; ++i) {
+            c2.TickPlayback(10);
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        // 暂停回放，仅让独立仿真以 4x 推进
+        ExpectTrue(c2.ExecuteCommand("playback.pause").ok, "Pause playback while simulation runs");
+        const int64_t loaded_at_pause = c2.Playback().GetState().loaded_end_ts_ms;
+        for (int i = 0; i < 60; ++i) {
+            c2.TickPlayback(100);  // 6s wall * 4x = 24s sim advance
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        const auto pb_sim_driven = c2.Playback().GetState();
+        ExpectTrue(pb_sim_driven.sim_cursor_ts_ms > pb_sim_driven.current_ts_ms + 5000 &&
+                       pb_sim_driven.loaded_end_ts_ms > loaded_at_pause,
+                   "In FixedSpeed mode while playback is paused, adaptive loading must follow faster simulation");
+
+        // 停止时若后台处于休眠态，也必须立即无死锁退出
+        ExpectTrue(c2.ExecuteCommand("playback.stop").ok, "Stop during adaptive mode must exit cleanly");
+    }
+
+    std::filesystem::remove_all(temp_dir, ec);
+    std::filesystem::remove_all(cfg_dir, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -1721,6 +1945,8 @@ int main() {
     TestMultiFileWatermarkAlignmentAndMaxSpeed();
     TestDetailsAndImagesParsersDecayAndRuntimeState();
     TestPathMarkerArrayWorkspaceAndSyncPoseDecay();
+    TestTrackTimestampIndexingAndPixelProjection();
+    TestAsyncLoadModeAdaptiveAndPersistence();
 
     if (g_failed_checks > 0) {
         std::cerr << "m1_engine_test failed with " << g_failed_checks << " error(s).\n";

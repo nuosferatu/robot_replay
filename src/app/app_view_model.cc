@@ -96,6 +96,40 @@ QVariantMap LoadTooltipsCatalog() {
     return catalog;
 }
 
+std::string ExtractRendererTopic(const RendererConfig& r) {
+    if (const auto* pc = dynamic_cast<const PointCloudRendererConfig*>(&r)) {
+        return pc->topic;
+    }
+    if (const auto* tof = dynamic_cast<const MultiTofPointsRendererConfig*>(&r)) {
+        return tof->topic;
+    }
+    if (const auto* ml = dynamic_cast<const MultiLaserRendererConfig*>(&r)) {
+        return ml->topic;
+    }
+    if (const auto* p2 = dynamic_cast<const Pose2DRendererConfig*>(&r)) {
+        return p2->topic;
+    }
+    if (const auto* p3 = dynamic_cast<const Pose3DRendererConfig*>(&r)) {
+        return p3->topic;
+    }
+    if (const auto* path = dynamic_cast<const PathRendererConfig*>(&r)) {
+        return path->topic;
+    }
+    if (const auto* ma = dynamic_cast<const MarkerArrayRendererConfig*>(&r)) {
+        return ma->topic;
+    }
+    if (const auto* log = dynamic_cast<const LogViewRendererConfig*>(&r)) {
+        return log->topic;
+    }
+    if (const auto* det = dynamic_cast<const DetailsRendererConfig*>(&r)) {
+        return det->topic;
+    }
+    if (const auto* img = dynamic_cast<const ImagesRendererConfig*>(&r)) {
+        return img->topic;
+    }
+    return {};
+}
+
 QVariant JsonValueToQVariant(const JsonValue& val) {
     if (val.IsBool() && val.AsBool().has_value()) {
         return *val.AsBool();
@@ -253,6 +287,10 @@ QString AppViewModel::IconStyleString() const {
     return QString::fromStdString(IconStyleToString(controller_.GetState().icon_style));
 }
 
+QString AppViewModel::AsyncLoadModeString() const {
+    return QString::fromStdString(AsyncLoadModeToString(controller_.GetState().async_load_mode));
+}
+
 bool AppViewModel::ShowGrid() const {
     return controller_.GetState().viewport.show_grid;
 }
@@ -326,6 +364,138 @@ bool AppViewModel::SettingsWindowOpen() const {
 
 bool AppViewModel::ConfigWindowOpen() const {
     return controller_.GetState().config_window_open;
+}
+
+bool AppViewModel::TracksWindowOpen() const {
+    return controller_.GetState().tracks_window_open;
+}
+
+std::vector<TrackRowDescriptor> AppViewModel::BuildTrackRows() const {
+    static constexpr RendererKind GROUP_ORDER[] = {
+        RendererKind::PointCloud,
+        RendererKind::MultiTofPoints,
+        RendererKind::MultiLaser,
+        RendererKind::Pose2D,
+        RendererKind::Pose3D,
+        RendererKind::Path,
+        RendererKind::MarkerArray,
+        RendererKind::LogView,
+        RendererKind::Details,
+        RendererKind::Images,
+    };
+
+    const auto& state = controller_.GetState();
+    const auto& store = controller_.Playback().Store();
+    const WorldSnapshot& snap = controller_.Playback().GetCurrentSnapshot();
+
+    auto resolve_track_data_type = [&](RendererKind kind, const std::string& topic) -> DataType {
+        const DataType primary = ExpectedDataTypeForRenderer(kind);
+        if (kind == RendererKind::PointCloud) {
+            const auto pc_topics = store.ListTopicsByType(DataType::PointCloud3D);
+            const auto stereo_topics = store.ListTopicsByType(DataType::StereoPoints);
+            const bool in_pc = std::find(pc_topics.begin(), pc_topics.end(), topic) != pc_topics.end();
+            const bool in_stereo =
+                std::find(stereo_topics.begin(), stereo_topics.end(), topic) != stereo_topics.end();
+            if (!in_pc && in_stereo) {
+                return DataType::StereoPoints;
+            }
+        } else if (kind == RendererKind::Pose2D) {
+            const auto p2_topics = store.ListTopicsByType(DataType::Pose2D);
+            const auto gyro_topics = store.ListTopicsByType(DataType::GyroOdo);
+            const bool in_p2 = std::find(p2_topics.begin(), p2_topics.end(), topic) != p2_topics.end();
+            const bool in_gyro =
+                std::find(gyro_topics.begin(), gyro_topics.end(), topic) != gyro_topics.end();
+            if (!in_p2 && in_gyro) {
+                return DataType::GyroOdo;
+            }
+        }
+        return primary;
+    };
+
+    std::vector<TrackRowDescriptor> rows;
+    for (RendererKind kind : GROUP_ORDER) {
+        std::vector<std::string> topics;
+        std::unordered_set<std::string> seen;
+        for (const auto& r : state.renderers) {
+            if (!r || !r->enabled || r->Kind() != kind) {
+                continue;
+            }
+            const std::string topic = ExtractRendererTopic(*r);
+            if (topic.empty() || !seen.insert(topic).second) {
+                continue;
+            }
+            topics.push_back(topic);
+        }
+
+        if (topics.empty()) {
+            continue;
+        }
+
+        const DataType expected_dt = ExpectedDataTypeForRenderer(kind);
+
+        TrackRowDescriptor group_row;
+        group_row.is_group = true;
+        group_row.renderer_kind = kind;
+        group_row.data_type = expected_dt;
+        group_row.label = DefaultDisplayNameForRenderer(kind);
+        group_row.topic_count = static_cast<int>(topics.size());
+        rows.push_back(std::move(group_row));
+
+        for (const auto& topic : topics) {
+            const DataType topic_dt = resolve_track_data_type(kind, topic);
+            TrackRowDescriptor topic_row;
+            topic_row.is_group = false;
+            topic_row.renderer_kind = kind;
+            topic_row.data_type = topic_dt;
+            topic_row.label = topic;
+            topic_row.topic = topic;
+            if (snap.valid) {
+                const TopicSlice* slice = snap.FindTopic(topic_dt, topic);
+                if (slice != nullptr && !slice->expired_by_decay && !slice->records_at_ts.empty()) {
+                    topic_row.has_matched_slice = true;
+                    topic_row.matched_ts_ms = slice->matched_ts_ms;
+                }
+            }
+            rows.push_back(std::move(topic_row));
+        }
+    }
+
+    return rows;
+}
+
+QVariantList AppViewModel::TracksRowsModel() const {
+    const auto rows = BuildTrackRows();
+    QVariantList list;
+    list.reserve(static_cast<qsizetype>(rows.size()));
+    for (const auto& r : rows) {
+        QVariantMap item;
+        item.insert(QStringLiteral("isGroup"), r.is_group);
+        item.insert(QStringLiteral("rendererKind"),
+                    QString::fromStdString(RendererKindToString(r.renderer_kind)));
+        item.insert(QStringLiteral("dataType"), QString::fromStdString(DataTypeToString(r.data_type)));
+        item.insert(QStringLiteral("label"), QString::fromStdString(r.label));
+        item.insert(QStringLiteral("topic"), QString::fromStdString(r.topic));
+        item.insert(QStringLiteral("topicCount"), r.topic_count);
+        item.insert(QStringLiteral("hasMatchedSlice"), r.has_matched_slice);
+        item.insert(QStringLiteral("matchedTsMs"), static_cast<double>(r.matched_ts_ms));
+        list.append(item);
+    }
+    return list;
+}
+
+void AppViewModel::MarkTrackOccupiedPixels(DataType data_type,
+                                           const std::string& topic,
+                                           int64_t start_ts_ms,
+                                           int64_t end_ts_ms,
+                                           int pixel_bins,
+                                           std::vector<uint8_t>& occupied) const {
+    if (pixel_bins <= 0 || topic.empty()) {
+        return;
+    }
+    controller_.Playback().Store().MarkOccupiedPixels(
+        data_type, topic, start_ts_ms, end_ts_ms, pixel_bins, occupied);
+    controller_.Playback().StagingQueue().MarkOccupiedPixels(
+        data_type, topic, start_ts_ms, end_ts_ms, pixel_bins, occupied);
 }
 
 QVariantList AppViewModel::WorkspaceConfigGroups() const {
@@ -446,7 +616,10 @@ QString AppViewModel::StatusRightInfo() const {
         return mem_text;
     }
 
-    const QString load_tag = pb.loading_finished ? QStringLiteral("Loaded") : QStringLiteral("Loading");
+    const QString load_tag = pb.loading_finished
+                                 ? QStringLiteral("Loaded")
+                                 : (pb.loading_paused ? QStringLiteral("Buffered")
+                                                      : QStringLiteral("Loading"));
     const qint64 span_ms = pb.loaded_end_ts_ms - pb.start_ts_ms;
     return QStringLiteral("%1 (%2 ms)  |  %3").arg(load_tag).arg(span_ms).arg(mem_text);
 }
@@ -510,6 +683,10 @@ bool AppViewModel::HasPlaybackData() const {
 
 bool AppViewModel::LoadingData() const {
     return controller_.Playback().GetState().loading;
+}
+
+bool AppViewModel::LoadingPaused() const {
+    return controller_.Playback().GetState().loading_paused;
 }
 
 bool AppViewModel::LoadingFinished() const {
@@ -607,6 +784,7 @@ QVariantList AppViewModel::RenderersModel() const {
         item.insert(QStringLiteral("topColor"), QStringLiteral("cyan"));
         item.insert(QStringLiteral("rearColor"), QStringLiteral("amber"));
         item.insert(QStringLiteral("bottomColor"), QStringLiteral("green"));
+        item.insert(QStringLiteral("layerHeightStep"), 0.1);
         item.insert(QStringLiteral("poseStyle"), QStringLiteral("arrow"));
         item.insert(QStringLiteral("length"), 1.2);
         item.insert(QStringLiteral("lineRadius"), 0.03);
@@ -676,15 +854,28 @@ QVariantList AppViewModel::RenderersModel() const {
             item.insert(QStringLiteral("pointSize"), static_cast<double>(pc->point_size));
 
             avail_topics.append(QStringLiteral("None"));
-            for (const auto& t : store.ListTopicsByType(DataType::PointCloud3D)) {
-                avail_topics.append(QString::fromStdString(t));
+            const auto pc_topics = store.ListTopicsByType(DataType::PointCloud3D);
+            const auto stereo_topics = store.ListTopicsByType(DataType::StereoPoints);
+            for (const auto& t : pc_topics) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(t));
+            }
+            for (const auto& t : stereo_topics) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(t));
             }
             if (!pc->topic.empty()) {
                 avail_topics = MergeUnique(avail_topics, QString::fromStdString(pc->topic));
             }
 
+            // StereoPoints 双目点云仅允许与 Pose3D 位姿同步；普通 PointCloud3D 支持 Pose2D/Pose3D/GyroOdo
+            const bool is_stereo_topic =
+                !pc->topic.empty() &&
+                std::find(pc_topics.begin(), pc_topics.end(), pc->topic) == pc_topics.end() &&
+                std::find(stereo_topics.begin(), stereo_topics.end(), pc->topic) != stereo_topics.end();
+            const DataType effective_pc_type =
+                is_stereo_topic ? DataType::StereoPoints : DataType::PointCloud3D;
+
             supported_pose_types.append(QStringLiteral("None"));
-            for (DataType dt : ListSupportedSyncPoseTypes(DataType::PointCloud3D)) {
+            for (DataType dt : ListSupportedSyncPoseTypes(effective_pc_type)) {
                 supported_pose_types.append(QString::fromStdString(DataTypeToString(dt)));
             }
 
@@ -744,6 +935,51 @@ QVariantList AppViewModel::RenderersModel() const {
             if (!mt->sync_pose_topic.empty()) {
                 sync_topics = MergeUnique(sync_topics, QString::fromStdString(mt->sync_pose_topic));
             }
+        } else if (const auto* ml = dynamic_cast<const MultiLaserRendererConfig*>(r.get())) {
+            item.insert(
+                QStringLiteral("topic"),
+                ml->topic.empty() ? QStringLiteral("None") : QString::fromStdString(ml->topic)
+            );
+            item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(ml->decay_ms));
+            item.insert(
+                QStringLiteral("syncPoseType"),
+                ml->sync_pose_type.empty() ? QStringLiteral("None")
+                                           : QString::fromStdString(ml->sync_pose_type)
+            );
+            item.insert(
+                QStringLiteral("syncPoseTopic"),
+                ml->sync_pose_topic.empty() ? QStringLiteral("None")
+                                            : QString::fromStdString(ml->sync_pose_topic)
+            );
+            item.insert(QStringLiteral("colorMode"), QString::fromStdString(ml->color_mode));
+            item.insert(QStringLiteral("colorName"), QString::fromStdString(ml->color_name));
+            item.insert(QStringLiteral("layerHeightStep"), static_cast<double>(ml->layer_height_step));
+            item.insert(QStringLiteral("pointSize"), static_cast<double>(ml->point_size));
+
+            avail_topics.append(QStringLiteral("None"));
+            for (const auto& t : store.ListTopicsByType(DataType::MultiLaser)) {
+                avail_topics.append(QString::fromStdString(t));
+            }
+            if (!ml->topic.empty()) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(ml->topic));
+            }
+
+            supported_pose_types.append(QStringLiteral("None"));
+            for (DataType dt : ListSupportedSyncPoseTypes(DataType::MultiLaser)) {
+                supported_pose_types.append(QString::fromStdString(DataTypeToString(dt)));
+            }
+
+            sync_topics.append(QStringLiteral("None"));
+            DataType selected_pose_type = DataType::Unknown;
+            if (!ml->sync_pose_type.empty() &&
+                TryParseDataType(ml->sync_pose_type, selected_pose_type)) {
+                for (const auto& t : store.ListTopicsByType(selected_pose_type)) {
+                    sync_topics.append(QString::fromStdString(t));
+                }
+            }
+            if (!ml->sync_pose_topic.empty()) {
+                sync_topics = MergeUnique(sync_topics, QString::fromStdString(ml->sync_pose_topic));
+            }
         } else if (const auto* pose2d = dynamic_cast<const Pose2DRendererConfig*>(r.get())) {
             item.insert(
                 QStringLiteral("topic"),
@@ -763,7 +999,10 @@ QVariantList AppViewModel::RenderersModel() const {
 
             avail_topics.append(QStringLiteral("None"));
             for (const auto& t : store.ListTopicsByType(DataType::Pose2D)) {
-                avail_topics.append(QString::fromStdString(t));
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(t));
+            }
+            for (const auto& t : store.ListTopicsByType(DataType::GyroOdo)) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(t));
             }
             if (!pose2d->topic.empty()) {
                 avail_topics = MergeUnique(avail_topics, QString::fromStdString(pose2d->topic));
@@ -1442,6 +1681,12 @@ void AppViewModel::setIconStyle(const QString& style) {
     controller_.ExecuteCommand("ui.set_icon_style", args);
 }
 
+void AppViewModel::setAsyncLoadMode(const QString& mode) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("mode", mode.toStdString());
+    controller_.ExecuteCommand("ui.set_async_load_mode", args);
+}
+
 void AppViewModel::setGridVisible(bool visible) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("visible", visible);
@@ -1488,6 +1733,12 @@ void AppViewModel::setConfigWindowOpen(bool open) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("open", open);
     controller_.ExecuteCommand("ui.set_config_window_open", args);
+}
+
+void AppViewModel::setTracksWindowOpen(bool open) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("open", open);
+    controller_.ExecuteCommand("ui.set_tracks_window_open", args);
 }
 
 void AppViewModel::setWorkspaceConfigBool(const QString& group,
@@ -1999,6 +2250,16 @@ void AppViewModel::setRendererTofColor(const QString& id,
     } else if (sensor == QStringLiteral("bottom")) {
         args.SetField("bottom_color", color_name.toStdString());
     }
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererLayerHeightStep(const QString& id, double step) {
+    if (!std::isfinite(step)) {
+        return;
+    }
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("layer_height_step", step);
     controller_.ExecuteCommand("renderer.update", args);
 }
 

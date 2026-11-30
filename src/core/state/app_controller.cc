@@ -47,6 +47,8 @@ void AppController::InitializeFromConfigStore() {
     state_.theme = prefs.theme;
     state_.viewport.theme = prefs.theme;
     state_.icon_style = prefs.icon_style;
+    state_.async_load_mode = prefs.async_load_mode;
+    playback_.SetAsyncLoadMode(prefs.async_load_mode);
     state_.active_workspace = prefs.last_workspace.empty() ? "default" : prefs.last_workspace;
     state_.recent_log_directories = prefs.recent_log_directories;
     state_.confirm_unsaved_workspace = prefs.confirm_unsaved_workspace;
@@ -159,6 +161,7 @@ AppPreferences AppController::CapturePreferences() const {
     AppPreferences prefs;
     prefs.theme = state_.theme;
     prefs.icon_style = state_.icon_style;
+    prefs.async_load_mode = state_.async_load_mode;
     prefs.last_speed = playback_.GetState().target_speed;
     prefs.last_normal_speed = playback_.GetState().last_normal_speed;
     prefs.last_log_directory = playback_.GetState().log_directory;
@@ -241,6 +244,7 @@ CommandResult AppController::ExecuteCommand(const std::string& name, const JsonV
     if (result.ok) {
         // 全局偏好记忆项实时落盘至 preferences.json
         if (name == "ui.set_theme" || name == "ui.set_icon_style" ||
+            name == "ui.set_async_load_mode" ||
             name == "ui.set_confirm_unsaved_workspace" ||
             name == "playback.set_speed" || name == "data.set_directory" ||
             name == "data.remove_recent_directory" || name == "workspace.select") {
@@ -584,6 +588,33 @@ void AppController::RegisterBuiltinCommands() {
         }
     );
 
+    // 切换异步增量数据加载模式（full_speed 全速加载 / adaptive 自适应按需加载）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_async_load_mode",
+            "Switch background async incremental data loading mode between 'full_speed' and 'adaptive'.",
+            {{"mode", "string", "Target loading mode: 'full_speed' or 'adaptive'.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("mode");
+            if (field == nullptr || !field->AsString().has_value()) {
+                return CommandResult::Failure("Missing string parameter: mode");
+            }
+
+            AsyncLoadMode parsed = AsyncLoadMode::FullSpeed;
+            if (!TryParseAsyncLoadMode(*field->AsString(), parsed)) {
+                return CommandResult::Failure("Invalid async load mode: " + *field->AsString());
+            }
+
+            state_.async_load_mode = parsed;
+            playback_.SetAsyncLoadMode(parsed);
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("async_load_mode", AsyncLoadModeToString(parsed));
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
     // 控制偏好设置窗口的打开或关闭
     commands_.RegisterCommand(
         CommandDescriptor{
@@ -628,6 +659,27 @@ void AppController::RegisterBuiltinCommands() {
 
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("config_window_open", state_.config_window_open);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // 控制 Tracks 非模态时间轴轨道窗口的打开或关闭
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_tracks_window_open",
+            "Open or close the non-modal Tracks timeline window.",
+            {{"open", "bool", "Whether the Tracks window should be open.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("open");
+            if (field == nullptr || !field->AsBool().has_value()) {
+                return CommandResult::Failure("Missing boolean parameter: open");
+            }
+
+            state_.tracks_window_open = *field->AsBool();
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("tracks_window_open", state_.tracks_window_open);
             return CommandResult::Success(std::move(payload));
         }
     );
@@ -1143,18 +1195,19 @@ void AppController::RegisterBuiltinCommands() {
     commands_.RegisterCommand(
         CommandDescriptor{
             "renderer.add",
-            "Add a new layer renderer (grid, axes, point_cloud, multi_tof_points, pose_2d, pose_3d, path, marker_array, log_view, details, or images) to the sidebar.",
+            "Add a new layer renderer (grid, axes, point_cloud, multi_tof_points, multi_laser, pose_2d, pose_3d, path, marker_array, log_view, details, or images) to the sidebar.",
             {
-                {"kind", "string", "Renderer kind: grid, axes, point_cloud, multi_tof_points, pose_2d, pose_3d, path, marker_array, log_view, details, or images.", true},
+                {"kind", "string", "Renderer kind: grid, axes, point_cloud, multi_tof_points, multi_laser, pose_2d, pose_3d, path, marker_array, log_view, details, or images.", true},
                 {"name", "string", "Optional display name.", false},
                 {"topic", "string", "Optional bound topic.", false},
-                {"decay_ms", "int", "Optional decay window in milliseconds (default 100; 0 requires exact timestamp match; PointCloud / MultiTofPoints / Pose2D / Pose3D / Path / MarkerArray).", false},
-                {"sync_pose_type", "string", "Optional sync pose type: None, pose_2d, or pose_3d (PointCloud / Path / MarkerArray; MultiTofPoints supports pose_3d only).", false},
+                {"decay_ms", "int", "Optional decay window in milliseconds (default 100; 0 requires exact timestamp match; PointCloud / MultiTofPoints / MultiLaser / Pose2D / Pose3D / Path / MarkerArray).", false},
+                {"sync_pose_type", "string", "Optional sync pose type: None, pose_2d, pose_3d, or gyro_odo (PointCloud / MultiLaser / Path / MarkerArray; MultiTofPoints and StereoPoints support pose_3d only).", false},
                 {"sync_pose_topic", "string", "Optional pose topic for map synchronization.", false},
                 {"color_name", "string", "Optional color preset.", false},
                 {"top_color", "string", "Optional tof_id=0 (Top) color preset (MultiTofPoints).", false},
                 {"rear_color", "string", "Optional tof_id=1 (Rear) color preset (MultiTofPoints).", false},
                 {"bottom_color", "string", "Optional tof_id=2 (Bottom) color preset (MultiTofPoints).", false},
+                {"layer_height_step", "number", "Optional vertical spacing in meters between layers (MultiLaser).", false},
                 {"point_size", "number", "Optional point size, arrow scale, or axis length.", false}
             }
         },
@@ -1305,14 +1358,15 @@ void AppController::RegisterBuiltinCommands() {
                 {"name", "string", "Updated display name.", false},
                 {"enabled", "bool", "Enable or disable rendering.", false},
                 {"expanded", "bool", "Expand or collapse sidebar card.", false},
-                {"topic", "string", "Bound data topic (PointCloud / MultiTofPoints / Pose / Path / MarkerArray / LogView / Details / Images).", false},
-                {"decay_ms", "int", "Display decay window in milliseconds (0 requires exact timestamp match; PointCloud / MultiTofPoints / Pose2D / Pose3D / Path / MarkerArray).", false},
-                {"sync_pose_type", "string", "Unique sync pose type (PointCloud / Path / MarkerArray; MultiTofPoints supports pose_3d only).", false},
-                {"sync_pose_topic", "string", "Bound sync pose topic (PointCloud / MultiTofPoints / Path / MarkerArray).", false},
-                {"color_name", "string", "Color preset name (Grid / Axes / PointCloud / Pose / Path / MarkerArray).", false},
+                {"topic", "string", "Bound data topic (PointCloud / MultiTofPoints / MultiLaser / Pose / Path / MarkerArray / LogView / Details / Images).", false},
+                {"decay_ms", "int", "Display decay window in milliseconds (0 requires exact timestamp match; PointCloud / MultiTofPoints / MultiLaser / Pose2D / Pose3D / Path / MarkerArray).", false},
+                {"sync_pose_type", "string", "Unique sync pose type (None, pose_2d, pose_3d, or gyro_odo; MultiTofPoints and StereoPoints support pose_3d only).", false},
+                {"sync_pose_topic", "string", "Bound sync pose topic (PointCloud / MultiTofPoints / MultiLaser / Path / MarkerArray).", false},
+                {"color_name", "string", "Color preset name (Grid / Axes / PointCloud / MultiLaser / Pose / Path / MarkerArray).", false},
                 {"top_color", "string", "Color preset for tof_id=0 (Top) sub-cloud (MultiTofPoints).", false},
                 {"rear_color", "string", "Color preset for tof_id=1 (Rear) sub-cloud (MultiTofPoints).", false},
                 {"bottom_color", "string", "Color preset for tof_id=2 (Bottom) sub-cloud (MultiTofPoints).", false},
+                {"layer_height_step", "number", "Vertical spacing in meters between laser layers (MultiLaser).", false},
                 {"line_width", "number", "Line width in meters (Path / MarkerArray).", false},
                 {"show_orientation", "bool", "Render heading arrows at path waypoints (Path).", false},
                 {"arrow_length", "number", "Heading arrow length in meters (Path).", false},
@@ -1321,7 +1375,7 @@ void AppController::RegisterBuiltinCommands() {
                 {"arrow_head_radius", "number", "Heading arrow head cone radius in meters (Path).", false},
                 {"alpha", "number", "Opacity in [0.05, 1.0] (MarkerArray).", false},
                 {"render_mode", "string", "Render style: fill or wireframe (MarkerArray).", false},
-                {"color_mode", "string", "Color mode: solid/colormap (PointCloud) or rgb/solid/custom (Axes).", false},
+                {"color_mode", "string", "Color mode: solid/colormap (PointCloud), per_layer/uniform (MultiLaser), or rgb/solid/custom (Axes).", false},
                 {"color_channel", "string", "Colormap field channel (PointCloud, e.g. intensity).", false},
                 {"colormap", "string", "Colormap palette: jet, turbo, viridis, plasma, rainbow, grayscale (PointCloud).", false},
                 {"min_value", "number", "Colormap range minimum (PointCloud).", false},

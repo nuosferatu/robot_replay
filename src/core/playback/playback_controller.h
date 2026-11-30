@@ -43,7 +43,9 @@ struct PlaybackState {
     PlaybackStatus status = PlaybackStatus::Stopped;
     bool has_data = false;
     bool loading = false;
+    bool loading_paused = false;
     bool loading_finished = false;
+    std::string async_load_mode = "full_speed";
 
     int64_t start_ts_ms = 0;
     int64_t current_ts_ms = 0;
@@ -72,7 +74,9 @@ struct PlaybackState {
         root.SetField("status", PlaybackStatusToString(status));
         root.SetField("has_data", has_data);
         root.SetField("loading", loading);
+        root.SetField("loading_paused", loading_paused);
         root.SetField("loading_finished", loading_finished);
+        root.SetField("async_load_mode", async_load_mode);
         root.SetField("start_ts_ms", start_ts_ms);
         root.SetField("current_ts_ms", current_ts_ms);
         root.SetField("max_viewed_ts_ms", max_viewed_ts_ms);
@@ -139,6 +143,10 @@ public:
     // 设置单步类型过滤（any 或具体 Topic / 数据类型）
     void SetStepFilter(const std::string& filter);
 
+    // 设置异步增量数据加载模式（全速加载 / 自适应按需加载；支持在播放或暂停期间即时切换生效）
+    void SetAsyncLoadMode(AsyncLoadMode mode);
+    AsyncLoadMode GetAsyncLoadMode() const { return async_load_mode_; }
+
     // 外部时钟周期驱动（wall_dt_ms 为距上次 Tick 的墙钟毫秒间隔）
     void Tick(int64_t wall_dt_ms);
 
@@ -160,6 +168,8 @@ private:
     enum class FeedMode { FollowPlayback, FixedSpeed };
 
     void SyncBoundsFromPipeline();
+    AdaptiveLoadBudget BuildAdaptiveLoadBudget() const;
+    void SyncAdaptiveLoadBudget();
     bool EmitThroughGateUpTo(int64_t target_ts_ms);
     void RefreshSnapshotAt(int64_t ts_ms);
     void TeardownWorkspaceSession();
@@ -193,6 +203,8 @@ private:
     double target_multiplier_ = 1.0;
     bool is_max_speed_ = false;
     double fractional_data_ms_ = 0.0;
+    AsyncLoadMode async_load_mode_ = AsyncLoadMode::FullSpeed;
+    int64_t step_demand_ts_ms_ = 0;
 
     // 低频实际速度统计窗口（每 300ms 分别刷新回放速度与模拟投喂速度）
     int64_t speed_window_wall_ms_ = 0;

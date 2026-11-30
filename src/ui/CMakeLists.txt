@@ -77,6 +77,9 @@ set_source_files_properties(views/AboutWindow.qml
 set_source_files_properties(views/ConfigurationWindow.qml
     PROPERTIES QT_RESOURCE_ALIAS "ConfigurationWindow.qml"
 )
+set_source_files_properties(views/TracksWindow.qml
+    PROPERTIES QT_RESOURCE_ALIAS "TracksWindow.qml"
+)
 set_source_files_properties(views/UnsavedChangesWindow.qml
     PROPERTIES QT_RESOURCE_ALIAS "UnsavedChangesWindow.qml"
 )
@@ -119,6 +122,7 @@ qt_add_qml_module(robot_replay_ui
         views/AboutWindow.qml
         views/SettingsWindow.qml
         views/ConfigurationWindow.qml
+        views/TracksWindow.qml
         views/UnsavedChangesWindow.qml
         views/DirectoryPickerWindow.qml
         views/Main.qml

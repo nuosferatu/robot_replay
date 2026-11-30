@@ -13,6 +13,7 @@
 #include "app/app_view_model.h"
 #include "app/font_loader.h"
 #include "app/platform_window.h"
+#include "app/track_timeline_item.h"
 #include "core/state/app_controller.h"
 #include "core/storage/path_utf8.h"
 #include "render/gl_viewport_item.h"
@@ -89,6 +90,8 @@ int main(int argc, char* argv[]) {
 
     qmlRegisterType<robot_replay::GlViewportItem>(
         "RobotReplay.Render", 1, 0, "GlViewport");
+    qmlRegisterType<robot_replay::TrackTimelineItem>(
+        "RobotReplay.App", 1, 0, "TrackTimelineView");
     qmlRegisterSingletonInstance(
         "RobotReplay.App", 1, 0, "AppViewModel", &view_model);
 

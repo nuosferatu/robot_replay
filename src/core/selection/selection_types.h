@@ -32,8 +32,10 @@ enum class PickableEntityKind {
     // 当前对象级（完整消息级）
     PointCloudObject,
     MultiTofPointsObject,
+    MultiLaserObject,
     Pose2DObject,
     Pose3DObject,
+    GyroOdoObject,
     // 当前元素级（细粒度图元级）
     Point,
     Arrow,
@@ -153,10 +155,14 @@ inline std::string PickableEntityKindToString(PickableEntityKind kind) {
             return "point_cloud";
         case PickableEntityKind::MultiTofPointsObject:
             return "multi_tof_points";
+        case PickableEntityKind::MultiLaserObject:
+            return "multi_laser";
         case PickableEntityKind::Pose2DObject:
             return "pose_2d";
         case PickableEntityKind::Pose3DObject:
             return "pose_3d";
+        case PickableEntityKind::GyroOdoObject:
+            return "gyro_odo";
         case PickableEntityKind::Point:
             return "point";
         case PickableEntityKind::Arrow:
@@ -189,10 +195,14 @@ inline std::string PickableEntityKindDisplayName(PickableEntityKind kind) {
             return "Point Cloud";
         case PickableEntityKind::MultiTofPointsObject:
             return "Multi ToF Points";
+        case PickableEntityKind::MultiLaserObject:
+            return "Multi Laser";
         case PickableEntityKind::Pose2DObject:
             return "Pose 2D";
         case PickableEntityKind::Pose3DObject:
             return "Pose 3D";
+        case PickableEntityKind::GyroOdoObject:
+            return "GyroOdo";
         case PickableEntityKind::Point:
             return "Point";
         case PickableEntityKind::Arrow:

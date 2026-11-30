@@ -6,7 +6,9 @@
 #include <charconv>
 #include <cmath>
 #include <cstring>
+#include <iomanip>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <sstream>
 #include <string_view>
@@ -716,6 +718,649 @@ void PerceptorLogParser::Close() {
     if (file_.is_open()) {
         file_.close();
     }
+}
+
+// -------------------- StereoPointsParser (NAV_binId19) --------------------
+
+namespace {
+
+constexpr size_t BIN10_HEADER_CORRECT_Z_SIZE = 80;
+constexpr size_t BIN10_CORRECT_Z_STRIDE_NO_CLUSTER = 8;
+constexpr size_t BIN10_CORRECT_Z_STRIDE_WITH_CLUSTER = 12;
+constexpr uint16_t STEREO_CLUSTER_ITEM_TYPE = 2;
+constexpr uint16_t STEREO_DISPARITY_ITEM_TYPE = 3;
+constexpr size_t BIN10_HEADER_CLUSTER_SIZE = 4;
+constexpr size_t BIN10_CLUSTER_ENTRY_SIZE = 76;
+constexpr size_t BIN10_HEADER_DISPARITY_SIZE = 12;
+
+bool ParseStereoClusterOptional(const std::vector<uint8_t>& raw,
+                                uint16_t item_version,
+                                StereoPointsPayload& payload) {
+    if (raw.size() < BIN10_HEADER_CLUSTER_SIZE) {
+        return false;
+    }
+    const uint8_t cluster_count = raw[0];
+    const uint8_t detection_cluster_count = raw[1];
+    const uint8_t led_state = raw[2];
+    const uint8_t version = raw[3];
+    if (version != 0 || led_state > 1 || detection_cluster_count > cluster_count ||
+        raw.size() != BIN10_HEADER_CLUSTER_SIZE +
+                          static_cast<size_t>(cluster_count) * BIN10_CLUSTER_ENTRY_SIZE) {
+        return false;
+    }
+
+    StereoClusterInfo info;
+    info.item_version = item_version;
+    info.detection_cluster_count = detection_cluster_count;
+    info.led_on = (led_state != 0);
+    info.version = version;
+    info.clusters.reserve(cluster_count);
+
+    for (size_t i = 0; i < cluster_count; ++i) {
+        const uint8_t* p = raw.data() + BIN10_HEADER_CLUSTER_SIZE + i * BIN10_CLUSTER_ENTRY_SIZE;
+        StereoCluster c;
+        c.classify = p[0];
+        c.object_class = p[1];
+        c.room_class = p[2];
+        const uint8_t corners_valid = p[3];
+        c.begin_index = DecodeLittleEndian<uint16_t>(p + 4);
+        c.point_count = DecodeLittleEndian<uint16_t>(p + 6);
+        if (c.classify >= STEREO_CLASSIFY_COUNT || corners_valid > 1 ||
+            static_cast<size_t>(c.begin_index) + c.point_count > payload.points.size()) {
+            return false;
+        }
+        c.corners_valid = (corners_valid != 0);
+        for (size_t k = 0; k < 4; ++k) {
+            c.detection_box[k] = DecodeLittleEndian<int16_t>(p + 8 + k * 2);
+        }
+        c.confidence = DecodeLittleEndian<float>(p + 16);
+        for (size_t k = 0; k < 4; ++k) {
+            c.pixel_range[k] = DecodeLittleEndian<int16_t>(p + 20 + k * 2);
+        }
+        for (size_t k = 0; k < 4; ++k) {
+            const uint8_t* cp = p + 28 + k * 12;
+            c.corners[k].x = DecodeLittleEndian<float>(cp + 0);
+            c.corners[k].y = DecodeLittleEndian<float>(cp + 4);
+            c.corners[k].z = DecodeLittleEndian<float>(cp + 8);
+            c.corners[k].intensity = 1.0f;
+        }
+        info.clusters.push_back(c);
+    }
+
+    // 与 base_tools_2 parse_tof_clusters 保持一致：按 cluster 范围更新点分类
+    for (const auto& c : info.clusters) {
+        for (size_t idx = c.begin_index;
+             idx < static_cast<size_t>(c.begin_index) + c.point_count; ++idx) {
+            payload.points[idx].classify = c.classify;
+        }
+    }
+    payload.cluster_info = std::move(info);
+    return true;
+}
+
+bool ParseStereoDisparityOptional(const std::vector<uint8_t>& raw,
+                                  uint16_t item_version,
+                                  const std::string& source_path,
+                                  uint64_t disparity_data_offset,
+                                  StereoPointsPayload& payload) {
+    if (raw.size() < BIN10_HEADER_DISPARITY_SIZE) {
+        return false;
+    }
+    const int16_t width = DecodeLittleEndian<int16_t>(raw.data() + 0);
+    const int16_t height = DecodeLittleEndian<int16_t>(raw.data() + 2);
+    const int16_t h_off = DecodeLittleEndian<int16_t>(raw.data() + 4);
+    const int16_t v_off = DecodeLittleEndian<int16_t>(raw.data() + 6);
+    const int32_t data_size = DecodeLittleEndian<int32_t>(raw.data() + 8);
+    if (width <= 0 || height <= 0 || data_size < 0 ||
+        static_cast<uint64_t>(width) * static_cast<uint64_t>(height) * sizeof(float) !=
+            static_cast<uint64_t>(data_size) ||
+        raw.size() - BIN10_HEADER_DISPARITY_SIZE != static_cast<size_t>(data_size)) {
+        return false;
+    }
+
+    StereoDisparityMeta meta;
+    meta.item_version = item_version;
+    meta.width = width;
+    meta.height = height;
+    meta.horizontal_offset = h_off;
+    meta.vertical_offset = v_off;
+    meta.source_path = source_path;
+    meta.source_offset = disparity_data_offset;
+    payload.disparity_info = std::move(meta);
+    return true;
+}
+
+}  // namespace
+
+bool StereoPointsParser::CanParse(const std::filesystem::path& file_path) const {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file_path, ec)) {
+        return false;
+    }
+    const std::string name = PathToUtf8(file_path.filename());
+    return name.starts_with("NAV_binId19");
+}
+
+bool StereoPointsParser::Open(const std::filesystem::path& file_path) {
+    Close();
+    file_.open(file_path, std::ios::binary | std::ios::ate);
+    if (!file_.is_open()) {
+        return false;
+    }
+    file_size_ = static_cast<std::streamoff>(file_.tellg());
+    pos_ = 0;
+    file_.seekg(0, std::ios::beg);
+
+    std::error_code ec;
+    const auto abs_path = std::filesystem::absolute(file_path, ec);
+    source_path_ = PathToUtf8(ec ? file_path : abs_path);
+    return true;
+}
+
+bool StereoPointsParser::ReadNextBatch(size_t max_records, std::vector<DataRecord>& out_records) {
+    if (!file_.is_open() || pos_ >= file_size_) {
+        return false;
+    }
+
+    size_t read_count = 0;
+    while (read_count < max_records && file_size_ - pos_ >= static_cast<std::streamoff>(sizeof(uint32_t))) {
+        file_.clear();
+        file_.seekg(pos_, std::ios::beg);
+
+        std::array<uint8_t, 4> magic_buf{};
+        if (!file_.read(reinterpret_cast<char*>(magic_buf.data()), 4)) {
+            pos_ = file_size_;
+            break;
+        }
+        const uint32_t magic = DecodeLittleEndian<uint32_t>(magic_buf.data());
+
+        if (magic == BIN10_TYPE_TOF_WITH_CORRECT_Z &&
+            file_size_ - pos_ >= static_cast<std::streamoff>(BIN10_HEADER_CORRECT_Z_SIZE)) {
+            file_.seekg(pos_, std::ios::beg);
+            std::array<uint8_t, BIN10_HEADER_CORRECT_Z_SIZE> hdr{};
+            if (!file_.read(reinterpret_cast<char*>(hdr.data()),
+                            static_cast<std::streamsize>(hdr.size()))) {
+                pos_ = file_size_;
+                break;
+            }
+
+            const uint32_t ts_ms = DecodeLittleEndian<uint32_t>(hdr.data() + 4);
+            const int32_t robot_x = DecodeLittleEndian<int32_t>(hdr.data() + 8);
+            const int32_t robot_y = DecodeLittleEndian<int32_t>(hdr.data() + 12);
+            const double robot_theta = DecodeLittleEndian<double>(hdr.data() + 16);
+            const int32_t odo_x = DecodeLittleEndian<int32_t>(hdr.data() + 24);
+            const int32_t odo_y = DecodeLittleEndian<int32_t>(hdr.data() + 28);
+            const double odo_theta = DecodeLittleEndian<double>(hdr.data() + 32);
+            const float yaw_speed = DecodeLittleEndian<float>(hdr.data() + 40);
+
+            std::array<uint16_t, STEREO_CLASSIFY_COUNT> counts{};
+            for (size_t i = 0; i < 8; ++i) {
+                counts[i] = DecodeLittleEndian<uint16_t>(hdr.data() + 44 + i * 2);
+            }
+            const uint8_t sub_ver = hdr[74];
+            const uint8_t point_stride = hdr[75];
+            const int32_t point_count = DecodeLittleEndian<int32_t>(hdr.data() + 76);
+
+            bool valid_header =
+                (sub_ver == 5 || sub_ver == 6) &&
+                (point_stride == BIN10_CORRECT_Z_STRIDE_NO_CLUSTER ||
+                 point_stride == BIN10_CORRECT_Z_STRIDE_WITH_CLUSTER) &&
+                point_count >= 0;
+            if (valid_header) {
+                const size_t extra = (sub_ver == 5) ? 2 : 3;
+                for (size_t i = 0; i < extra; ++i) {
+                    counts[8 + i] = DecodeLittleEndian<uint16_t>(hdr.data() + 60 + i * 2);
+                }
+                const uint32_t sum_counts =
+                    std::accumulate(counts.begin(), counts.end(), uint32_t{0});
+                const std::streamoff payload_bytes =
+                    static_cast<std::streamoff>(point_count) * point_stride;
+                valid_header =
+                    (sum_counts == static_cast<uint32_t>(point_count)) &&
+                    (payload_bytes <=
+                     file_size_ - pos_ - static_cast<std::streamoff>(BIN10_HEADER_CORRECT_Z_SIZE));
+            }
+
+            if (!valid_header) {
+                pos_ += 1;
+                continue;
+            }
+
+            const size_t raw_bytes = static_cast<size_t>(point_count) * point_stride;
+            scratch_bytes_.resize(raw_bytes);
+            if (raw_bytes > 0 &&
+                !file_.read(reinterpret_cast<char*>(scratch_bytes_.data()),
+                            static_cast<std::streamsize>(raw_bytes))) {
+                pos_ = file_size_;
+                break;
+            }
+
+            auto payload = std::make_shared<StereoPointsPayload>();
+            payload->slam_pose_x = static_cast<double>(robot_x) / 1000.0;
+            payload->slam_pose_y = static_cast<double>(robot_y) / 1000.0;
+            payload->slam_pose_yaw_rad = robot_theta;
+            payload->odom_pose_x = static_cast<double>(odo_x) / 1000.0;
+            payload->odom_pose_y = static_cast<double>(odo_y) / 1000.0;
+            payload->odom_pose_yaw_rad = odo_theta;
+            payload->yaw_speed = yaw_speed;
+            payload->sub_version = sub_ver;
+            payload->point_size = point_stride;
+            payload->classify_counts = counts;
+            payload->points.resize(static_cast<size_t>(point_count));
+
+            size_t classify = 0;
+            uint32_t class_end = counts[0];
+            for (size_t idx = 0; idx < static_cast<size_t>(point_count); ++idx) {
+                while (idx >= class_end && classify + 1 < counts.size()) {
+                    class_end += counts[++classify];
+                }
+                const uint8_t* p = scratch_bytes_.data() + idx * point_stride;
+                auto& dst = payload->points[idx];
+                dst.x = static_cast<float>(DecodeLittleEndian<int16_t>(p + 0)) / 1000.0f;
+                dst.y = static_cast<float>(DecodeLittleEndian<int16_t>(p + 2)) / 1000.0f;
+                dst.z = static_cast<float>(DecodeLittleEndian<int16_t>(p + 4)) / 1000.0f;
+                dst.correct_z = static_cast<float>(DecodeLittleEndian<int16_t>(p + 6)) / 1000.0f;
+                dst.classify = static_cast<uint8_t>(classify);
+                dst.cluster_id =
+                    (point_stride >= BIN10_CORRECT_Z_STRIDE_WITH_CLUSTER)
+                        ? static_cast<int32_t>(DecodeLittleEndian<uint16_t>(p + 8))
+                        : -1;
+            }
+
+            pos_ += static_cast<std::streamoff>(BIN10_HEADER_CORRECT_Z_SIZE) +
+                    static_cast<std::streamoff>(raw_bytes);
+
+            // 挂载紧随其后的同时间戳 OptionalItem（Cluster / Disparity），跳过其余辅助类型
+            while (file_size_ - pos_ >= static_cast<std::streamoff>(BIN10_HEADER_OPTIONAL_ITEM_SIZE)) {
+                file_.clear();
+                file_.seekg(pos_, std::ios::beg);
+                std::array<uint8_t, BIN10_HEADER_OPTIONAL_ITEM_SIZE> opt_hdr{};
+                if (!file_.read(reinterpret_cast<char*>(opt_hdr.data()),
+                                static_cast<std::streamsize>(opt_hdr.size()))) {
+                    break;
+                }
+                const uint32_t opt_magic = DecodeLittleEndian<uint32_t>(opt_hdr.data() + 0);
+                if (opt_magic != BIN10_TYPE_OPTIONAL_ITEM) {
+                    break;
+                }
+                const uint32_t opt_ts = DecodeLittleEndian<uint32_t>(opt_hdr.data() + 4);
+                const uint16_t item_type = DecodeLittleEndian<uint16_t>(opt_hdr.data() + 8);
+                const uint16_t item_ver = DecodeLittleEndian<uint16_t>(opt_hdr.data() + 10);
+                const uint32_t data_len = DecodeLittleEndian<uint32_t>(opt_hdr.data() + 12);
+                const std::streamoff total_opt =
+                    static_cast<std::streamoff>(BIN10_HEADER_OPTIONAL_ITEM_SIZE) +
+                    static_cast<std::streamoff>(data_len);
+                if (total_opt > file_size_ - pos_) {
+                    break;
+                }
+                if (std::abs(static_cast<int64_t>(opt_ts) - static_cast<int64_t>(ts_ms)) > 1) {
+                    break;
+                }
+
+                if (item_type == STEREO_CLUSTER_ITEM_TYPE ||
+                    item_type == STEREO_DISPARITY_ITEM_TYPE) {
+                    scratch_bytes_.resize(data_len);
+                    if (data_len == 0 ||
+                        file_.read(reinterpret_cast<char*>(scratch_bytes_.data()),
+                                   static_cast<std::streamsize>(data_len))) {
+                        if (item_type == STEREO_CLUSTER_ITEM_TYPE) {
+                            ParseStereoClusterOptional(scratch_bytes_, item_ver, *payload);
+                        } else {
+                            const uint64_t disp_offset =
+                                static_cast<uint64_t>(pos_) + BIN10_HEADER_OPTIONAL_ITEM_SIZE +
+                                BIN10_HEADER_DISPARITY_SIZE;
+                            ParseStereoDisparityOptional(
+                                scratch_bytes_, item_ver, source_path_, disp_offset, *payload);
+                        }
+                    }
+                }
+                pos_ += total_opt;
+            }
+
+            DataRecord rec;
+            rec.topic = topic_;
+            rec.data_type = DataType::StereoPoints;
+            rec.data_ts_ms = static_cast<int64_t>(ts_ms);
+            rec.arrival_ts_ms = static_cast<int64_t>(ts_ms);
+            rec.payload = std::move(payload);
+
+            out_records.push_back(std::move(rec));
+            ++read_count;
+            continue;
+        }
+
+        // 跳过孤立的 OptionalItem 或其他 Bin10 记录；若魔数不合法则按单字节重同步
+        file_.clear();
+        file_.seekg(pos_, std::ios::beg);
+        if (SkipOtherBin10Record(file_, magic)) {
+            const std::streamoff next_pos = static_cast<std::streamoff>(file_.tellg());
+            if (next_pos > pos_ && next_pos <= file_size_) {
+                pos_ = next_pos;
+                continue;
+            }
+        }
+        pos_ += 1;
+    }
+
+    return read_count > 0;
+}
+
+void StereoPointsParser::Close() {
+    if (file_.is_open()) {
+        file_.close();
+    }
+    file_size_ = 0;
+    pos_ = 0;
+    source_path_.clear();
+    scratch_bytes_.clear();
+}
+
+// -------------------- RrldrFprintfParser (RRLDR_fprintf) --------------------
+
+namespace {
+
+void SplitLaserValue(int laser_version,
+                     uint16_t raw_value,
+                     uint16_t& out_intensity,
+                     uint16_t& out_flag) {
+    if (laser_version == 1) {
+        constexpr uint16_t LASER_FLAG_VALID_CONFIDENCE = 0x8000U;
+        out_intensity = (raw_value & LASER_FLAG_VALID_CONFIDENCE) != 0 ? 1U : 0U;
+        out_flag = static_cast<uint16_t>(raw_value & static_cast<uint16_t>(~LASER_FLAG_VALID_CONFIDENCE));
+    } else {
+        out_intensity = static_cast<uint16_t>(raw_value & 0x0FFFU);
+        out_flag = static_cast<uint16_t>(raw_value >> 12);
+    }
+}
+
+bool ParseMouseLine(std::istringstream& iss, GyroOdoMouse& out_mouse) {
+    if (!(iss >> out_mouse.x >> out_mouse.y)) {
+        return false;
+    }
+    uint32_t image_quality = 0;
+    uint32_t shutter = 0;
+    uint32_t lt_src = 0;
+    uint32_t init_ok = 0;
+    uint32_t frame_avg = 0;
+    uint32_t qrd = 0;
+    uint32_t dirty = 0;
+    int32_t valid_cnt = 0;
+    if (iss >> image_quality >> shutter >> lt_src >> init_ok >> frame_avg >> qrd >> dirty >> valid_cnt) {
+        out_mouse.image_quality = static_cast<uint16_t>(image_quality);
+        out_mouse.shutter = static_cast<uint8_t>(shutter);
+        out_mouse.lt_src = static_cast<uint8_t>(lt_src);
+        out_mouse.init_ok = static_cast<uint8_t>(init_ok);
+        out_mouse.frame_avg = static_cast<uint8_t>(frame_avg);
+        out_mouse.qrd = static_cast<uint8_t>(qrd);
+        out_mouse.dirty = static_cast<uint8_t>(dirty);
+        out_mouse.mouse_valid_cnt = valid_cnt;
+    }
+    return true;
+}
+
+bool ParseGyroOdoLine(std::istringstream& iss, GyroOdoPayload& dest) {
+    if (!(iss >> dest.pose.x >> dest.pose.y >> dest.pose.yaw_rad >>
+          dest.odo_gyro_pose.x >> dest.odo_gyro_pose.y >> dest.odo_gyro_pose.yaw_rad >>
+          dest.revised_pose.x >> dest.revised_pose.y >> dest.revised_pose.yaw_rad >>
+          dest.acceleration.x >> dest.acceleration.y >> dest.acceleration.z >>
+          dest.euler.x >> dest.euler.y >> dest.euler.z >>
+          dest.angular_vel.x >> dest.angular_vel.y >> dest.angular_vel.z >>
+          dest.actual_v >> dest.actual_w >>
+          dest.desired_v >> dest.desired_w >>
+          dest.wheel_left >> dest.wheel_right)) {
+        return false;
+    }
+
+    uint64_t mcu_ts = 0;
+    double cur_l = 0.0;
+    double cur_r = 0.0;
+    if (iss >> mcu_ts >> cur_l >> cur_r) {
+        dest.mcu_timestamp = mcu_ts;
+        dest.current_left = cur_l;
+        dest.current_right = cur_r;
+    }
+    return true;
+}
+
+std::string FormatFixed3(double val) {
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(3) << val;
+    return oss.str();
+}
+
+}  // namespace
+
+bool RrldrFprintfParser::CanParse(const std::filesystem::path& file_path) const {
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file_path, ec)) {
+        return false;
+    }
+    const std::string name = PathToUtf8(file_path.filename());
+    return name.starts_with("RRLDR_fprintf");
+}
+
+bool RrldrFprintfParser::Open(const std::filesystem::path& file_path) {
+    Close();
+    file_.open(file_path);
+    if (!file_.is_open()) {
+        return false;
+    }
+
+    // 预扫描前 20 行检测 laserVersion（与 base_tools_2 RegularLogParser 一致）
+    constexpr int MAX_HEADLINES = 20;
+    std::string line;
+    for (int i = 0; i < MAX_HEADLINES && std::getline(file_, line); ++i) {
+        std::istringstream iss(line);
+        std::string token;
+        while (iss >> token) {
+            if (token == "laserVersion") {
+                int ver = 0;
+                if (iss >> ver) {
+                    laser_version_ = ver;
+                }
+                break;
+            }
+        }
+    }
+    file_.clear();
+    file_.seekg(0, std::ios::beg);
+    return true;
+}
+
+bool RrldrFprintfParser::ReadNextBatch(size_t max_records, std::vector<DataRecord>& out_records) {
+    if (!file_.is_open()) {
+        return false;
+    }
+
+    size_t read_count = 0;
+    std::string line;
+    while (read_count < max_records && std::getline(file_, line)) {
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        size_t first_non_ws = 0;
+        while (first_non_ws < line.size() &&
+               std::isspace(static_cast<unsigned char>(line[first_non_ws])) != 0) {
+            ++first_non_ws;
+        }
+        if (first_non_ws == line.size() || line[first_non_ws] == '#') {
+            continue;
+        }
+
+        std::istringstream iss(line);
+        double ts_raw = 0.0;
+        std::string iface;
+        if (!(iss >> ts_raw >> iface) || !std::isfinite(ts_raw) || ts_raw < 0.0) {
+            continue;
+        }
+        const int64_t ts_ms = static_cast<int64_t>(std::llround(ts_raw));
+
+        if (iface == "mouse") {
+            GyroOdoMouse mouse;
+            if (ParseMouseLine(iss, mouse)) {
+                prev_mouse_ = mouse;
+                prev_mouse_ts_ms_ = ts_ms;
+            }
+            continue;
+        }
+
+        if (iface == "gyroOdo") {
+            auto payload = std::make_shared<GyroOdoPayload>();
+            if (!ParseGyroOdoLine(iss, *payload)) {
+                continue;
+            }
+            if (prev_mouse_.has_value() && std::abs(ts_ms - prev_mouse_ts_ms_) <= 0) {
+                payload->mouse = prev_mouse_;
+            }
+
+            DataRecord rec;
+            rec.topic = gyro_odo_topic_;
+            rec.data_type = DataType::GyroOdo;
+            rec.data_ts_ms = ts_ms;
+            rec.arrival_ts_ms = ts_ms;
+            rec.payload = std::move(payload);
+
+            out_records.push_back(std::move(rec));
+            ++read_count;
+            continue;
+        }
+
+        if (iface == "slamLaserMulti") {
+            pending_multi_laser_ = PendingMultiLaser{};
+            uint32_t id = 0;
+            int64_t laser_count = 0;
+            if (!(iss >> id >> laser_count) || laser_count < 0 || laser_count > 256) {
+                continue;
+            }
+            std::vector<std::pair<float, float>> ranges;
+            ranges.reserve(static_cast<size_t>(laser_count));
+            bool ok = true;
+            for (int64_t i = 0; i < laser_count; ++i) {
+                float z_min = 0.0f;
+                float z_max = 0.0f;
+                if (!(iss >> z_min >> z_max)) {
+                    ok = false;
+                    break;
+                }
+                ranges.emplace_back(z_min, z_max);
+            }
+            if (!ok) {
+                continue;
+            }
+
+            pending_multi_laser_.id = id;
+            pending_multi_laser_.timestamp_ms = ts_ms;
+            pending_multi_laser_.laser_count = static_cast<uint32_t>(laser_count);
+            pending_multi_laser_.has_header = true;
+            pending_multi_laser_.scans.clear();
+
+            auto details = std::make_shared<DetailsPayload>();
+            details->entries.emplace_back("ID", std::to_string(id));
+            details->entries.emplace_back("Laser Count", std::to_string(laser_count));
+            for (size_t i = 0; i < ranges.size(); ++i) {
+                details->entries.emplace_back(
+                    "slamLaser" + std::to_string(i),
+                    "[" + FormatFixed3(ranges[i].first) + ", " + FormatFixed3(ranges[i].second) + "] m"
+                );
+            }
+
+            DataRecord rec;
+            rec.topic = multi_laser_info_topic_;
+            rec.data_type = DataType::Details;
+            rec.data_ts_ms = ts_ms;
+            rec.arrival_ts_ms = ts_ms;
+            rec.payload = std::move(details);
+
+            out_records.push_back(std::move(rec));
+            ++read_count;
+            continue;
+        }
+
+        constexpr std::string_view LAYER_PREFIX = "slamLaser";
+        if (iface.size() > LAYER_PREFIX.size() &&
+            iface.compare(0, LAYER_PREFIX.size(), LAYER_PREFIX) == 0) {
+            uint32_t layer_index = 0;
+            const char* begin = iface.data() + LAYER_PREFIX.size();
+            const char* end = iface.data() + iface.size();
+            const auto parse_res = std::from_chars(begin, end, layer_index);
+            if (parse_res.ec != std::errc{} || parse_res.ptr != end) {
+                continue;
+            }
+
+            if (layer_index == 0 && !pending_multi_laser_.has_header) {
+                pending_multi_laser_ = PendingMultiLaser{};
+                pending_multi_laser_.timestamp_ms = ts_ms;
+            }
+            if (layer_index >= pending_multi_laser_.laser_count ||
+                layer_index != pending_multi_laser_.scans.size() ||
+                std::abs(ts_ms - pending_multi_laser_.timestamp_ms) > 1) {
+                pending_multi_laser_ = PendingMultiLaser{};
+                continue;
+            }
+
+            uint32_t id = 0;
+            float max_range = 0.0f;
+            size_t beam_count = 0;
+            if (!(iss >> id >> max_range >> beam_count) || beam_count > 1000000) {
+                pending_multi_laser_ = PendingMultiLaser{};
+                continue;
+            }
+            if ((pending_multi_laser_.has_header || layer_index != 0) &&
+                pending_multi_laser_.id != id) {
+                pending_multi_laser_ = PendingMultiLaser{};
+                continue;
+            }
+            pending_multi_laser_.id = id;
+            pending_multi_laser_.max_range = max_range;
+
+            MultiLaserPayload::Scan scan;
+            scan.resize(beam_count);
+            bool beams_ok = true;
+            for (size_t i = 0; i < beam_count; ++i) {
+                uint16_t raw_val = 0;
+                if (!(iss >> scan[i].theta >> scan[i].rho >> raw_val)) {
+                    beams_ok = false;
+                    break;
+                }
+                SplitLaserValue(laser_version_, raw_val, scan[i].intensity, scan[i].flag);
+            }
+            if (!beams_ok) {
+                pending_multi_laser_ = PendingMultiLaser{};
+                continue;
+            }
+
+            pending_multi_laser_.scans.push_back(std::move(scan));
+            if (pending_multi_laser_.scans.size() == pending_multi_laser_.laser_count) {
+                auto payload = std::make_shared<MultiLaserPayload>();
+                payload->id = pending_multi_laser_.id;
+                payload->max_range = pending_multi_laser_.max_range;
+                payload->scans = std::move(pending_multi_laser_.scans);
+                pending_multi_laser_ = PendingMultiLaser{};
+
+                DataRecord rec;
+                rec.topic = multi_laser_topic_;
+                rec.data_type = DataType::MultiLaser;
+                rec.data_ts_ms = ts_ms;
+                rec.arrival_ts_ms = ts_ms;
+                rec.payload = std::move(payload);
+
+                out_records.push_back(std::move(rec));
+                ++read_count;
+            }
+        }
+    }
+
+    return read_count > 0;
+}
+
+void RrldrFprintfParser::Close() {
+    if (file_.is_open()) {
+        file_.close();
+    }
+    laser_version_ = 0;
+    pending_multi_laser_ = PendingMultiLaser{};
+    prev_mouse_.reset();
+    prev_mouse_ts_ms_ = 0;
 }
 
 }  // namespace robot_replay

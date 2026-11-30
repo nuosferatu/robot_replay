@@ -41,17 +41,31 @@ bool DualBufferLoader::Start(const std::filesystem::path& directory,
         return false;
     }
 
+    AsyncLoadMode initial_mode = AsyncLoadMode::FullSpeed;
+    bool initial_unlimited = true;
+    int64_t initial_target = 0;
+    {
+        std::lock_guard<std::mutex> lock(budget_mutex_);
+        initial_mode = budget_.mode;
+        initial_unlimited = (budget_.mode == AsyncLoadMode::FullSpeed) || budget_.unlimited;
+        initial_target = budget_.has_target ? budget_.target_watermark_ts_ms : 0;
+    }
+
     {
         std::lock_guard<std::mutex> lock(stats_mutex_);
         stats_ = BufferStats{};
         stats_.running = true;
         stats_.finished = false;
+        stats_.adaptive_paused = false;
+        stats_.load_mode = AsyncLoadModeToString(initial_mode);
+        stats_.adaptive_target_ts_ms = initial_unlimited ? 0 : initial_target;
         stats_.active_directory = directory.string();
     }
 
     stop_requested_.store(false);
     running_.store(true);
     finished_.store(false);
+    adaptive_paused_.store(false);
 
     worker_ = std::thread(
         &DualBufferLoader::WorkerLoop,
@@ -63,13 +77,34 @@ bool DualBufferLoader::Start(const std::filesystem::path& directory,
     return true;
 }
 
+void DualBufferLoader::UpdateAdaptiveBudget(const AdaptiveLoadBudget& budget) {
+    {
+        std::lock_guard<std::mutex> lock(budget_mutex_);
+        budget_ = budget;
+    }
+    {
+        std::lock_guard<std::mutex> lock(stats_mutex_);
+        stats_.load_mode = AsyncLoadModeToString(budget.mode);
+        stats_.adaptive_target_ts_ms =
+            (budget.mode == AsyncLoadMode::FullSpeed || budget.unlimited || !budget.has_target)
+                ? 0
+                : budget.target_watermark_ts_ms;
+    }
+    budget_cv_.notify_all();
+}
+
 void DualBufferLoader::StopAndReset() {
-    stop_requested_.store(true);
+    {
+        std::lock_guard<std::mutex> lock(budget_mutex_);
+        stop_requested_.store(true);
+    }
+    budget_cv_.notify_all();
     if (worker_.joinable()) {
         worker_.join();
     }
     running_.store(false);
     finished_.store(false);
+    adaptive_paused_.store(false);
 
     std::lock_guard<std::mutex> lock(stats_mutex_);
     stats_ = BufferStats{};
@@ -164,9 +199,61 @@ void DualBufferLoader::WorkerLoop(std::filesystem::path directory,
     };
 
     // 预读所有源的首批记录，获取每个文件的初始时间前沿
+    bool has_first_ts = false;
+    int64_t first_ts_ms = std::numeric_limits<int64_t>::max();
     for (auto& src : sources) {
         refill_source(src);
+        if (!src.pending.empty()) {
+            has_first_ts = true;
+            first_ts_ms = std::min(first_ts_ms, src.min_pending_ts_ms);
+        }
     }
+
+    bool has_committed_watermark = false;
+    int64_t committed_watermark_ts = 0;
+    bool in_load_burst = true;
+
+    // 迟滞双水位自适应评估（调用前必须持有 budget_mutex_）：
+    // 返回 {should_pause, effective_target_ts_ms}
+    auto evaluate_adaptive_state_locked = [&]() -> std::pair<bool, int64_t> {
+        if (stop_requested_.load() ||
+            budget_.mode == AsyncLoadMode::FullSpeed ||
+            budget_.unlimited) {
+            in_load_burst = true;
+            return {false, std::numeric_limits<int64_t>::max()};
+        }
+
+        if (!has_committed_watermark) {
+            in_load_burst = true;
+            if (has_first_ts) {
+                return {false, first_ts_ms + std::max<int64_t>(1000, budget_.initial_lookahead_ms)};
+            }
+            return {false, std::numeric_limits<int64_t>::max()};
+        }
+
+        int64_t effective_resume_ts = budget_.resume_watermark_ts_ms;
+        int64_t effective_target_ts = budget_.target_watermark_ts_ms;
+        if (!budget_.has_target) {
+            const int64_t init_high = std::max<int64_t>(1000, budget_.initial_lookahead_ms);
+            const int64_t init_low = std::max<int64_t>(500, init_high / 2);
+            effective_resume_ts = first_ts_ms + init_low;
+            effective_target_ts = first_ts_ms + init_high;
+        }
+
+        if (in_load_burst) {
+            if (committed_watermark_ts >= effective_target_ts) {
+                in_load_burst = false;
+                return {true, effective_target_ts};
+            }
+            return {false, effective_target_ts};
+        }
+
+        if (committed_watermark_ts < effective_resume_ts) {
+            in_load_burst = true;
+            return {false, effective_target_ts};
+        }
+        return {true, effective_target_ts};
+    };
 
     auto compute_slowest_active_ts = [&]() -> std::pair<bool, int64_t> {
         bool has_active = false;
@@ -229,6 +316,12 @@ void DualBufferLoader::WorkerLoop(std::filesystem::path directory,
 
         const size_t committed_count = ready_batch.size();
         staging_queue_.PushSortedBatch(std::move(ready_batch), watermark_ts);
+        if (!has_committed_watermark) {
+            has_committed_watermark = true;
+            committed_watermark_ts = watermark_ts;
+        } else {
+            committed_watermark_ts = std::max(committed_watermark_ts, watermark_ts);
+        }
 
         BufferStats snapshot_stats;
         {
@@ -240,6 +333,7 @@ void DualBufferLoader::WorkerLoop(std::filesystem::path directory,
             if (final_flush) {
                 stats_.running = false;
                 stats_.finished = true;
+                stats_.adaptive_paused = false;
             }
             snapshot_stats = stats_;
         }
@@ -251,6 +345,52 @@ void DualBufferLoader::WorkerLoop(std::filesystem::path directory,
 
     // 2. 主循环：每步优先从当前时间戳最落后的文件拉取记录进入前台窗口，保证多文件齐头并进
     while (!stop_requested_.load()) {
+        // 自适应背压闸门：当已提交安全水位达到高水位时休眠，待降至低水位、切换全速模式或 Stop 时唤醒
+        int64_t adaptive_target_ts = std::numeric_limits<int64_t>::max();
+        bool adaptive_active = false;
+        {
+            std::unique_lock<std::mutex> lock(budget_mutex_);
+            auto eval = evaluate_adaptive_state_locked();
+            if (eval.first) {
+                const AsyncLoadMode paused_mode = budget_.mode;
+                const int64_t paused_target = eval.second;
+                adaptive_paused_.store(true);
+                lock.unlock();
+                {
+                    std::lock_guard<std::mutex> s_lock(stats_mutex_);
+                    stats_.adaptive_paused = true;
+                    stats_.load_mode = AsyncLoadModeToString(paused_mode);
+                    stats_.adaptive_target_ts_ms = paused_target;
+                }
+                lock.lock();
+                budget_cv_.wait(lock, [&]() {
+                    eval = evaluate_adaptive_state_locked();
+                    return !eval.first;
+                });
+                adaptive_paused_.store(false);
+                const AsyncLoadMode resumed_mode = budget_.mode;
+                const int64_t resumed_target = eval.second;
+                const bool is_unlim =
+                    (resumed_mode == AsyncLoadMode::FullSpeed) || budget_.unlimited;
+                lock.unlock();
+                {
+                    std::lock_guard<std::mutex> s_lock(stats_mutex_);
+                    stats_.adaptive_paused = false;
+                    stats_.load_mode = AsyncLoadModeToString(resumed_mode);
+                    stats_.adaptive_target_ts_ms = is_unlim ? 0 : resumed_target;
+                }
+                adaptive_active = !is_unlim;
+                adaptive_target_ts = resumed_target;
+            } else {
+                adaptive_active =
+                    (budget_.mode == AsyncLoadMode::Adaptive) && !budget_.unlimited;
+                adaptive_target_ts = eval.second;
+            }
+        }
+        if (stop_requested_.load()) {
+            break;
+        }
+
         size_t best_idx = sources.size();
         int64_t best_ts = std::numeric_limits<int64_t>::max();
         for (size_t i = 0; i < sources.size(); ++i) {
@@ -295,6 +435,14 @@ void DualBufferLoader::WorkerLoop(std::filesystem::path directory,
                 // 等待最慢文件追赶时不空转休眠
                 continue;
             }
+        } else if (adaptive_active && !front_window.empty() &&
+                   adaptive_target_ts < std::numeric_limits<int64_t>::max()) {
+            // 自适应模式下，若所有活跃文件的下一待读时间戳均已推进至目标高水位（或全部读完），
+            // 即使前台窗口尚未攒满，也立即提交安全前缀，避免低频日志卡在窗口内无法及时进入休眠
+            const auto [has_active, slowest_active_ts] = compute_slowest_active_ts();
+            if (!has_active || slowest_active_ts >= adaptive_target_ts) {
+                commit_slice(front_window.size(), false);
+            }
         }
 
         if (config_.throttle_delay_ms > 0) {
@@ -312,6 +460,7 @@ void DualBufferLoader::WorkerLoop(std::filesystem::path directory,
                 std::lock_guard<std::mutex> lock(stats_mutex_);
                 stats_.running = false;
                 stats_.finished = true;
+                stats_.adaptive_paused = false;
                 final_stats = stats_;
             }
             if (on_progress) {
@@ -322,6 +471,7 @@ void DualBufferLoader::WorkerLoop(std::filesystem::path directory,
         finished_.store(true);
     }
 
+    adaptive_paused_.store(false);
     for (auto& src : sources) {
         src.parser->Close();
     }

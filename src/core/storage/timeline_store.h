@@ -184,6 +184,18 @@ public:
     std::vector<std::string> ListTopicsByType(DataType type) const;
     std::vector<std::string> ListCompatibleSyncTopics(DataType source_type) const;
 
+    // 列出指定轨道已入库的去重升序时间戳列表（供单元测试与调试观测）
+    std::vector<int64_t> ListUniqueTimestamps(DataType data_type,
+                                              const std::string& topic) const;
+
+    // 将指定轨道在快照仓库中的时间戳投影到 [0, pixel_bins - 1] 像素占用数组（仅置 1，不清除已有标记）
+    void MarkOccupiedPixels(DataType data_type,
+                            const std::string& topic,
+                            int64_t start_ts_ms,
+                            int64_t end_ts_ms,
+                            int pixel_bins,
+                            std::vector<uint8_t>& occupied) const;
+
     JsonValue SummaryToJson() const;
 
     // 快速估算当前仓库总内存（O(1)，供状态栏低开销读取）
@@ -199,6 +211,7 @@ private:
     struct TopicBucket {
         TopicDescriptor desc;
         std::vector<DataRecord> records;    // 按 data_ts_ms 升序存储（允许同毫秒多条；全库唯一载荷存储）
+        std::vector<int64_t> unique_timestamps;  // 严格升序去重时间戳索引，供 Tracks 时间轴高速投影
         // 仅用于 TextLog 轨道的轻量下标索引（只存主数组下标，不复制任何日志载荷）：
         // - tagged_indices 记录全部带非空 tag 的日志下标（供 "Tagged" 过滤器零拷贝二分查询）
         // - tag_indices 按原始 tag 分组记录下标（供单 tag 过滤器零拷贝二分查询）

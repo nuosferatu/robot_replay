@@ -20,8 +20,11 @@ enum class DataType {
     Unknown,
     PointCloud3D,
     MultiTofPoints,
+    StereoPoints,
+    MultiLaser,
     Pose2D,
     Pose3D,
+    GyroOdo,
     TextLog,
     Details,
     Images,
@@ -35,10 +38,16 @@ inline std::string DataTypeToString(DataType type) {
             return "point_cloud_3d";
         case DataType::MultiTofPoints:
             return "multi_tof_points";
+        case DataType::StereoPoints:
+            return "stereo_points";
+        case DataType::MultiLaser:
+            return "multi_laser";
         case DataType::Pose2D:
             return "pose_2d";
         case DataType::Pose3D:
             return "pose_3d";
+        case DataType::GyroOdo:
+            return "gyro_odo";
         case DataType::TextLog:
             return "text_log";
         case DataType::Details:
@@ -64,12 +73,24 @@ inline bool TryParseDataType(const std::string& text, DataType& out_type) {
         out_type = DataType::MultiTofPoints;
         return true;
     }
+    if (text == "stereo_points") {
+        out_type = DataType::StereoPoints;
+        return true;
+    }
+    if (text == "multi_laser") {
+        out_type = DataType::MultiLaser;
+        return true;
+    }
     if (text == "pose_2d") {
         out_type = DataType::Pose2D;
         return true;
     }
     if (text == "pose_3d") {
         out_type = DataType::Pose3D;
+        return true;
+    }
+    if (text == "gyro_odo") {
+        out_type = DataType::GyroOdo;
         return true;
     }
     if (text == "text_log") {
@@ -95,16 +116,23 @@ inline bool TryParseDataType(const std::string& text, DataType& out_type) {
     return false;
 }
 
+// 判断某数据类型是否具备位姿同步能力（Pose2D / Pose3D / GyroOdo）
+inline bool IsPoseLikeDataType(DataType type) {
+    return type == DataType::Pose2D || type == DataType::Pose3D || type == DataType::GyroOdo;
+}
+
 // 显式定义数据类型之间的位姿同步兼容关系：
-// - 3D 点云、路径与几何图元数组均允许与 2D 位姿或 3D 位姿同步；
-// - MultiTofPoints 多路 ToF 点云仅允许与 3D 位姿（Pose3D）同步。
+// - 3D 点云、多层激光（MultiLaser）、路径与几何图元数组均允许与 Pose2D、Pose3D、GyroOdo 同步；
+// - MultiTofPoints 与 StereoPoints 双目点云仅允许与 3D 位姿（Pose3D）同步。
 inline std::vector<DataType> ListSupportedSyncPoseTypes(DataType source_type) {
     if (source_type == DataType::PointCloud3D ||
+        source_type == DataType::MultiLaser ||
         source_type == DataType::Path ||
         source_type == DataType::MarkerArray) {
-        return {DataType::Pose2D, DataType::Pose3D};
+        return {DataType::Pose2D, DataType::Pose3D, DataType::GyroOdo};
     }
-    if (source_type == DataType::MultiTofPoints) {
+    if (source_type == DataType::MultiTofPoints ||
+        source_type == DataType::StereoPoints) {
         return {DataType::Pose3D};
     }
     return {};
@@ -292,6 +320,225 @@ struct MultiTofPointsPayload : public DataPayload {
         }
         root.SetField("active_sensor_count", active_sensors);
         root.SetField("by_sensor", std::move(by_sensor));
+        return root;
+    }
+};
+
+// -------------------- StereoPoints 双目点云载荷（对应 NAV_binId19） --------------------
+
+enum class StereoClassify : uint8_t {
+    Noise = 0,
+    Ground = 1,
+    Obstacle = 2,
+    Wall = 3,
+    LooseWire = 4,
+    Wire = 5,
+    UseLess = 6,
+    Unknown = 7,
+    RawData = 8,
+    ArmPoint = 9,
+    Edge = 10
+};
+
+inline constexpr size_t STEREO_CLASSIFY_COUNT = static_cast<size_t>(StereoClassify::Edge) + 1;
+
+// 双目 3D 点（包含修正高度 correct_z、分类编号 classify 与可选聚类编号 cluster_id）
+struct StereoPoint3D {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float correct_z = 0.0f;
+    uint8_t classify = 0;
+    int32_t cluster_id = -1;
+};
+
+struct StereoCluster {
+    uint8_t classify = 0;
+    uint8_t object_class = 0;
+    uint8_t room_class = 0;
+    bool corners_valid = false;
+    uint16_t begin_index = 0;
+    uint16_t point_count = 0;
+    std::array<int16_t, 4> detection_box{};
+    float confidence = 0.0f;
+    std::array<int16_t, 4> pixel_range{};
+    std::array<Point3f, 4> corners{};
+};
+
+struct StereoClusterInfo {
+    uint16_t item_version = 0;
+    uint8_t detection_cluster_count = 0;
+    bool led_on = false;
+    uint8_t version = 0;
+    std::vector<StereoCluster> clusters;
+};
+
+struct StereoDisparityMeta {
+    uint16_t item_version = 0;
+    int16_t width = 0;
+    int16_t height = 0;
+    int16_t horizontal_offset = 0;
+    int16_t vertical_offset = 0;
+    std::string source_path;
+    uint64_t source_offset = 0;
+};
+
+struct StereoPointsPayload : public DataPayload {
+    double slam_pose_x = 0.0;
+    double slam_pose_y = 0.0;
+    double slam_pose_yaw_rad = 0.0;
+    double odom_pose_x = 0.0;
+    double odom_pose_y = 0.0;
+    double odom_pose_yaw_rad = 0.0;
+    float yaw_speed = 0.0f;
+    uint8_t sub_version = 0;
+    uint8_t point_size = 0;
+    std::array<uint16_t, STEREO_CLASSIFY_COUNT> classify_counts{};
+    std::vector<StereoPoint3D> points;
+    std::optional<StereoClusterInfo> cluster_info;
+    std::optional<StereoDisparityMeta> disparity_info;
+
+    DataType Type() const override {
+        return DataType::StereoPoints;
+    }
+
+    size_t EstimateMemoryBytes() const override {
+        size_t total = sizeof(StereoPointsPayload) + points.size() * sizeof(StereoPoint3D);
+        if (cluster_info.has_value()) {
+            total += cluster_info->clusters.size() * sizeof(StereoCluster);
+        }
+        if (disparity_info.has_value()) {
+            total += disparity_info->source_path.size();
+        }
+        return total;
+    }
+
+    JsonValue SummaryToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("type", DataTypeToString(Type()));
+        root.SetField("point_count", static_cast<int64_t>(points.size()));
+        root.SetField("sub_version", static_cast<int64_t>(sub_version));
+        root.SetField("point_size", static_cast<int64_t>(point_size));
+        root.SetField("yaw_speed", static_cast<double>(yaw_speed));
+        root.SetField("has_cluster_info", cluster_info.has_value());
+        root.SetField("has_disparity_info", disparity_info.has_value());
+        return root;
+    }
+};
+
+// -------------------- MultiLaser 多层激光扫描载荷（对应 RRLDR_fprintf slamLaser0..N） --------------------
+
+struct LaserBeam {
+    float rho = 0.0f;         // 极径（米）
+    float theta = 0.0f;       // 极角（弧度）
+    uint16_t intensity = 0;   // 强度值
+    uint16_t flag = 0;        // 标志位
+};
+
+struct MultiLaserPayload : public DataPayload {
+    using Scan = std::vector<LaserBeam>;
+
+    uint32_t id = 0;
+    float max_range = 0.0f;
+    std::vector<Scan> scans;  // 按层索引 0..layer_count-1 存储各层极坐标激光束
+
+    size_t TotalBeamCount() const noexcept {
+        size_t total = 0;
+        for (const auto& scan : scans) {
+            total += scan.size();
+        }
+        return total;
+    }
+
+    DataType Type() const override {
+        return DataType::MultiLaser;
+    }
+
+    size_t EstimateMemoryBytes() const override {
+        size_t total = sizeof(MultiLaserPayload) + scans.size() * sizeof(Scan);
+        for (const auto& scan : scans) {
+            total += scan.size() * sizeof(LaserBeam);
+        }
+        return total;
+    }
+
+    JsonValue SummaryToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("type", DataTypeToString(Type()));
+        root.SetField("id", static_cast<int64_t>(id));
+        root.SetField("max_range", static_cast<double>(max_range));
+        root.SetField("layer_count", static_cast<int64_t>(scans.size()));
+        root.SetField("total_beam_count", static_cast<int64_t>(TotalBeamCount()));
+        return root;
+    }
+};
+
+// -------------------- GyroOdo 组合里程计/陀螺仪位姿载荷（对应 RRLDR_fprintf gyroOdo） --------------------
+
+struct GyroOdoPose2D {
+    double x = 0.0;
+    double y = 0.0;
+    double yaw_rad = 0.0;
+};
+
+struct GyroOdoVec3 {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+};
+
+struct GyroOdoMouse {
+    int32_t x = 0;
+    int32_t y = 0;
+    uint16_t image_quality = 0;
+    uint8_t shutter = 0;
+    uint8_t lt_src = 0;
+    uint8_t init_ok = 0;
+    uint8_t frame_avg = 0;
+    uint8_t qrd = 0;
+    uint8_t dirty = 0;
+    int32_t mouse_valid_cnt = 0;
+};
+
+// GyroOdo 载荷：具备 2D 位姿语义（可直接作为 Pose 渲染与同步位姿源），同时完整保存里程计/IMU/轮速等字段
+struct GyroOdoPayload : public DataPayload {
+    GyroOdoPose2D pose;            // 主位姿（x, y, theta）
+    GyroOdoPose2D odo_gyro_pose;   // 里程计+陀螺仪位姿
+    GyroOdoPose2D revised_pose;    // 修正位姿
+    GyroOdoVec3 acceleration;      // 三轴线加速度 (ax, ay, az)
+    GyroOdoVec3 euler;             // 欧拉角 (roll, pitch, yaw)
+    GyroOdoVec3 angular_vel;       // 角速度 (roll, pitch, yaw)
+    double actual_v = 0.0;         // 实际线速度
+    double actual_w = 0.0;         // 实际角速度
+    double desired_v = 0.0;        // 期望线速度
+    double desired_w = 0.0;        // 期望角速度
+    int32_t wheel_left = 0;
+    int32_t wheel_right = 0;
+    uint64_t mcu_timestamp = 0;
+    double current_left = 0.0;
+    double current_right = 0.0;
+    std::optional<GyroOdoMouse> mouse;
+
+    DataType Type() const override {
+        return DataType::GyroOdo;
+    }
+
+    size_t EstimateMemoryBytes() const override {
+        return sizeof(GyroOdoPayload);
+    }
+
+    JsonValue SummaryToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("type", DataTypeToString(Type()));
+        root.SetField("x", pose.x);
+        root.SetField("y", pose.y);
+        root.SetField("yaw_rad", pose.yaw_rad);
+        root.SetField("odo_x", odo_gyro_pose.x);
+        root.SetField("odo_y", odo_gyro_pose.y);
+        root.SetField("odo_yaw_rad", odo_gyro_pose.yaw_rad);
+        root.SetField("actual_v", actual_v);
+        root.SetField("actual_w", actual_w);
+        root.SetField("mcu_timestamp", static_cast<int64_t>(mcu_timestamp));
         return root;
     }
 };

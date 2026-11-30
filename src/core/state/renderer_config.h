@@ -13,12 +13,13 @@
 
 namespace robot_replay {
 
-// 左侧边栏统一图层渲染器种类枚举（2D/3D 位姿独立，支持 MultiTofPoints、Path、MarkerArray、Details、Images）
+// 左侧边栏统一图层渲染器种类枚举（2D/3D 位姿独立，支持 MultiTofPoints、MultiLaser、Path、MarkerArray、Details、Images）
 enum class RendererKind {
     Grid,
     Axes,
     PointCloud,
     MultiTofPoints,
+    MultiLaser,
     Pose2D,
     Pose3D,
     Path,
@@ -38,6 +39,8 @@ inline std::string RendererKindToString(RendererKind kind) {
             return "point_cloud";
         case RendererKind::MultiTofPoints:
             return "multi_tof_points";
+        case RendererKind::MultiLaser:
+            return "multi_laser";
         case RendererKind::Pose2D:
             return "pose_2d";
         case RendererKind::Pose3D:
@@ -71,6 +74,10 @@ inline bool TryParseRendererKind(const std::string& text, RendererKind& out_kind
     }
     if (text == "multi_tof_points") {
         out_kind = RendererKind::MultiTofPoints;
+        return true;
+    }
+    if (text == "multi_laser") {
+        out_kind = RendererKind::MultiLaser;
         return true;
     }
     if (text == "pose_2d") {
@@ -111,6 +118,8 @@ inline DataType ExpectedDataTypeForRenderer(RendererKind kind) {
             return DataType::PointCloud3D;
         case RendererKind::MultiTofPoints:
             return DataType::MultiTofPoints;
+        case RendererKind::MultiLaser:
+            return DataType::MultiLaser;
         case RendererKind::Pose2D:
             return DataType::Pose2D;
         case RendererKind::Pose3D:
@@ -142,6 +151,8 @@ inline std::string DefaultDisplayNameForRenderer(RendererKind kind) {
             return "Point Cloud";
         case RendererKind::MultiTofPoints:
             return "Multi ToF Points";
+        case RendererKind::MultiLaser:
+            return "Multi Laser";
         case RendererKind::Pose2D:
             return "Pose 2D";
         case RendererKind::Pose3D:
@@ -550,6 +561,72 @@ struct MultiTofPointsRendererConfig : public RendererConfig {
         }
         if (const auto* v = args.FindField("bottom_color"); v && v->AsString()) {
             bottom_color = *v->AsString();
+        }
+        if (const auto* v = args.FindField("point_size"); v && v->AsDouble()) {
+            point_size = static_cast<float>(ClampDouble(*v->AsDouble(), 0.2, 50.0));
+        }
+        return true;
+    }
+};
+
+// 3c. 多层激光扫描（MultiLaser）专用渲染器配置：
+// - 支持与 Pose2D / Pose3D / GyroOdo 位姿同步；
+// - 支持两种着色模式：per_layer（每层不同内置配色）或 uniform（所有层统一纯色）；
+// - 支持配置每层可视化间隔高度（layer_height_step，米，默认 0.1m，0 表示压平到 z=0）。
+struct MultiLaserRendererConfig : public RendererConfig {
+    std::string topic;
+    int64_t decay_ms = DEFAULT_DECAY_MS;
+    std::string sync_pose_type;              // 为空表示不同步；支持 pose_2d / pose_3d / gyro_odo
+    std::string sync_pose_topic;             // 绑定的同步位姿 Topic
+    std::string color_mode = "per_layer";    // per_layer（每层不同颜色） / uniform（每层相同颜色）
+    std::string color_name = "cyan";         // color_mode == "uniform" 时的统一纯色
+    float layer_height_step = 0.1f;          // 每层间隔高度（米，0 ~ 5.0）
+    float point_size = 3.0f;                 // 点尺寸（px）
+
+    RendererKind Kind() const override { return RendererKind::MultiLaser; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<MultiLaserRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("topic", topic);
+        root.SetField("decay_ms", decay_ms);
+        root.SetField("sync_pose_type", sync_pose_type);
+        root.SetField("sync_pose_topic", sync_pose_topic);
+        root.SetField("color_mode", color_mode);
+        root.SetField("color_name", color_name);
+        root.SetField("layer_height_step", static_cast<double>(layer_height_step));
+        root.SetField("point_size", static_cast<double>(point_size));
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& out_error) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            topic = (raw == "None") ? "" : raw;
+        }
+        ApplyDecayMsField(args, decay_ms);
+        if (!ApplySyncPoseFields(
+                args, DataType::MultiLaser, sync_pose_type, sync_pose_topic, out_error)) {
+            return false;
+        }
+        if (const auto* v = args.FindField("color_mode"); v && v->AsString()) {
+            const std::string mode = *v->AsString();
+            if (mode != "per_layer" && mode != "uniform") {
+                out_error = "Invalid multi_laser color_mode: " + mode;
+                return false;
+            }
+            color_mode = mode;
+        }
+        if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
+            color_name = *v->AsString();
+        }
+        if (const auto* v = args.FindField("layer_height_step"); v && v->AsDouble()) {
+            layer_height_step = static_cast<float>(ClampDouble(*v->AsDouble(), 0.0, 5.0));
         }
         if (const auto* v = args.FindField("point_size"); v && v->AsDouble()) {
             point_size = static_cast<float>(ClampDouble(*v->AsDouble(), 0.2, 50.0));
@@ -1007,6 +1084,8 @@ inline RendererConfigPtr CreateDefaultRendererConfig(RendererKind kind) {
             return std::make_shared<PointCloudRendererConfig>();
         case RendererKind::MultiTofPoints:
             return std::make_shared<MultiTofPointsRendererConfig>();
+        case RendererKind::MultiLaser:
+            return std::make_shared<MultiLaserRendererConfig>();
         case RendererKind::Pose2D:
             return std::make_shared<Pose2DRendererConfig>();
         case RendererKind::Pose3D:

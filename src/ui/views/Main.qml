@@ -869,6 +869,11 @@ Window {
             refMap["configuration"] = configWindow
         }
 
+        if (tracksWindow && tracksWindow.visible) {
+            desired.push({ winKey: "tracks", winTitle: tracksWindow.title })
+            refMap["tracks"] = tracksWindow
+        }
+
         detachedWindowRefMap = refMap
 
         let same = (openDetachedWindowsModel.count === desired.length)
@@ -909,6 +914,7 @@ Window {
         unsavedModalOpen = false
         AppViewModel.setSettingsWindowOpen(false)
         AppViewModel.setConfigWindowOpen(false)
+        AppViewModel.setTracksWindowOpen(false)
         leftPanel.detached = false
         selectionPanel.detached = false
         detailsPanel.detached = false
@@ -1080,6 +1086,7 @@ Window {
             { id: "stepPrevBtn", label: "Prev Frame Button", item: stepPrevBtn },
             { id: "stepNextBtn", label: "Next Frame Button", item: stepNextBtn },
             { id: "stepFilterDropdown", label: "Step Filter Dropdown", item: stepFilterDropdown },
+            { id: "tracksBtn", label: "Tracks Button", item: tracksBtn },
             { id: "speedControllerItem", label: "Speed Controller", item: speedControllerItem },
             { id: "speedDecBtn", label: "Speed Minus Button", item: speedControllerItem.decButtonItem },
             { id: "speedValueField", label: "Speed Value Field", item: speedControllerItem.speedFieldItem },
@@ -1571,6 +1578,13 @@ Window {
     ConfigurationWindow {
         id: configWindow
         transientParent: mainWindow
+        uiDebugActive: mainWindow.uiDebugSecondaryActive
+        uiDebugShowLabels: mainWindow.uiDebugShowLabels
+        onVisibleChanged: mainWindow.syncOpenDetachedWindowsModel()
+    }
+
+    TracksWindow {
+        id: tracksWindow
         uiDebugActive: mainWindow.uiDebugSecondaryActive
         uiDebugShowLabels: mainWindow.uiDebugShowLabels
         onVisibleChanged: mainWindow.syncOpenDetachedWindowsModel()
@@ -2404,6 +2418,7 @@ Window {
                                         { id: "axes", label: "Axes", checked: false },
                                         { id: "point_cloud", label: "Point Cloud", checked: false },
                                         { id: "multi_tof_points", label: "Multi ToF Points", checked: false },
+                                        { id: "multi_laser", label: "Multi Laser", checked: false },
                                         { id: "pose_2d", label: "Pose 2D", checked: false },
                                         { id: "pose_3d", label: "Pose 3D", checked: false },
                                         { id: "path", label: "Path", checked: false },
@@ -3036,6 +3051,7 @@ Window {
                                         Item {
                                             visible: modelData.kind === "point_cloud" ||
                                                      modelData.kind === "multi_tof_points" ||
+                                                     modelData.kind === "multi_laser" ||
                                                      modelData.kind === "pose_2d" ||
                                                      modelData.kind === "pose_3d" ||
                                                      modelData.kind === "path" ||
@@ -3098,6 +3114,7 @@ Window {
                                         Item {
                                             visible: modelData.kind === "point_cloud" ||
                                                      modelData.kind === "multi_tof_points" ||
+                                                     modelData.kind === "multi_laser" ||
                                                      modelData.kind === "pose_2d" ||
                                                      modelData.kind === "pose_3d" ||
                                                      modelData.kind === "path" ||
@@ -3137,10 +3154,11 @@ Window {
                                             }
                                         }
 
-                                        // ---------- 两级位姿同步配置（PointCloud / MultiTofPoints / Path / MarkerArray 共用） ----------
+                                        // ---------- 两级位姿同步配置（PointCloud / MultiTofPoints / MultiLaser / Path / MarkerArray 共用） ----------
                                         Item {
                                             visible: modelData.kind === "point_cloud" ||
                                                      modelData.kind === "multi_tof_points" ||
+                                                     modelData.kind === "multi_laser" ||
                                                      modelData.kind === "path" ||
                                                      modelData.kind === "marker_array"
                                             width: parent.propRowWidth
@@ -3188,6 +3206,7 @@ Window {
                                         Item {
                                             visible: (modelData.kind === "point_cloud" ||
                                                       modelData.kind === "multi_tof_points" ||
+                                                      modelData.kind === "multi_laser" ||
                                                       modelData.kind === "path" ||
                                                       modelData.kind === "marker_array") &&
                                                      modelData.syncPoseType !== "None"
@@ -3595,11 +3614,87 @@ Window {
                                             }
                                         }
 
-                                        // ---------- 通用颜色下拉（Grid / Axes(solid) / PointCloud(solid) / Pose / Path / MarkerArray） ----------
+                                        // ---------- MultiLaser 分层配色模式（per_layer / uniform）与层间距高度 ----------
+                                        Item {
+                                            visible: modelData.kind === "multi_laser"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Color Mode"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.ml_color_mode_label")
+                                                }
+                                            }
+
+                                            AppDropdown {
+                                                id: mlColorModeDrop
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                currentValue: modelData.colorMode
+                                                externalPopup: true
+                                                expanded: mainWindow.isPopupActive("mlmode_" + modelData.id)
+                                                onToggleRequested: {
+                                                    const rid = modelData.id
+                                                    const opts = ["per_layer", "uniform"]
+                                                    mainWindow.openPopup(
+                                                        "mlmode_" + rid,
+                                                        mlColorModeDrop,
+                                                        mainWindow.buildCheckItems(opts, modelData.colorMode, false),
+                                                        function(val) { AppViewModel.setRendererColorMode(rid, val) },
+                                                        false,
+                                                        mlColorModeDrop.width
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "multi_laser"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Layer Step"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.ml_layer_height_step_label")
+                                                }
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.layerHeightStep)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val)
+                                                    if (!isNaN(num)) {
+                                                        AppViewModel.setRendererLayerHeightStep(modelData.id, num)
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- 通用颜色下拉（Grid / Axes(solid) / PointCloud(solid) / MultiLaser(uniform) / Pose / Path / MarkerArray） ----------
                                         Item {
                                             visible: modelData.kind === "grid" ||
                                                      (modelData.kind === "axes" && modelData.axesStyle === "solid") ||
                                                      (modelData.kind === "point_cloud" && modelData.colorMode === "solid") ||
+                                                     (modelData.kind === "multi_laser" && modelData.colorMode === "uniform") ||
                                                      modelData.kind === "pose_2d" ||
                                                      modelData.kind === "pose_3d" ||
                                                      modelData.kind === "path" ||
@@ -3771,10 +3866,11 @@ Window {
                                             }
                                         }
 
-                                        // ---------- PointCloud / MultiTofPoints 点尺寸（px） ----------
+                                        // ---------- PointCloud / MultiTofPoints / MultiLaser 点尺寸（px） ----------
                                         Item {
                                             visible: modelData.kind === "point_cloud" ||
-                                                     modelData.kind === "multi_tof_points"
+                                                     modelData.kind === "multi_tof_points" ||
+                                                     modelData.kind === "multi_laser"
                                             width: parent.propRowWidth
                                             height: Theme.controlHeight
 
@@ -5594,6 +5690,23 @@ Window {
                                 false,
                                 stepFilterDropdown.width
                             )
+                        }
+                    }
+
+                    AppButton {
+                        id: tracksBtn
+                        objectName: "tracksButton"
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Tracks"
+                        active: AppViewModel.tracksWindowOpen
+                        tooltipText: TooltipBus.text("playback.tracks_button")
+                        statusHint: TooltipBus.text("status.tracks_button")
+                        onClicked: {
+                            if (AppViewModel.tracksWindowOpen) {
+                                AppViewModel.activateWindow(tracksWindow)
+                            } else {
+                                AppViewModel.setTracksWindowOpen(true)
+                            }
                         }
                     }
                 }

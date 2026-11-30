@@ -916,7 +916,8 @@ struct PickablePointCloudGroup {
     PickAabb3f bounds;
     std::vector<PickablePointPrimitive> world_points;
     std::vector<PickVec3f> local_points;
-    std::vector<int> point_tof_ids;  // 非空时记录 MultiTofPoints 每个点所属的 tof_id
+    std::vector<int> point_tof_ids;    // 非空时记录 MultiTofPoints 每个点所属的 tof_id
+    std::vector<int> point_layer_ids;  // 非空时记录 MultiLaser 每个点所属的层编号
 };
 
 struct PickableScene {
@@ -1124,6 +1125,9 @@ SelectedItem MaterializePointSelectedItem(uint64_t pick_id,
             TofSensorIdToString(static_cast<TofSensorId>(tid)) + " (tof_id=" + std::to_string(tid) + ")"
         });
     }
+    if (idx < group.point_layer_ids.size() && group.point_layer_ids[idx] >= 0) {
+        item.properties.push_back({"Layer", "slamLaser" + std::to_string(group.point_layer_ids[idx])});
+    }
     item.properties.push_back({"Point Index", "#" + std::to_string(wp.source_index)});
     item.properties.push_back({"World (X, Y, Z)", FormatVec3(wp.pos.x, wp.pos.y, wp.pos.z, 3) + " m"});
     if (!group.sync_pose_info.empty()) {
@@ -1137,6 +1141,9 @@ SelectedItem MaterializePointSelectedItem(uint64_t pick_id,
     if (idx < group.point_tof_ids.size() && group.point_tof_ids[idx] >= 0) {
         details.SetField("tof_id", static_cast<int64_t>(group.point_tof_ids[idx]));
         details.SetField("tof_sensor", TofSensorIdToString(static_cast<TofSensorId>(group.point_tof_ids[idx])));
+    }
+    if (idx < group.point_layer_ids.size() && group.point_layer_ids[idx] >= 0) {
+        details.SetField("layer_index", static_cast<int64_t>(group.point_layer_ids[idx]));
     }
     details.SetField("x", static_cast<double>(wp.pos.x));
     details.SetField("y", static_cast<double>(wp.pos.y));
@@ -1177,56 +1184,71 @@ PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
             continue;
         }
 
-        // 1. 3D 点云渲染器
+        // 1. 3D 点云渲染器（兼容 PointCloud3D 与 StereoPoints 双目点云）
         if (const auto* cloud_cfg =
                 dynamic_cast<const PointCloudRendererConfig*>(renderer_ptr.get())) {
             if (cloud_cfg->topic.empty()) {
                 continue;
             }
+            DataType resolved_type = DataType::PointCloud3D;
             const TopicSlice* slice = snapshot.FindTopic(DataType::PointCloud3D, cloud_cfg->topic);
+            if (slice == nullptr) {
+                slice = snapshot.FindTopic(DataType::StereoPoints, cloud_cfg->topic);
+                resolved_type = DataType::StereoPoints;
+            }
             if (slice == nullptr || slice->IsExpiredAt(snapshot.timestamp_ms, cloud_cfg->decay_ms)) {
                 continue;
             }
             const DataRecord* latest = slice->LatestRecord();
-            if (latest == nullptr || !latest->payload ||
-                latest->data_type != DataType::PointCloud3D) {
+            if (latest == nullptr || !latest->payload || latest->data_type != resolved_type) {
                 continue;
             }
+
             const auto* cloud_payload =
                 dynamic_cast<const PointCloudPayload*>(latest->payload.get());
-            if (cloud_payload == nullptr || cloud_payload->points.empty()) {
+            const auto* stereo_payload =
+                dynamic_cast<const StereoPointsPayload*>(latest->payload.get());
+            const size_t pt_count =
+                cloud_payload != nullptr
+                    ? cloud_payload->points.size()
+                    : (stereo_payload != nullptr ? stereo_payload->points.size() : 0);
+            if (pt_count == 0) {
                 continue;
             }
 
-            const Pose2DPayload* sync_pose_2d = nullptr;
-            const Pose3DPayload* sync_pose_3d = nullptr;
-            float cos_y = 1.0f;
-            float sin_y = 0.0f;
+            PickTransform3D sync_tf = PickTransform3D::Identity();
             std::string sync_info;
-
             if (coord_frame == CoordFrame::Map &&
                 !cloud_cfg->sync_pose_type.empty() &&
                 !cloud_cfg->sync_pose_topic.empty()) {
                 DataType expected_pose_type = DataType::Unknown;
                 if (TryParseDataType(cloud_cfg->sync_pose_type, expected_pose_type) &&
-                    IsSyncCompatible(DataType::PointCloud3D, expected_pose_type)) {
+                    IsSyncCompatible(resolved_type, expected_pose_type)) {
                     const DataRecord* pose_rec = snapshot.FindSyncedPose(
                         expected_pose_type, cloud_cfg->sync_pose_topic, slice->matched_ts_ms
                     );
                     if (pose_rec != nullptr && pose_rec->payload) {
                         if (expected_pose_type == DataType::Pose2D) {
-                            sync_pose_2d =
-                                dynamic_cast<const Pose2DPayload*>(pose_rec->payload.get());
-                            if (sync_pose_2d != nullptr) {
-                                cos_y = static_cast<float>(std::cos(sync_pose_2d->yaw_rad));
-                                sin_y = static_cast<float>(std::sin(sync_pose_2d->yaw_rad));
-                                sync_info = cloud_cfg->sync_pose_type + ":" + cloud_cfg->sync_pose_topic;
+                            if (const auto* p2 =
+                                    dynamic_cast<const Pose2DPayload*>(pose_rec->payload.get())) {
+                                sync_tf = PickTransform3D::FromPose2D(p2->x, p2->y, p2->yaw_rad);
+                                sync_info =
+                                    cloud_cfg->sync_pose_type + ":" + cloud_cfg->sync_pose_topic;
                             }
                         } else if (expected_pose_type == DataType::Pose3D) {
-                            sync_pose_3d =
-                                dynamic_cast<const Pose3DPayload*>(pose_rec->payload.get());
-                            if (sync_pose_3d != nullptr) {
-                                sync_info = cloud_cfg->sync_pose_type + ":" + cloud_cfg->sync_pose_topic;
+                            if (const auto* p3 =
+                                    dynamic_cast<const Pose3DPayload*>(pose_rec->payload.get())) {
+                                sync_tf = PickTransform3D::FromPose3D(*p3);
+                                sync_info =
+                                    cloud_cfg->sync_pose_type + ":" + cloud_cfg->sync_pose_topic;
+                            }
+                        } else if (expected_pose_type == DataType::GyroOdo) {
+                            if (const auto* g =
+                                    dynamic_cast<const GyroOdoPayload*>(pose_rec->payload.get())) {
+                                sync_tf = PickTransform3D::FromPose2D(
+                                    g->pose.x, g->pose.y, g->pose.yaw_rad);
+                                sync_info =
+                                    cloud_cfg->sync_pose_type + ":" + cloud_cfg->sync_pose_topic;
                             }
                         }
                     }
@@ -1236,47 +1258,44 @@ PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
             PickablePointCloudGroup group;
             group.renderer_id = cloud_cfg->id;
             group.renderer_name = cloud_cfg->name;
+            group.renderer_kind = RendererKind::PointCloud;
+            group.data_type = resolved_type;
             group.topic = cloud_cfg->topic;
             group.sync_pose_info = sync_info;
             group.data_ts_ms = latest->data_ts_ms;
             group.snapshot_ts_ms = snapshot.timestamp_ms;
             group.coord_frame = CoordFrameToString(coord_frame);
             group.point_size = cloud_cfg->point_size;
-            group.world_points.reserve(cloud_payload->points.size());
-            group.local_points.reserve(cloud_payload->points.size());
+            group.world_points.reserve(pt_count);
+            group.local_points.reserve(pt_count);
 
             float min_intensity = std::numeric_limits<float>::infinity();
             float max_intensity = -std::numeric_limits<float>::infinity();
 
-            for (size_t i = 0; i < cloud_payload->points.size(); ++i) {
-                const auto& pt = cloud_payload->points[i];
-                float wx = pt.x;
-                float wy = pt.y;
-                float wz = pt.z;
-                if (sync_pose_2d != nullptr) {
-                    wx = pt.x * cos_y - pt.y * sin_y + static_cast<float>(sync_pose_2d->x);
-                    wy = pt.x * sin_y + pt.y * cos_y + static_cast<float>(sync_pose_2d->y);
-                } else if (sync_pose_3d != nullptr) {
-                    double rx = 0.0;
-                    double ry = 0.0;
-                    double rz = 0.0;
-                    sync_pose_3d->RotateVector(pt.x, pt.y, pt.z, rx, ry, rz);
-                    wx = static_cast<float>(rx + sync_pose_3d->x);
-                    wy = static_cast<float>(ry + sync_pose_3d->y);
-                    wz = static_cast<float>(rz + sync_pose_3d->z);
+            for (size_t i = 0; i < pt_count; ++i) {
+                PickVec3f local_pt;
+                float intensity = 0.0f;
+                if (cloud_payload != nullptr) {
+                    const auto& pt = cloud_payload->points[i];
+                    local_pt = {pt.x, pt.y, pt.z};
+                    intensity = pt.intensity;
+                } else {
+                    const auto& pt = stereo_payload->points[i];
+                    local_pt = {pt.x, pt.y, pt.z};
+                    intensity = static_cast<float>(pt.classify);
                 }
 
                 PickablePointPrimitive wp;
-                wp.pos = {wx, wy, wz};
-                wp.intensity = pt.intensity;
+                wp.pos = sync_tf.ApplyPoint(local_pt);
+                wp.intensity = intensity;
                 wp.point_size = cloud_cfg->point_size;
                 wp.source_index = static_cast<int64_t>(i);
 
                 group.bounds.Expand(wp.pos);
                 group.world_points.push_back(wp);
-                group.local_points.push_back({pt.x, pt.y, pt.z});
-                min_intensity = std::min(min_intensity, pt.intensity);
-                max_intensity = std::max(max_intensity, pt.intensity);
+                group.local_points.push_back(local_pt);
+                min_intensity = std::min(min_intensity, intensity);
+                max_intensity = std::max(max_intensity, intensity);
 
                 if (collect_occluders) {
                     scene.occluder_points.push_back(wp);
@@ -1289,7 +1308,7 @@ PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
                 obj.id.renderer_id = group.renderer_id;
                 obj.id.renderer_name = group.renderer_name;
                 obj.id.renderer_kind = RendererKind::PointCloud;
-                obj.id.data_type = DataType::PointCloud3D;
+                obj.id.data_type = resolved_type;
                 obj.id.topic = group.topic;
                 obj.id.data_ts_ms = group.data_ts_ms;
                 obj.id.snapshot_ts_ms = group.snapshot_ts_ms;
@@ -1300,7 +1319,8 @@ PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
                 obj.id.key = group.renderer_id + "|" + group.topic + "|object";
 
                 obj.display_title = group.renderer_name;
-                obj.badge_text = "Point Cloud";
+                obj.badge_text =
+                    (resolved_type == DataType::StereoPoints) ? "Stereo Points" : "Point Cloud";
 
                 PopulateCommonProvenanceProperties(obj.properties, obj.id);
                 obj.properties.push_back({"Point Count", std::to_string(group.world_points.size())});
@@ -1485,24 +1505,217 @@ PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
             continue;
         }
 
-        // 2. 2D 平面位姿渲染器（arrow / ray / robot；元素级下 robot 拆分为圆形机身与箭头两个独立元素）
+        // 1c. 多层激光扫描渲染器（MultiLaser，支持 Pose2D / Pose3D / GyroOdo 位姿同步）
+        if (const auto* multi_laser_cfg =
+                dynamic_cast<const MultiLaserRendererConfig*>(renderer_ptr.get())) {
+            if (multi_laser_cfg->topic.empty()) {
+                continue;
+            }
+            const TopicSlice* slice =
+                snapshot.FindTopic(DataType::MultiLaser, multi_laser_cfg->topic);
+            if (slice == nullptr ||
+                slice->IsExpiredAt(snapshot.timestamp_ms, multi_laser_cfg->decay_ms)) {
+                continue;
+            }
+            const DataRecord* latest = slice->LatestRecord();
+            if (latest == nullptr || !latest->payload ||
+                latest->data_type != DataType::MultiLaser) {
+                continue;
+            }
+            const auto* ml_payload =
+                dynamic_cast<const MultiLaserPayload*>(latest->payload.get());
+            if (ml_payload == nullptr || ml_payload->TotalBeamCount() == 0) {
+                continue;
+            }
+
+            PickTransform3D sync_tf = PickTransform3D::Identity();
+            std::string sync_info;
+            if (coord_frame == CoordFrame::Map &&
+                !multi_laser_cfg->sync_pose_type.empty() &&
+                !multi_laser_cfg->sync_pose_topic.empty()) {
+                DataType expected_pose_type = DataType::Unknown;
+                if (TryParseDataType(multi_laser_cfg->sync_pose_type, expected_pose_type) &&
+                    IsSyncCompatible(DataType::MultiLaser, expected_pose_type)) {
+                    const DataRecord* pose_rec = snapshot.FindSyncedPose(
+                        expected_pose_type, multi_laser_cfg->sync_pose_topic, slice->matched_ts_ms
+                    );
+                    if (pose_rec != nullptr && pose_rec->payload) {
+                        if (expected_pose_type == DataType::Pose2D) {
+                            if (const auto* p2 =
+                                    dynamic_cast<const Pose2DPayload*>(pose_rec->payload.get())) {
+                                sync_tf = PickTransform3D::FromPose2D(p2->x, p2->y, p2->yaw_rad);
+                                sync_info = multi_laser_cfg->sync_pose_type + ":" +
+                                            multi_laser_cfg->sync_pose_topic;
+                            }
+                        } else if (expected_pose_type == DataType::Pose3D) {
+                            if (const auto* p3 =
+                                    dynamic_cast<const Pose3DPayload*>(pose_rec->payload.get())) {
+                                sync_tf = PickTransform3D::FromPose3D(*p3);
+                                sync_info = multi_laser_cfg->sync_pose_type + ":" +
+                                            multi_laser_cfg->sync_pose_topic;
+                            }
+                        } else if (expected_pose_type == DataType::GyroOdo) {
+                            if (const auto* g =
+                                    dynamic_cast<const GyroOdoPayload*>(pose_rec->payload.get())) {
+                                sync_tf = PickTransform3D::FromPose2D(
+                                    g->pose.x, g->pose.y, g->pose.yaw_rad);
+                                sync_info = multi_laser_cfg->sync_pose_type + ":" +
+                                            multi_laser_cfg->sync_pose_topic;
+                            }
+                        }
+                    }
+                }
+            }
+
+            const size_t total_beams = ml_payload->TotalBeamCount();
+            PickablePointCloudGroup group;
+            group.renderer_id = multi_laser_cfg->id;
+            group.renderer_name = multi_laser_cfg->name;
+            group.renderer_kind = RendererKind::MultiLaser;
+            group.data_type = DataType::MultiLaser;
+            group.topic = multi_laser_cfg->topic;
+            group.sync_pose_info = sync_info;
+            group.data_ts_ms = latest->data_ts_ms;
+            group.snapshot_ts_ms = snapshot.timestamp_ms;
+            group.coord_frame = CoordFrameToString(coord_frame);
+            group.point_size = multi_laser_cfg->point_size;
+            group.world_points.reserve(total_beams);
+            group.local_points.reserve(total_beams);
+            group.point_layer_ids.reserve(total_beams);
+
+            int64_t running_index = 0;
+            for (size_t layer_idx = 0; layer_idx < ml_payload->scans.size(); ++layer_idx) {
+                const float layer_z =
+                    static_cast<float>(layer_idx) * multi_laser_cfg->layer_height_step;
+                for (const auto& beam : ml_payload->scans[layer_idx]) {
+                    const PickVec3f local_pt{
+                        beam.rho * std::cos(beam.theta),
+                        beam.rho * std::sin(beam.theta),
+                        layer_z
+                    };
+                    PickablePointPrimitive wp;
+                    wp.pos = sync_tf.ApplyPoint(local_pt);
+                    wp.intensity = static_cast<float>(beam.intensity);
+                    wp.point_size = multi_laser_cfg->point_size;
+                    wp.source_index = running_index++;
+
+                    group.bounds.Expand(wp.pos);
+                    group.world_points.push_back(wp);
+                    group.local_points.push_back(local_pt);
+                    group.point_layer_ids.push_back(static_cast<int>(layer_idx));
+
+                    if (collect_occluders) {
+                        scene.occluder_points.push_back(wp);
+                    }
+                }
+            }
+
+            if (granularity == SelectionGranularity::Object) {
+                SelectedItem obj;
+                obj.id.pick_id = scene.next_pick_id++;
+                obj.id.renderer_id = group.renderer_id;
+                obj.id.renderer_name = group.renderer_name;
+                obj.id.renderer_kind = RendererKind::MultiLaser;
+                obj.id.data_type = DataType::MultiLaser;
+                obj.id.topic = group.topic;
+                obj.id.data_ts_ms = group.data_ts_ms;
+                obj.id.snapshot_ts_ms = group.snapshot_ts_ms;
+                obj.id.coord_frame = group.coord_frame;
+                obj.id.level = SelectionGranularity::Object;
+                obj.id.entity_kind = PickableEntityKind::MultiLaserObject;
+                obj.id.part_name = "multi_laser";
+                obj.id.key = group.renderer_id + "|" + group.topic + "|object";
+
+                obj.display_title = group.renderer_name;
+                obj.badge_text = "Multi Laser";
+
+                PopulateCommonProvenanceProperties(obj.properties, obj.id);
+                obj.properties.push_back({"Layer Count", std::to_string(ml_payload->scans.size())});
+                obj.properties.push_back({"Total Beams", std::to_string(group.world_points.size())});
+                obj.properties.push_back(
+                    {"Layer Step", FormatFixed(multi_laser_cfg->layer_height_step, 3) + " m"});
+                if (!group.sync_pose_info.empty()) {
+                    obj.properties.push_back({"Sync Pose", group.sync_pose_info});
+                }
+
+                JsonValue details = JsonValue::MakeObject();
+                details.SetField("layer_count", static_cast<int64_t>(ml_payload->scans.size()));
+                details.SetField("total_beam_count", static_cast<int64_t>(group.world_points.size()));
+                details.SetField("layer_height_step", static_cast<double>(multi_laser_cfg->layer_height_step));
+                if (!group.sync_pose_info.empty()) {
+                    details.SetField("sync_pose", group.sync_pose_info);
+                }
+                obj.details = std::move(details);
+
+                obj.geometry.bounds = group.bounds;
+                obj.geometry.points = std::move(group.world_points);
+                scene.entities.push_back(std::move(obj));
+            } else {
+                scene.element_point_groups.push_back(std::move(group));
+            }
+            continue;
+        }
+
+        // 2. 2D 平面位姿渲染器（同时兼容 Pose2D 与 GyroOdo；元素级下 robot 拆分为圆形机身与箭头）
         if (const auto* pose2d_cfg =
                 dynamic_cast<const Pose2DRendererConfig*>(renderer_ptr.get())) {
             if (pose2d_cfg->topic.empty()) {
                 continue;
             }
+            DataType resolved_type = DataType::Pose2D;
             const TopicSlice* slice = snapshot.FindTopic(DataType::Pose2D, pose2d_cfg->topic);
+            if (slice == nullptr) {
+                slice = snapshot.FindTopic(DataType::GyroOdo, pose2d_cfg->topic);
+                resolved_type = DataType::GyroOdo;
+            }
             if (slice == nullptr || slice->IsExpiredAt(snapshot.timestamp_ms, pose2d_cfg->decay_ms)) {
                 continue;
             }
             const DataRecord* latest = slice->LatestRecord();
-            if (latest == nullptr || !latest->payload || latest->data_type != DataType::Pose2D) {
+            if (latest == nullptr || !latest->payload || latest->data_type != resolved_type) {
                 continue;
             }
-            const auto* pose_2d = dynamic_cast<const Pose2DPayload*>(latest->payload.get());
+
+            Pose2DPayload synthesized_pose2d;
+            const Pose2DPayload* pose_2d =
+                dynamic_cast<const Pose2DPayload*>(latest->payload.get());
+            const GyroOdoPayload* gyro_odo =
+                dynamic_cast<const GyroOdoPayload*>(latest->payload.get());
             if (pose_2d == nullptr) {
-                continue;
+                if (gyro_odo == nullptr) {
+                    continue;
+                }
+                synthesized_pose2d.x = gyro_odo->pose.x;
+                synthesized_pose2d.y = gyro_odo->pose.y;
+                synthesized_pose2d.yaw_rad = gyro_odo->pose.yaw_rad;
+                pose_2d = &synthesized_pose2d;
             }
+
+            auto enrich_if_gyro_odo = [&](SelectedItem item) -> SelectedItem {
+                if (gyro_odo != nullptr) {
+                    item.id.data_type = DataType::GyroOdo;
+                    if (item.id.level == SelectionGranularity::Object) {
+                        item.id.entity_kind = PickableEntityKind::GyroOdoObject;
+                        item.badge_text = "GyroOdo";
+                    }
+                    item.properties.push_back({
+                        "OdoGyro Pose",
+                        FormatVec2(gyro_odo->odo_gyro_pose.x, gyro_odo->odo_gyro_pose.y, 3) +
+                            " m, yaw=" + FormatFixed(gyro_odo->odo_gyro_pose.yaw_rad, 3) + " rad"
+                    });
+                    item.properties.push_back({
+                        "Velocity (v, w)",
+                        FormatVec2(gyro_odo->actual_v, gyro_odo->actual_w, 3)
+                    });
+                    item.properties.push_back({
+                        "Euler (R, P, Y)",
+                        FormatVec3(gyro_odo->euler.x, gyro_odo->euler.y, gyro_odo->euler.z, 3) + " rad"
+                    });
+                    item.details.SetField("actual_v", gyro_odo->actual_v);
+                    item.details.SetField("actual_w", gyro_odo->actual_w);
+                }
+                return item;
+            };
 
             const PickTransform3D tf = (coord_frame == CoordFrame::Map)
                                            ? PickTransform3D::FromPose2D(
@@ -1526,10 +1739,10 @@ PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
                                                     ? PickableEntityKind::Pose2DObject
                                                     : PickableEntityKind::Ray;
                 const std::string part = (granularity == SelectionGranularity::Object) ? "object" : "ray";
-                scene.entities.push_back(BuildPose2DSelectedItem(
+                scene.entities.push_back(enrich_if_gyro_odo(BuildPose2DSelectedItem(
                     scene.next_pick_id++, *pose2d_cfg, *latest, *pose_2d,
                     snapshot.timestamp_ms, coord_frame, granularity, kind, part, std::move(ray_geom)
-                ));
+                )));
             } else if (pose2d_cfg->pose_style == "robot") {
                 constexpr float Z = 0.015f;
                 HighlightGeometry body_geom;
@@ -1557,22 +1770,22 @@ PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
                 if (granularity == SelectionGranularity::Object) {
                     HighlightGeometry combined = std::move(body_geom);
                     AppendGeometryInto(combined, arrow_geom);
-                    scene.entities.push_back(BuildPose2DSelectedItem(
+                    scene.entities.push_back(enrich_if_gyro_odo(BuildPose2DSelectedItem(
                         scene.next_pick_id++, *pose2d_cfg, *latest, *pose_2d,
                         snapshot.timestamp_ms, coord_frame, SelectionGranularity::Object,
                         PickableEntityKind::Pose2DObject, "object", std::move(combined)
-                    ));
+                    )));
                 } else {
-                    scene.entities.push_back(BuildPose2DSelectedItem(
+                    scene.entities.push_back(enrich_if_gyro_odo(BuildPose2DSelectedItem(
                         scene.next_pick_id++, *pose2d_cfg, *latest, *pose_2d,
                         snapshot.timestamp_ms, coord_frame, SelectionGranularity::Element,
                         PickableEntityKind::RobotCircle, "robot_circle", std::move(body_geom)
-                    ));
-                    scene.entities.push_back(BuildPose2DSelectedItem(
+                    )));
+                    scene.entities.push_back(enrich_if_gyro_odo(BuildPose2DSelectedItem(
                         scene.next_pick_id++, *pose2d_cfg, *latest, *pose_2d,
                         snapshot.timestamp_ms, coord_frame, SelectionGranularity::Element,
                         PickableEntityKind::Arrow, "arrow", std::move(arrow_geom)
-                    ));
+                    )));
                 }
             } else {
                 HighlightGeometry arrow_geom;
@@ -1591,10 +1804,10 @@ PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
                                                     ? PickableEntityKind::Pose2DObject
                                                     : PickableEntityKind::Arrow;
                 const std::string part = (granularity == SelectionGranularity::Object) ? "object" : "arrow";
-                scene.entities.push_back(BuildPose2DSelectedItem(
+                scene.entities.push_back(enrich_if_gyro_odo(BuildPose2DSelectedItem(
                     scene.next_pick_id++, *pose2d_cfg, *latest, *pose_2d,
                     snapshot.timestamp_ms, coord_frame, granularity, kind, part, std::move(arrow_geom)
-                ));
+                )));
             }
             continue;
         }
