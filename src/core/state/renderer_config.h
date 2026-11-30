@@ -13,11 +13,12 @@
 
 namespace robot_replay {
 
-// 左侧边栏统一图层渲染器种类枚举（2D/3D 位姿独立，支持 Path、MarkerArray、Details、Images）
+// 左侧边栏统一图层渲染器种类枚举（2D/3D 位姿独立，支持 MultiTofPoints、Path、MarkerArray、Details、Images）
 enum class RendererKind {
     Grid,
     Axes,
     PointCloud,
+    MultiTofPoints,
     Pose2D,
     Pose3D,
     Path,
@@ -35,6 +36,8 @@ inline std::string RendererKindToString(RendererKind kind) {
             return "axes";
         case RendererKind::PointCloud:
             return "point_cloud";
+        case RendererKind::MultiTofPoints:
+            return "multi_tof_points";
         case RendererKind::Pose2D:
             return "pose_2d";
         case RendererKind::Pose3D:
@@ -64,6 +67,10 @@ inline bool TryParseRendererKind(const std::string& text, RendererKind& out_kind
     }
     if (text == "point_cloud") {
         out_kind = RendererKind::PointCloud;
+        return true;
+    }
+    if (text == "multi_tof_points") {
+        out_kind = RendererKind::MultiTofPoints;
         return true;
     }
     if (text == "pose_2d") {
@@ -102,6 +109,8 @@ inline DataType ExpectedDataTypeForRenderer(RendererKind kind) {
     switch (kind) {
         case RendererKind::PointCloud:
             return DataType::PointCloud3D;
+        case RendererKind::MultiTofPoints:
+            return DataType::MultiTofPoints;
         case RendererKind::Pose2D:
             return DataType::Pose2D;
         case RendererKind::Pose3D:
@@ -131,6 +140,8 @@ inline std::string DefaultDisplayNameForRenderer(RendererKind kind) {
             return "Axes";
         case RendererKind::PointCloud:
             return "Point Cloud";
+        case RendererKind::MultiTofPoints:
+            return "Multi ToF Points";
         case RendererKind::Pose2D:
             return "Pose 2D";
         case RendererKind::Pose3D:
@@ -479,6 +490,66 @@ struct PointCloudRendererConfig : public RendererConfig {
         }
         if (const auto* v = args.FindField("max_value"); v && v->AsDouble()) {
             max_value = static_cast<float>(ClampDouble(*v->AsDouble(), -1e6, 1e6));
+        }
+        if (const auto* v = args.FindField("point_size"); v && v->AsDouble()) {
+            point_size = static_cast<float>(ClampDouble(*v->AsDouble(), 0.2, 50.0));
+        }
+        return true;
+    }
+};
+
+// 3b. 多路 ToF 点云（MultiTofPoints）专用渲染器配置：
+// - 仅允许与 Pose3D 位姿同步；
+// - 虽然订阅单条聚合消息，但三个 tof_id（0=top, 1=rear, 2=bottom）子点云各自拥有独立可选的渲染颜色。
+struct MultiTofPointsRendererConfig : public RendererConfig {
+    std::string topic;
+    int64_t decay_ms = DEFAULT_DECAY_MS;  // 独立过期时间窗口（毫秒；默认 100ms）
+    std::string sync_pose_type;           // 为空表示不同步；仅支持 pose_3d
+    std::string sync_pose_topic;          // 绑定的 Pose3D 同步位姿 Topic
+    std::string top_color = "cyan";       // tof_id = 0（Top）子点云独立配色预设
+    std::string rear_color = "amber";     // tof_id = 1（Rear）子点云独立配色预设
+    std::string bottom_color = "green";   // tof_id = 2（Bottom）子点云独立配色预设
+    float point_size = 3.0f;              // 点尺寸（px）
+
+    RendererKind Kind() const override { return RendererKind::MultiTofPoints; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<MultiTofPointsRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("topic", topic);
+        root.SetField("decay_ms", decay_ms);
+        root.SetField("sync_pose_type", sync_pose_type);
+        root.SetField("sync_pose_topic", sync_pose_topic);
+        root.SetField("top_color", top_color);
+        root.SetField("rear_color", rear_color);
+        root.SetField("bottom_color", bottom_color);
+        root.SetField("point_size", static_cast<double>(point_size));
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& out_error) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            topic = (raw == "None") ? "" : raw;
+        }
+        ApplyDecayMsField(args, decay_ms);
+        if (!ApplySyncPoseFields(
+                args, DataType::MultiTofPoints, sync_pose_type, sync_pose_topic, out_error)) {
+            return false;
+        }
+        if (const auto* v = args.FindField("top_color"); v && v->AsString()) {
+            top_color = *v->AsString();
+        }
+        if (const auto* v = args.FindField("rear_color"); v && v->AsString()) {
+            rear_color = *v->AsString();
+        }
+        if (const auto* v = args.FindField("bottom_color"); v && v->AsString()) {
+            bottom_color = *v->AsString();
         }
         if (const auto* v = args.FindField("point_size"); v && v->AsDouble()) {
             point_size = static_cast<float>(ClampDouble(*v->AsDouble(), 0.2, 50.0));
@@ -934,6 +1005,8 @@ inline RendererConfigPtr CreateDefaultRendererConfig(RendererKind kind) {
             return std::make_shared<AxesRendererConfig>();
         case RendererKind::PointCloud:
             return std::make_shared<PointCloudRendererConfig>();
+        case RendererKind::MultiTofPoints:
+            return std::make_shared<MultiTofPointsRendererConfig>();
         case RendererKind::Pose2D:
             return std::make_shared<Pose2DRendererConfig>();
         case RendererKind::Pose3D:

@@ -65,8 +65,7 @@ void AppController::InitializeFromConfigStore() {
 
     WorkspaceConfig ws;
     if (!config_store_.LoadWorkspace(state_.active_workspace, ws)) {
-        ws = ConfigStore::CreateDefaultWorkspaceConfig();
-        ws.name = state_.active_workspace;
+        ws = ConfigStore::CreateDefaultWorkspaceConfigFor(state_.active_workspace);
         config_store_.SaveWorkspace(ws);
     }
     ApplyWorkspaceConfig(ws);
@@ -769,8 +768,7 @@ void AppController::RegisterBuiltinCommands() {
 
             WorkspaceConfig ws;
             if (!config_store_.LoadWorkspace(target, ws)) {
-                ws = ConfigStore::CreateDefaultWorkspaceConfig();
-                ws.name = target;
+                ws = ConfigStore::CreateDefaultWorkspaceConfigFor(target);
                 config_store_.SaveWorkspace(ws);
             }
             ApplyWorkspaceConfig(ws);
@@ -1145,15 +1143,18 @@ void AppController::RegisterBuiltinCommands() {
     commands_.RegisterCommand(
         CommandDescriptor{
             "renderer.add",
-            "Add a new layer renderer (grid, axes, point_cloud, pose_2d, pose_3d, path, marker_array, log_view, details, or images) to the sidebar.",
+            "Add a new layer renderer (grid, axes, point_cloud, multi_tof_points, pose_2d, pose_3d, path, marker_array, log_view, details, or images) to the sidebar.",
             {
-                {"kind", "string", "Renderer kind: grid, axes, point_cloud, pose_2d, pose_3d, path, marker_array, log_view, details, or images.", true},
+                {"kind", "string", "Renderer kind: grid, axes, point_cloud, multi_tof_points, pose_2d, pose_3d, path, marker_array, log_view, details, or images.", true},
                 {"name", "string", "Optional display name.", false},
                 {"topic", "string", "Optional bound topic.", false},
-                {"decay_ms", "int", "Optional decay window in milliseconds (default 100; 0 requires exact timestamp match; PointCloud / Pose2D / Pose3D / Path / MarkerArray).", false},
-                {"sync_pose_type", "string", "Optional sync pose type: None, pose_2d, or pose_3d (PointCloud / Path / MarkerArray).", false},
+                {"decay_ms", "int", "Optional decay window in milliseconds (default 100; 0 requires exact timestamp match; PointCloud / MultiTofPoints / Pose2D / Pose3D / Path / MarkerArray).", false},
+                {"sync_pose_type", "string", "Optional sync pose type: None, pose_2d, or pose_3d (PointCloud / Path / MarkerArray; MultiTofPoints supports pose_3d only).", false},
                 {"sync_pose_topic", "string", "Optional pose topic for map synchronization.", false},
                 {"color_name", "string", "Optional color preset.", false},
+                {"top_color", "string", "Optional tof_id=0 (Top) color preset (MultiTofPoints).", false},
+                {"rear_color", "string", "Optional tof_id=1 (Rear) color preset (MultiTofPoints).", false},
+                {"bottom_color", "string", "Optional tof_id=2 (Bottom) color preset (MultiTofPoints).", false},
                 {"point_size", "number", "Optional point size, arrow scale, or axis length.", false}
             }
         },
@@ -1304,11 +1305,14 @@ void AppController::RegisterBuiltinCommands() {
                 {"name", "string", "Updated display name.", false},
                 {"enabled", "bool", "Enable or disable rendering.", false},
                 {"expanded", "bool", "Expand or collapse sidebar card.", false},
-                {"topic", "string", "Bound data topic (PointCloud / Pose / Path / MarkerArray / LogView / Details / Images).", false},
-                {"decay_ms", "int", "Display decay window in milliseconds (0 requires exact timestamp match; PointCloud / Pose2D / Pose3D / Path / MarkerArray).", false},
-                {"sync_pose_type", "string", "Unique sync pose type (PointCloud / Path / MarkerArray).", false},
-                {"sync_pose_topic", "string", "Bound sync pose topic (PointCloud / Path / MarkerArray).", false},
+                {"topic", "string", "Bound data topic (PointCloud / MultiTofPoints / Pose / Path / MarkerArray / LogView / Details / Images).", false},
+                {"decay_ms", "int", "Display decay window in milliseconds (0 requires exact timestamp match; PointCloud / MultiTofPoints / Pose2D / Pose3D / Path / MarkerArray).", false},
+                {"sync_pose_type", "string", "Unique sync pose type (PointCloud / Path / MarkerArray; MultiTofPoints supports pose_3d only).", false},
+                {"sync_pose_topic", "string", "Bound sync pose topic (PointCloud / MultiTofPoints / Path / MarkerArray).", false},
                 {"color_name", "string", "Color preset name (Grid / Axes / PointCloud / Pose / Path / MarkerArray).", false},
+                {"top_color", "string", "Color preset for tof_id=0 (Top) sub-cloud (MultiTofPoints).", false},
+                {"rear_color", "string", "Color preset for tof_id=1 (Rear) sub-cloud (MultiTofPoints).", false},
+                {"bottom_color", "string", "Color preset for tof_id=2 (Bottom) sub-cloud (MultiTofPoints).", false},
                 {"line_width", "number", "Line width in meters (Path / MarkerArray).", false},
                 {"show_orientation", "bool", "Render heading arrows at path waypoints (Path).", false},
                 {"arrow_length", "number", "Heading arrow length in meters (Path).", false},

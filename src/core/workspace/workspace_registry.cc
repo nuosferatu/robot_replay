@@ -2,6 +2,7 @@
 
 #include "core/parsers/builtin_parsers.h"
 #include "core/workspace/default_workspace.h"
+#include "core/workspace/tof_dynamic_obstacle_workspace.h"
 
 namespace robot_replay {
 
@@ -139,6 +140,9 @@ std::string GetFixedSimSpeedFromConfig(const JsonValue& config) {
 
 WorkspaceRegistry::WorkspaceRegistry() {
     Register("default", []() { return std::make_unique<DefaultWorkspace>(); });
+    Register(TofDynamicObstacleWorkspace::WORKSPACE_NAME, []() {
+        return std::make_unique<TofDynamicObstacleWorkspace>();
+    });
 }
 
 void WorkspaceRegistry::Register(const std::string& name, Factory factory) {

@@ -48,6 +48,9 @@
     "pc_colormap_label": "Color palette mapped across the selected Min to Max range.",
     "pc_min_value_label": "Lower bound of the attribute value mapped to the start of the colormap.",
     "pc_max_value_label": "Upper bound of the attribute value mapped to the end of the colormap.",
+    "tof_top_color_label": "Independent color preset for the Top ToF sub-cloud (tof_id = 0).",
+    "tof_rear_color_label": "Independent color preset for the Rear ToF sub-cloud (tof_id = 1).",
+    "tof_bottom_color_label": "Independent color preset for the Bottom ToF sub-cloud (tof_id = 2).",
     "pose_style_label": "Pose visual representation: Arrow, Ray, or Robot.",
     "pose_length_label": "Physical length in meters of the rendered pose indicator.",
     "sync_pose_type_label": "Pose data type (Pose2D or Pose3D) used to transform into the 'map' frame.",
@@ -136,7 +139,7 @@
     "workspace_config_button": "Click to open workspace parser and simulation configuration.",
     "frame_dropdown": "Click to switch 3D display frame between 'map' and 'base_link'.",
     "camera_header": "Click to expand or collapse live 3D camera telemetry.",
-    "add_renderer_button": "Click to add a new Grid, Axes, Point Cloud, Pose, Path, Marker Array, Log View, Details, or Images renderer.",
+    "add_renderer_button": "Click to add a new Grid, Axes, Point Cloud, Multi ToF Points, Pose, Path, Marker Array, Log View, Details, or Images renderer.",
     "renderer_card_header": "Left-click to expand or collapse; right-click to reorder, duplicate, or remove.",
     "renderer_enable_checkbox": "Click to enable or disable this renderer.",
     "name_input": "Type a new display name and press Enter to apply.",
@@ -194,7 +197,10 @@
       "DetailsTextParser": "Enable parsing details.txt structured key-value lines into multi-topic Details streams during log replay.",
       "MonoImageDirParser": "Enable scanning cam_front/ timestamped single-camera images by path into /input/camera/front.",
       "StereoImageDirParser": "Enable scanning cam_stereo/ timestamped left/right stereo images by path into /input/camera/stereo (keeps unmatched single-side frames).",
-      "MarkerArrayTextParser": "Enable parsing markers.txt 2D/3D geometric primitives grouped by timestamp into /input/markers/all."
+      "MarkerArrayTextParser": "Enable parsing markers.txt 2D/3D geometric primitives grouped by timestamp into /input/markers/all.",
+      "MultiTofPointsParser": "Enable parsing NAV_binId10 binary ToF logs into aggregated MultiTofPoints frames on /input/tof/multi_points.",
+      "SlamPose3DParser": "Enable parsing PERCEPTOR_slamPose3D logs into Pose3D records on /input/localization/slam_pose_3d.",
+      "PerceptorLogParser": "Enable parsing PERCEPTOR_normal text logs with severity/dispatch/response tag classification into /input/perceptor/log."
     },
     "simulation": {
       "feed_mode": "Controls how staged timeline data is dispatched to the simulation workspace: 'Follow Playback' advances strictly with the viewer cursor; 'Fixed Speed' dispatches independently in the background at the configured rate.",

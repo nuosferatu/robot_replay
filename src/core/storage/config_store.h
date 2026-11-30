@@ -65,6 +65,9 @@ public:
     // 生成首次启动时的默认初始 Workspace 配置
     static WorkspaceConfig CreateDefaultWorkspaceConfig();
 
+    // 按具名工作区生成对应的初始默认布局（未特化的工作区沿用 default 布局模板）
+    static WorkspaceConfig CreateDefaultWorkspaceConfigFor(const std::string& name);
+
     // 将 WorkspaceConfig 序列化为规范 JSON（用于落盘与内存基线差异比对）
     static JsonValue SerializeWorkspace(const WorkspaceConfig& ws);
 

@@ -55,6 +55,30 @@ endif()
 
 add_test(NAME selection_test COMMAND selection_test)
 
+add_executable(nezha_tof_workspace_test
+    nezha_tof_workspace_test.cc
+)
+
+target_link_libraries(nezha_tof_workspace_test
+    PRIVATE
+        robot_replay_core
+)
+
+target_compile_definitions(nezha_tof_workspace_test
+    PRIVATE
+        ROBOT_REPLAY_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+
+target_compile_features(nezha_tof_workspace_test PRIVATE cxx_std_20)
+
+if(MSVC)
+    target_compile_options(nezha_tof_workspace_test PRIVATE /W4)
+else()
+    target_compile_options(nezha_tof_workspace_test PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+add_test(NAME nezha_tof_workspace_test COMMAND nezha_tof_workspace_test)
+
 add_executable(ui_menu_test
     ui_menu_test.cc
     ../src/app/log_list_model.h

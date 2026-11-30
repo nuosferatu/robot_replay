@@ -31,6 +31,7 @@ enum class SelectionHighlightStyle { Outline, TranslucentTint, BoundingBox };
 enum class PickableEntityKind {
     // 当前对象级（完整消息级）
     PointCloudObject,
+    MultiTofPointsObject,
     Pose2DObject,
     Pose3DObject,
     // 当前元素级（细粒度图元级）
@@ -150,6 +151,8 @@ inline std::string PickableEntityKindToString(PickableEntityKind kind) {
     switch (kind) {
         case PickableEntityKind::PointCloudObject:
             return "point_cloud";
+        case PickableEntityKind::MultiTofPointsObject:
+            return "multi_tof_points";
         case PickableEntityKind::Pose2DObject:
             return "pose_2d";
         case PickableEntityKind::Pose3DObject:
@@ -184,6 +187,8 @@ inline std::string PickableEntityKindDisplayName(PickableEntityKind kind) {
     switch (kind) {
         case PickableEntityKind::PointCloudObject:
             return "Point Cloud";
+        case PickableEntityKind::MultiTofPointsObject:
+            return "Multi ToF Points";
         case PickableEntityKind::Pose2DObject:
             return "Pose 2D";
         case PickableEntityKind::Pose3DObject:

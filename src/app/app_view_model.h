@@ -338,6 +338,9 @@ public:
     Q_INVOKABLE void setRendererAxisColor(const QString& id,
                                           const QString& axis,
                                           const QString& color_name);
+    Q_INVOKABLE void setRendererTofColor(const QString& id,
+                                         const QString& sensor,
+                                         const QString& color_name);
     Q_INVOKABLE void setRendererAxisLength(const QString& id, double length);
     Q_INVOKABLE void setRendererLineRadius(const QString& id, double radius);
     Q_INVOKABLE void setRendererHeadRatio(const QString& id, double ratio);

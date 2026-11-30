@@ -12,6 +12,8 @@ add_library(robot_replay_core STATIC
     parsers/file_parser.h
     parsers/builtin_parsers.h
     parsers/builtin_parsers.cc
+    parsers/nezha_parsers.h
+    parsers/nezha_parsers.cc
     storage/timeline_store.h
     storage/timeline_store.cc
     storage/staging_queue.h
@@ -26,6 +28,8 @@ add_library(robot_replay_core STATIC
     workspace/simulation_workspace.h
     workspace/default_workspace.h
     workspace/default_workspace.cc
+    workspace/tof_dynamic_obstacle_workspace.h
+    workspace/tof_dynamic_obstacle_workspace.cc
     workspace/workspace_registry.h
     workspace/workspace_registry.cc
     selection/selection_types.h

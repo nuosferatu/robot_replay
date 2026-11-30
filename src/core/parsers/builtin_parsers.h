@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/parsers/file_parser.h"
+#include "core/parsers/nezha_parsers.h"
 
 namespace robot_replay {
 

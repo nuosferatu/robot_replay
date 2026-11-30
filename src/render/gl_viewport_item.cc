@@ -1713,6 +1713,65 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
             continue;
         }
 
+        // 3b. 多路 ToF 聚合点云专用渲染器（单消息内三个 tof_id 子点云使用各自独立选择的颜色渲染，仅支持 Pose3D 位姿同步）
+        if (const auto* multi_tof_cfg =
+                dynamic_cast<const MultiTofPointsRendererConfig*>(renderer_ptr.get())) {
+            if (multi_tof_cfg->topic.empty()) {
+                continue;
+            }
+            const TopicSlice* slice =
+                scene.snapshot.FindTopic(DataType::MultiTofPoints, multi_tof_cfg->topic);
+            if (slice == nullptr ||
+                slice->IsExpiredAt(scene.snapshot.timestamp_ms, multi_tof_cfg->decay_ms)) {
+                continue;
+            }
+            const DataRecord* latest = slice->LatestRecord();
+            if (latest == nullptr || !latest->payload ||
+                latest->data_type != DataType::MultiTofPoints) {
+                continue;
+            }
+            const auto* multi_payload =
+                dynamic_cast<const MultiTofPointsPayload*>(latest->payload.get());
+            if (multi_payload == nullptr || !multi_payload->HasAnyPoints()) {
+                continue;
+            }
+
+            const RigidTransform3D sync_tf = ResolveSyncTransform(
+                scene,
+                DataType::MultiTofPoints,
+                multi_tof_cfg->sync_pose_type,
+                multi_tof_cfg->sync_pose_topic,
+                slice->matched_ts_ms
+            );
+
+            const std::array<ColorRgb, MULTI_TOF_SENSOR_COUNT> sensor_colors = {
+                ResolvePresetColor(multi_tof_cfg->top_color, light_theme),
+                ResolvePresetColor(multi_tof_cfg->rear_color, light_theme),
+                ResolvePresetColor(multi_tof_cfg->bottom_color, light_theme)
+            };
+
+            PointCloudDrawBatch batch;
+            batch.point_size = multi_tof_cfg->point_size;
+            batch.vertices.reserve(multi_payload->TotalPointCount());
+
+            for (size_t sensor_idx = 0; sensor_idx < MULTI_TOF_SENSOR_COUNT; ++sensor_idx) {
+                const auto& sub_opt = multi_payload->sub_clouds[sensor_idx];
+                if (!sub_opt.has_value() || sub_opt->points.empty()) {
+                    continue;
+                }
+                const ColorRgb color = sensor_colors[sensor_idx];
+                for (const auto& pt : sub_opt->points) {
+                    const Vec3f wp = sync_tf.ApplyPoint({pt.x, pt.y, pt.z});
+                    batch.vertices.push_back({wp.x, wp.y, wp.z, color.r, color.g, color.b, 1.0f});
+                }
+            }
+
+            if (!batch.vertices.empty()) {
+                out_clouds.push_back(std::move(batch));
+            }
+            continue;
+        }
+
         // 4. 2D 平面位姿渲染器（支持 arrow / ray / robot 三种 2D 样式）
         if (const auto* pose2d_cfg =
                 dynamic_cast<const Pose2DRendererConfig*>(renderer_ptr.get())) {

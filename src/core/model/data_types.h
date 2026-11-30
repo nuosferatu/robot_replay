@@ -1,10 +1,12 @@
 #ifndef ROBOT_REPLAY_CORE_MODEL_DATA_TYPES_H_
 #define ROBOT_REPLAY_CORE_MODEL_DATA_TYPES_H_
 
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <variant>
 #include <vector>
@@ -17,6 +19,7 @@ namespace robot_replay {
 enum class DataType {
     Unknown,
     PointCloud3D,
+    MultiTofPoints,
     Pose2D,
     Pose3D,
     TextLog,
@@ -30,6 +33,8 @@ inline std::string DataTypeToString(DataType type) {
     switch (type) {
         case DataType::PointCloud3D:
             return "point_cloud_3d";
+        case DataType::MultiTofPoints:
+            return "multi_tof_points";
         case DataType::Pose2D:
             return "pose_2d";
         case DataType::Pose3D:
@@ -53,6 +58,10 @@ inline std::string DataTypeToString(DataType type) {
 inline bool TryParseDataType(const std::string& text, DataType& out_type) {
     if (text == "point_cloud_3d") {
         out_type = DataType::PointCloud3D;
+        return true;
+    }
+    if (text == "multi_tof_points") {
+        out_type = DataType::MultiTofPoints;
         return true;
     }
     if (text == "pose_2d") {
@@ -87,12 +96,16 @@ inline bool TryParseDataType(const std::string& text, DataType& out_type) {
 }
 
 // 显式定义数据类型之间的位姿同步兼容关系：
-// 3D 点云、路径与几何图元数组均允许与 2D 位姿或 3D 位姿同步，后续扩展新位姿类型只需在此登记。
+// - 3D 点云、路径与几何图元数组均允许与 2D 位姿或 3D 位姿同步；
+// - MultiTofPoints 多路 ToF 点云仅允许与 3D 位姿（Pose3D）同步。
 inline std::vector<DataType> ListSupportedSyncPoseTypes(DataType source_type) {
     if (source_type == DataType::PointCloud3D ||
         source_type == DataType::Path ||
         source_type == DataType::MarkerArray) {
         return {DataType::Pose2D, DataType::Pose3D};
+    }
+    if (source_type == DataType::MultiTofPoints) {
+        return {DataType::Pose3D};
     }
     return {};
 }
@@ -140,6 +153,145 @@ struct PointCloudPayload : public DataPayload {
         JsonValue root = JsonValue::MakeObject();
         root.SetField("type", DataTypeToString(Type()));
         root.SetField("point_count", static_cast<int64_t>(points.size()));
+        return root;
+    }
+};
+
+// MultiTofPoints 传感器标识（对齐 Nezha NAV_binId10 header.tofId：0=top, 1=rear, 2=bottom）
+enum class TofSensorId : uint8_t {
+    Top = 0,
+    Rear = 1,
+    Bottom = 2
+};
+
+inline constexpr size_t MULTI_TOF_SENSOR_COUNT = 3;
+
+inline std::string TofSensorIdToString(TofSensorId id) {
+    switch (id) {
+        case TofSensorId::Top:
+            return "top";
+        case TofSensorId::Rear:
+            return "rear";
+        case TofSensorId::Bottom:
+            return "bottom";
+    }
+    return "unknown";
+}
+
+// ToF 曝光/数据类型枚举（对齐 Bin10HeaderToFWithExpose::dataType）
+enum class TofExposureType : uint8_t {
+    Flood = 0,
+    ShortSpot = 1,
+    LongSpot = 2,
+    HdrFlood = 3,
+    HdrSpot = 4,
+    Merged = 5,
+    Wire = 6,
+    Unknown = 255
+};
+
+// 单个 ToF 3D 点（C++20 强类型结构，坐标单位：米）
+struct TofPoint3D {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    uint16_t amplitude = 0;
+    uint8_t row = 0;
+    uint8_t col = 0;
+    float confidence = 0.0f;
+    uint8_t flag = 0;
+};
+
+// 单路 ToF 传感器（单个 tof_id）子点云
+struct TofSubCloud {
+    TofSensorId sensor_id = TofSensorId::Top;
+    TofExposureType exposure = TofExposureType::Unknown;
+    uint32_t expose_time = 0;
+    uint32_t frame_timestamp_ms = 0;
+    std::vector<TofPoint3D> points;
+
+    bool Empty() const noexcept {
+        return points.empty();
+    }
+
+    size_t EstimateMemoryBytes() const noexcept {
+        return sizeof(TofSubCloud) + points.size() * sizeof(TofPoint3D);
+    }
+
+    // 转换为标准 PointCloudPayload（intensity 使用 confidence 保持与参考解析器一致）
+    std::shared_ptr<PointCloudPayload> ToPointCloudPayload() const {
+        auto cloud = std::make_shared<PointCloudPayload>();
+        cloud->points.reserve(points.size());
+        for (const auto& pt : points) {
+            cloud->points.push_back(Point3f{pt.x, pt.y, pt.z, pt.confidence});
+        }
+        return cloud;
+    }
+};
+
+// 多路 ToF 聚合点云载荷（非 POD C++20 类型：单条消息聚合 tof_id 0/1/2 三路可选子点云）
+struct MultiTofPointsPayload : public DataPayload {
+    std::array<std::optional<TofSubCloud>, MULTI_TOF_SENSOR_COUNT> sub_clouds;
+
+    std::optional<TofSubCloud>& SubCloud(TofSensorId id) {
+        return sub_clouds[static_cast<size_t>(id)];
+    }
+
+    const std::optional<TofSubCloud>& SubCloud(TofSensorId id) const {
+        return sub_clouds[static_cast<size_t>(id)];
+    }
+
+    bool HasAnyPoints() const noexcept {
+        for (const auto& slot : sub_clouds) {
+            if (slot.has_value() && !slot->points.empty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    size_t TotalPointCount() const noexcept {
+        size_t total = 0;
+        for (const auto& slot : sub_clouds) {
+            if (slot.has_value()) {
+                total += slot->points.size();
+            }
+        }
+        return total;
+    }
+
+    DataType Type() const override {
+        return DataType::MultiTofPoints;
+    }
+
+    size_t EstimateMemoryBytes() const override {
+        size_t total = sizeof(MultiTofPointsPayload);
+        for (const auto& slot : sub_clouds) {
+            if (slot.has_value()) {
+                total += slot->points.size() * sizeof(TofPoint3D);
+            }
+        }
+        return total;
+    }
+
+    JsonValue SummaryToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("type", DataTypeToString(Type()));
+        root.SetField("total_point_count", static_cast<int64_t>(TotalPointCount()));
+        int64_t active_sensors = 0;
+        JsonValue by_sensor = JsonValue::MakeObject();
+        for (size_t i = 0; i < MULTI_TOF_SENSOR_COUNT; ++i) {
+            const auto sensor_id = static_cast<TofSensorId>(i);
+            const int64_t pt_count = sub_clouds[i].has_value()
+                                         ? static_cast<int64_t>(sub_clouds[i]->points.size())
+                                         : 0;
+            if (sub_clouds[i].has_value()) {
+                ++active_sensors;
+            }
+            by_sensor.SetField(TofSensorIdToString(sensor_id), pt_count);
+        }
+        root.SetField("active_sensor_count", active_sensors);
+        root.SetField("by_sensor", std::move(by_sensor));
         return root;
     }
 };

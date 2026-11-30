@@ -2403,6 +2403,7 @@ Window {
                                         { id: "grid", label: "Grid", checked: false },
                                         { id: "axes", label: "Axes", checked: false },
                                         { id: "point_cloud", label: "Point Cloud", checked: false },
+                                        { id: "multi_tof_points", label: "Multi ToF Points", checked: false },
                                         { id: "pose_2d", label: "Pose 2D", checked: false },
                                         { id: "pose_3d", label: "Pose 3D", checked: false },
                                         { id: "path", label: "Path", checked: false },
@@ -2413,7 +2414,7 @@ Window {
                                     ],
                                     function(kind) { AppViewModel.addRenderer(kind) },
                                     false,
-                                    132
+                                    148
                                 )
                             }
                         }
@@ -3034,6 +3035,7 @@ Window {
                                         // ---------- 数据绑定 Topic（动态刷新 + 末尾固定 Custom... 手动添加） ----------
                                         Item {
                                             visible: modelData.kind === "point_cloud" ||
+                                                     modelData.kind === "multi_tof_points" ||
                                                      modelData.kind === "pose_2d" ||
                                                      modelData.kind === "pose_3d" ||
                                                      modelData.kind === "path" ||
@@ -3095,6 +3097,7 @@ Window {
                                         // ---------- 独立过期窗口 Decay (ms)（默认 100ms，0 表示仅当前毫秒精确匹配；仅向左回看过去窗口） ----------
                                         Item {
                                             visible: modelData.kind === "point_cloud" ||
+                                                     modelData.kind === "multi_tof_points" ||
                                                      modelData.kind === "pose_2d" ||
                                                      modelData.kind === "pose_3d" ||
                                                      modelData.kind === "path" ||
@@ -3134,9 +3137,10 @@ Window {
                                             }
                                         }
 
-                                        // ---------- 两级位姿同步配置（PointCloud / Path / MarkerArray 共用） ----------
+                                        // ---------- 两级位姿同步配置（PointCloud / MultiTofPoints / Path / MarkerArray 共用） ----------
                                         Item {
                                             visible: modelData.kind === "point_cloud" ||
+                                                     modelData.kind === "multi_tof_points" ||
                                                      modelData.kind === "path" ||
                                                      modelData.kind === "marker_array"
                                             width: parent.propRowWidth
@@ -3183,6 +3187,7 @@ Window {
 
                                         Item {
                                             visible: (modelData.kind === "point_cloud" ||
+                                                      modelData.kind === "multi_tof_points" ||
                                                       modelData.kind === "path" ||
                                                       modelData.kind === "marker_array") &&
                                                      modelData.syncPoseType !== "None"
@@ -3645,9 +3650,131 @@ Window {
                                             }
                                         }
 
-                                        // ---------- PointCloud 点尺寸（px） ----------
+                                        // ---------- MultiTofPoints 三路 ToF 子点云独立配色（tof_id 0=Top / 1=Rear / 2=Bottom） ----------
                                         Item {
-                                            visible: modelData.kind === "point_cloud"
+                                            visible: modelData.kind === "multi_tof_points"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Top Color"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.tof_top_color_label")
+                                                }
+                                            }
+
+                                            AppDropdown {
+                                                id: tofTopColorDrop
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                currentValue: modelData.topColor
+                                                externalPopup: true
+                                                expanded: mainWindow.isPopupActive("tof_top_" + modelData.id)
+                                                onToggleRequested: {
+                                                    const rid = modelData.id
+                                                    mainWindow.openPopup(
+                                                        "tof_top_" + rid,
+                                                        tofTopColorDrop,
+                                                        mainWindow.buildCheckItems(mainWindow.colorPresets, modelData.topColor, false),
+                                                        function(val) { AppViewModel.setRendererTofColor(rid, "top", val) },
+                                                        false,
+                                                        tofTopColorDrop.width
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "multi_tof_points"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Rear Color"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.tof_rear_color_label")
+                                                }
+                                            }
+
+                                            AppDropdown {
+                                                id: tofRearColorDrop
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                currentValue: modelData.rearColor
+                                                externalPopup: true
+                                                expanded: mainWindow.isPopupActive("tof_rear_" + modelData.id)
+                                                onToggleRequested: {
+                                                    const rid = modelData.id
+                                                    mainWindow.openPopup(
+                                                        "tof_rear_" + rid,
+                                                        tofRearColorDrop,
+                                                        mainWindow.buildCheckItems(mainWindow.colorPresets, modelData.rearColor, false),
+                                                        function(val) { AppViewModel.setRendererTofColor(rid, "rear", val) },
+                                                        false,
+                                                        tofRearColorDrop.width
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "multi_tof_points"
+                                            width: parent.propRowWidth
+                                            height: Theme.controlHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: "Bottom Color"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.tof_bottom_color_label")
+                                                }
+                                            }
+
+                                            AppDropdown {
+                                                id: tofBottomColorDrop
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                currentValue: modelData.bottomColor
+                                                externalPopup: true
+                                                expanded: mainWindow.isPopupActive("tof_bottom_" + modelData.id)
+                                                onToggleRequested: {
+                                                    const rid = modelData.id
+                                                    mainWindow.openPopup(
+                                                        "tof_bottom_" + rid,
+                                                        tofBottomColorDrop,
+                                                        mainWindow.buildCheckItems(mainWindow.colorPresets, modelData.bottomColor, false),
+                                                        function(val) { AppViewModel.setRendererTofColor(rid, "bottom", val) },
+                                                        false,
+                                                        tofBottomColorDrop.width
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- PointCloud / MultiTofPoints 点尺寸（px） ----------
+                                        Item {
+                                            visible: modelData.kind === "point_cloud" ||
+                                                     modelData.kind === "multi_tof_points"
                                             width: parent.propRowWidth
                                             height: Theme.controlHeight
 

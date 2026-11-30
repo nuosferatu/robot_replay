@@ -604,6 +604,9 @@ QVariantList AppViewModel::RenderersModel() const {
         item.insert(QStringLiteral("axisXColor"), QStringLiteral("red"));
         item.insert(QStringLiteral("axisYColor"), QStringLiteral("green"));
         item.insert(QStringLiteral("axisZColor"), QStringLiteral("blue"));
+        item.insert(QStringLiteral("topColor"), QStringLiteral("cyan"));
+        item.insert(QStringLiteral("rearColor"), QStringLiteral("amber"));
+        item.insert(QStringLiteral("bottomColor"), QStringLiteral("green"));
         item.insert(QStringLiteral("poseStyle"), QStringLiteral("arrow"));
         item.insert(QStringLiteral("length"), 1.2);
         item.insert(QStringLiteral("lineRadius"), 0.03);
@@ -695,6 +698,51 @@ QVariantList AppViewModel::RenderersModel() const {
             }
             if (!pc->sync_pose_topic.empty()) {
                 sync_topics = MergeUnique(sync_topics, QString::fromStdString(pc->sync_pose_topic));
+            }
+        } else if (const auto* mt = dynamic_cast<const MultiTofPointsRendererConfig*>(r.get())) {
+            item.insert(
+                QStringLiteral("topic"),
+                mt->topic.empty() ? QStringLiteral("None") : QString::fromStdString(mt->topic)
+            );
+            item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(mt->decay_ms));
+            item.insert(
+                QStringLiteral("syncPoseType"),
+                mt->sync_pose_type.empty() ? QStringLiteral("None")
+                                           : QString::fromStdString(mt->sync_pose_type)
+            );
+            item.insert(
+                QStringLiteral("syncPoseTopic"),
+                mt->sync_pose_topic.empty() ? QStringLiteral("None")
+                                            : QString::fromStdString(mt->sync_pose_topic)
+            );
+            item.insert(QStringLiteral("topColor"), QString::fromStdString(mt->top_color));
+            item.insert(QStringLiteral("rearColor"), QString::fromStdString(mt->rear_color));
+            item.insert(QStringLiteral("bottomColor"), QString::fromStdString(mt->bottom_color));
+            item.insert(QStringLiteral("pointSize"), static_cast<double>(mt->point_size));
+
+            avail_topics.append(QStringLiteral("None"));
+            for (const auto& t : store.ListTopicsByType(DataType::MultiTofPoints)) {
+                avail_topics.append(QString::fromStdString(t));
+            }
+            if (!mt->topic.empty()) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(mt->topic));
+            }
+
+            supported_pose_types.append(QStringLiteral("None"));
+            for (DataType dt : ListSupportedSyncPoseTypes(DataType::MultiTofPoints)) {
+                supported_pose_types.append(QString::fromStdString(DataTypeToString(dt)));
+            }
+
+            sync_topics.append(QStringLiteral("None"));
+            DataType selected_pose_type = DataType::Unknown;
+            if (!mt->sync_pose_type.empty() &&
+                TryParseDataType(mt->sync_pose_type, selected_pose_type)) {
+                for (const auto& t : store.ListTopicsByType(selected_pose_type)) {
+                    sync_topics.append(QString::fromStdString(t));
+                }
+            }
+            if (!mt->sync_pose_topic.empty()) {
+                sync_topics = MergeUnique(sync_topics, QString::fromStdString(mt->sync_pose_topic));
             }
         } else if (const auto* pose2d = dynamic_cast<const Pose2DRendererConfig*>(r.get())) {
             item.insert(
@@ -1935,6 +1983,21 @@ void AppViewModel::setRendererAxisColor(const QString& id,
         args.SetField("axis_y_color", color_name.toStdString());
     } else if (axis == QStringLiteral("z")) {
         args.SetField("axis_z_color", color_name.toStdString());
+    }
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererTofColor(const QString& id,
+                                       const QString& sensor,
+                                       const QString& color_name) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    if (sensor == QStringLiteral("top")) {
+        args.SetField("top_color", color_name.toStdString());
+    } else if (sensor == QStringLiteral("rear")) {
+        args.SetField("rear_color", color_name.toStdString());
+    } else if (sensor == QStringLiteral("bottom")) {
+        args.SetField("bottom_color", color_name.toStdString());
     }
     controller_.ExecuteCommand("renderer.update", args);
 }

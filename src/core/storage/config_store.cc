@@ -411,4 +411,107 @@ WorkspaceConfig ConfigStore::CreateDefaultWorkspaceConfig() {
     return ws;
 }
 
+WorkspaceConfig ConfigStore::CreateDefaultWorkspaceConfigFor(const std::string& name) {
+    if (name != "tof_dynamic_obstacle") {
+        WorkspaceConfig ws = CreateDefaultWorkspaceConfig();
+        if (!name.empty()) {
+            ws.name = name;
+        }
+        return ws;
+    }
+
+    WorkspaceConfig ws;
+    ws.name = "tof_dynamic_obstacle";
+
+    auto grid = std::make_shared<GridRendererConfig>();
+    grid->id = "renderer_1";
+    grid->name = "Grid";
+    grid->enabled = true;
+    grid->expanded = false;
+    grid->color_name = "gray";
+    grid->grid_resolution = 1.0;
+    grid->grid_subdivisions = 5;
+    grid->grid_major_cells = 8;
+    ws.renderers.push_back(std::move(grid));
+
+    auto axes = std::make_shared<AxesRendererConfig>();
+    axes->id = "renderer_2";
+    axes->name = "Axes";
+    axes->enabled = true;
+    axes->expanded = false;
+    axes->shape_style = "flat";
+    axes->axes_style = "rgb";
+    axes->color_name = "cyan";
+    axes->axis_x_color = "red";
+    axes->axis_y_color = "green";
+    axes->axis_z_color = "blue";
+    axes->axis_length = 1.0f;
+    axes->line_radius = 0.02f;
+    axes->head_ratio = 0.2f;
+    axes->head_radius = 0.05f;
+    ws.renderers.push_back(std::move(axes));
+
+    auto multi_tof = std::make_shared<MultiTofPointsRendererConfig>();
+    multi_tof->id = "renderer_3";
+    multi_tof->name = "Multi ToF Points";
+    multi_tof->enabled = true;
+    multi_tof->expanded = false;
+    multi_tof->topic = "/input/tof/multi_points";
+    multi_tof->sync_pose_type = "pose_3d";
+    multi_tof->sync_pose_topic = "/input/localization/slam_pose_3d";
+    multi_tof->top_color = "cyan";
+    multi_tof->rear_color = "amber";
+    multi_tof->bottom_color = "green";
+    multi_tof->point_size = 3.0f;
+    ws.renderers.push_back(std::move(multi_tof));
+
+    auto slam_pose = std::make_shared<Pose3DRendererConfig>();
+    slam_pose->id = "renderer_4";
+    slam_pose->name = "SLAM Pose 3D";
+    slam_pose->enabled = true;
+    slam_pose->expanded = false;
+    slam_pose->topic = "/input/localization/slam_pose_3d";
+    slam_pose->pose_style = "robot";
+    slam_pose->color_name = "amber";
+    slam_pose->length = 0.4f;
+    slam_pose->line_radius = 0.015f;
+    slam_pose->head_ratio = 0.3f;
+    slam_pose->head_radius = 0.04f;
+    slam_pose->robot_color = "blue";
+    slam_pose->robot_radius = 0.17f;
+    slam_pose->robot_height = 0.15f;
+    ws.renderers.push_back(std::move(slam_pose));
+
+    auto make_split_cloud = [](const std::string& id,
+                               const std::string& label,
+                               const std::string& topic,
+                               const std::string& color) {
+        auto pc = std::make_shared<PointCloudRendererConfig>();
+        pc->id = id;
+        pc->name = label;
+        pc->enabled = false;
+        pc->expanded = false;
+        pc->topic = topic;
+        pc->sync_pose_type = "pose_3d";
+        pc->sync_pose_topic = "/input/localization/slam_pose_3d";
+        pc->color_mode = "solid";
+        pc->color_name = color;
+        pc->point_size = 3.0f;
+        return pc;
+    };
+    ws.renderers.push_back(make_split_cloud("renderer_5", "ToF Top", "/sim/tof/top", "cyan"));
+    ws.renderers.push_back(make_split_cloud("renderer_6", "ToF Rear", "/sim/tof/rear", "amber"));
+    ws.renderers.push_back(make_split_cloud("renderer_7", "ToF Bottom", "/sim/tof/bottom", "green"));
+
+    auto perceptor_log = std::make_shared<LogViewRendererConfig>();
+    perceptor_log->id = "renderer_8";
+    perceptor_log->name = "Perceptor Log";
+    perceptor_log->enabled = false;
+    perceptor_log->expanded = false;
+    perceptor_log->topic = "/input/perceptor/log";
+    ws.renderers.push_back(std::move(perceptor_log));
+
+    return ws;
+}
+
 }  // namespace robot_replay

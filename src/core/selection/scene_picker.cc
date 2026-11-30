@@ -905,6 +905,8 @@ private:
 struct PickablePointCloudGroup {
     std::string renderer_id;
     std::string renderer_name;
+    RendererKind renderer_kind = RendererKind::PointCloud;
+    DataType data_type = DataType::PointCloud3D;
     std::string topic;
     std::string sync_pose_info;
     int64_t data_ts_ms = 0;
@@ -914,6 +916,7 @@ struct PickablePointCloudGroup {
     PickAabb3f bounds;
     std::vector<PickablePointPrimitive> world_points;
     std::vector<PickVec3f> local_points;
+    std::vector<int> point_tof_ids;  // 非空时记录 MultiTofPoints 每个点所属的 tof_id
 };
 
 struct PickableScene {
@@ -1098,8 +1101,8 @@ SelectedItem MaterializePointSelectedItem(uint64_t pick_id,
     item.id.pick_id = pick_id;
     item.id.renderer_id = group.renderer_id;
     item.id.renderer_name = group.renderer_name;
-    item.id.renderer_kind = RendererKind::PointCloud;
-    item.id.data_type = DataType::PointCloud3D;
+    item.id.renderer_kind = group.renderer_kind;
+    item.id.data_type = group.data_type;
     item.id.topic = group.topic;
     item.id.data_ts_ms = group.data_ts_ms;
     item.id.snapshot_ts_ms = group.snapshot_ts_ms;
@@ -1114,6 +1117,13 @@ SelectedItem MaterializePointSelectedItem(uint64_t pick_id,
     item.badge_text = "Point";
 
     PopulateCommonProvenanceProperties(item.properties, item.id);
+    if (idx < group.point_tof_ids.size() && group.point_tof_ids[idx] >= 0) {
+        const int tid = group.point_tof_ids[idx];
+        item.properties.push_back({
+            "ToF Sensor",
+            TofSensorIdToString(static_cast<TofSensorId>(tid)) + " (tof_id=" + std::to_string(tid) + ")"
+        });
+    }
     item.properties.push_back({"Point Index", "#" + std::to_string(wp.source_index)});
     item.properties.push_back({"World (X, Y, Z)", FormatVec3(wp.pos.x, wp.pos.y, wp.pos.z, 3) + " m"});
     if (!group.sync_pose_info.empty()) {
@@ -1124,6 +1134,10 @@ SelectedItem MaterializePointSelectedItem(uint64_t pick_id,
 
     JsonValue details = JsonValue::MakeObject();
     details.SetField("point_index", wp.source_index);
+    if (idx < group.point_tof_ids.size() && group.point_tof_ids[idx] >= 0) {
+        details.SetField("tof_id", static_cast<int64_t>(group.point_tof_ids[idx]));
+        details.SetField("tof_sensor", TofSensorIdToString(static_cast<TofSensorId>(group.point_tof_ids[idx])));
+    }
     details.SetField("x", static_cast<double>(wp.pos.x));
     details.SetField("y", static_cast<double>(wp.pos.y));
     details.SetField("z", static_cast<double>(wp.pos.z));
@@ -1310,6 +1324,153 @@ PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
                 details.SetField("point_count", static_cast<int64_t>(group.world_points.size()));
                 details.SetField("intensity_min", static_cast<double>(min_intensity));
                 details.SetField("intensity_max", static_cast<double>(max_intensity));
+                if (!group.sync_pose_info.empty()) {
+                    details.SetField("sync_pose", group.sync_pose_info);
+                }
+                obj.details = std::move(details);
+
+                obj.geometry.bounds = group.bounds;
+                obj.geometry.points = std::move(group.world_points);
+                scene.entities.push_back(std::move(obj));
+            } else {
+                scene.element_point_groups.push_back(std::move(group));
+            }
+            continue;
+        }
+
+        // 1b. 多路 ToF 聚合点云渲染器（仅支持 Pose3D 位姿同步，支持对象级与元素级拾取）
+        if (const auto* multi_tof_cfg =
+                dynamic_cast<const MultiTofPointsRendererConfig*>(renderer_ptr.get())) {
+            if (multi_tof_cfg->topic.empty()) {
+                continue;
+            }
+            const TopicSlice* slice =
+                snapshot.FindTopic(DataType::MultiTofPoints, multi_tof_cfg->topic);
+            if (slice == nullptr ||
+                slice->IsExpiredAt(snapshot.timestamp_ms, multi_tof_cfg->decay_ms)) {
+                continue;
+            }
+            const DataRecord* latest = slice->LatestRecord();
+            if (latest == nullptr || !latest->payload ||
+                latest->data_type != DataType::MultiTofPoints) {
+                continue;
+            }
+            const auto* multi_payload =
+                dynamic_cast<const MultiTofPointsPayload*>(latest->payload.get());
+            if (multi_payload == nullptr || !multi_payload->HasAnyPoints()) {
+                continue;
+            }
+
+            const Pose3DPayload* sync_pose_3d = nullptr;
+            std::string sync_info;
+            if (coord_frame == CoordFrame::Map &&
+                !multi_tof_cfg->sync_pose_type.empty() &&
+                !multi_tof_cfg->sync_pose_topic.empty()) {
+                DataType expected_pose_type = DataType::Unknown;
+                if (TryParseDataType(multi_tof_cfg->sync_pose_type, expected_pose_type) &&
+                    IsSyncCompatible(DataType::MultiTofPoints, expected_pose_type) &&
+                    expected_pose_type == DataType::Pose3D) {
+                    const DataRecord* pose_rec = snapshot.FindSyncedPose(
+                        DataType::Pose3D, multi_tof_cfg->sync_pose_topic, slice->matched_ts_ms
+                    );
+                    if (pose_rec != nullptr && pose_rec->payload) {
+                        sync_pose_3d = dynamic_cast<const Pose3DPayload*>(pose_rec->payload.get());
+                        if (sync_pose_3d != nullptr) {
+                            sync_info =
+                                multi_tof_cfg->sync_pose_type + ":" + multi_tof_cfg->sync_pose_topic;
+                        }
+                    }
+                }
+            }
+
+            const size_t total_points = multi_payload->TotalPointCount();
+            PickablePointCloudGroup group;
+            group.renderer_id = multi_tof_cfg->id;
+            group.renderer_name = multi_tof_cfg->name;
+            group.renderer_kind = RendererKind::MultiTofPoints;
+            group.data_type = DataType::MultiTofPoints;
+            group.topic = multi_tof_cfg->topic;
+            group.sync_pose_info = sync_info;
+            group.data_ts_ms = latest->data_ts_ms;
+            group.snapshot_ts_ms = snapshot.timestamp_ms;
+            group.coord_frame = CoordFrameToString(coord_frame);
+            group.point_size = multi_tof_cfg->point_size;
+            group.world_points.reserve(total_points);
+            group.local_points.reserve(total_points);
+            group.point_tof_ids.reserve(total_points);
+
+            int64_t running_index = 0;
+            std::array<int64_t, MULTI_TOF_SENSOR_COUNT> sensor_counts = {0, 0, 0};
+            for (size_t sensor_idx = 0; sensor_idx < MULTI_TOF_SENSOR_COUNT; ++sensor_idx) {
+                const auto& sub_opt = multi_payload->sub_clouds[sensor_idx];
+                if (!sub_opt.has_value() || sub_opt->points.empty()) {
+                    continue;
+                }
+                sensor_counts[sensor_idx] = static_cast<int64_t>(sub_opt->points.size());
+                for (const auto& pt : sub_opt->points) {
+                    float wx = pt.x;
+                    float wy = pt.y;
+                    float wz = pt.z;
+                    if (sync_pose_3d != nullptr) {
+                        double rx = 0.0;
+                        double ry = 0.0;
+                        double rz = 0.0;
+                        sync_pose_3d->RotateVector(pt.x, pt.y, pt.z, rx, ry, rz);
+                        wx = static_cast<float>(rx + sync_pose_3d->x);
+                        wy = static_cast<float>(ry + sync_pose_3d->y);
+                        wz = static_cast<float>(rz + sync_pose_3d->z);
+                    }
+
+                    PickablePointPrimitive wp;
+                    wp.pos = {wx, wy, wz};
+                    wp.intensity = pt.confidence;
+                    wp.point_size = multi_tof_cfg->point_size;
+                    wp.source_index = running_index++;
+
+                    group.bounds.Expand(wp.pos);
+                    group.world_points.push_back(wp);
+                    group.local_points.push_back({pt.x, pt.y, pt.z});
+                    group.point_tof_ids.push_back(static_cast<int>(sensor_idx));
+
+                    if (collect_occluders) {
+                        scene.occluder_points.push_back(wp);
+                    }
+                }
+            }
+
+            if (granularity == SelectionGranularity::Object) {
+                SelectedItem obj;
+                obj.id.pick_id = scene.next_pick_id++;
+                obj.id.renderer_id = group.renderer_id;
+                obj.id.renderer_name = group.renderer_name;
+                obj.id.renderer_kind = RendererKind::MultiTofPoints;
+                obj.id.data_type = DataType::MultiTofPoints;
+                obj.id.topic = group.topic;
+                obj.id.data_ts_ms = group.data_ts_ms;
+                obj.id.snapshot_ts_ms = group.snapshot_ts_ms;
+                obj.id.coord_frame = group.coord_frame;
+                obj.id.level = SelectionGranularity::Object;
+                obj.id.entity_kind = PickableEntityKind::MultiTofPointsObject;
+                obj.id.part_name = "multi_tof_points";
+                obj.id.key = group.renderer_id + "|" + group.topic + "|object";
+
+                obj.display_title = group.renderer_name;
+                obj.badge_text = "Multi ToF";
+
+                PopulateCommonProvenanceProperties(obj.properties, obj.id);
+                obj.properties.push_back({"Total Points", std::to_string(group.world_points.size())});
+                obj.properties.push_back({"Top (tof_id=0)", std::to_string(sensor_counts[0])});
+                obj.properties.push_back({"Rear (tof_id=1)", std::to_string(sensor_counts[1])});
+                obj.properties.push_back({"Bottom (tof_id=2)", std::to_string(sensor_counts[2])});
+                if (!group.sync_pose_info.empty()) {
+                    obj.properties.push_back({"Sync Pose", group.sync_pose_info});
+                }
+
+                JsonValue details = JsonValue::MakeObject();
+                details.SetField("total_point_count", static_cast<int64_t>(group.world_points.size()));
+                details.SetField("top_point_count", sensor_counts[0]);
+                details.SetField("rear_point_count", sensor_counts[1]);
+                details.SetField("bottom_point_count", sensor_counts[2]);
                 if (!group.sync_pose_info.empty()) {
                     details.SetField("sync_pose", group.sync_pose_info);
                 }
