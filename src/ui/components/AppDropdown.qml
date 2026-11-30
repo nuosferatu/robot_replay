@@ -8,6 +8,9 @@ Item {
 
     property var options: []
     property string currentValue: ""
+    property string currentBadge: ""
+    property string currentSwatchColor: ""
+    property var currentSwatchGradient: []
     property var selectedValues: []
     property bool multiSelect: false
     property string emptyPlaceholder: "None"
@@ -65,10 +68,88 @@ Item {
         border.width: 1
         border.color: (root.enabledState && root.expanded) ? Theme.borderAccent : Theme.borderSubtle
 
+        // 可选当前项类型标签（灰色小圆角矩形，位于触发框左侧）
+        Rectangle {
+            id: triggerBadgePill
+            visible: !root.multiSelect && root.currentBadge.length > 0 && root.currentValue !== "None"
+            anchors.left: parent.left
+            anchors.leftMargin: Theme.spacingXs
+            anchors.verticalCenter: parent.verticalCenter
+            width: visible ? (triggerBadgeText.implicitWidth + 8) : 0
+            height: 16
+            radius: 3
+            color: Theme.isLight ? "#D2D7E0" : "#3A3F49"
+            border.width: 1
+            border.color: Theme.borderSubtle
+
+            Text {
+                id: triggerBadgeText
+                anchors.centerIn: parent
+                text: root.currentBadge
+                font.family: Theme.fontFamily
+                font.pixelSize: 10
+                font.weight: Font.Medium
+                color: root.enabledState ? Theme.textSecondary : Theme.textMuted
+            }
+        }
+
+        // 可选当前项颜色小方块 / 渐变色带（位于触发框左侧）
+        Rectangle {
+            id: triggerSwatchBox
+            readonly property bool hasSwatch: !root.multiSelect &&
+                                              (root.currentSwatchColor.length > 0 ||
+                                               (root.currentSwatchGradient && root.currentSwatchGradient.length >= 2))
+            visible: hasSwatch
+            anchors.left: triggerBadgePill.visible ? triggerBadgePill.right : parent.left
+            anchors.leftMargin: triggerBadgePill.visible ? Theme.spacingXs : Theme.spacingSm
+            anchors.verticalCenter: parent.verticalCenter
+            width: visible ? ((root.currentSwatchGradient && root.currentSwatchGradient.length >= 2) ? 20 : 11) : 0
+            height: 11
+            radius: 2
+            color: root.currentSwatchColor.length > 0 ? root.currentSwatchColor : "transparent"
+            border.width: 1
+            border.color: Theme.borderStrong
+
+            Rectangle {
+                visible: root.currentSwatchGradient && root.currentSwatchGradient.length >= 2
+                anchors.fill: parent
+                anchors.margins: 1
+                radius: 1
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop {
+                        position: 0.0
+                        color: (root.currentSwatchGradient && root.currentSwatchGradient.length > 0)
+                                   ? root.currentSwatchGradient[0] : "transparent"
+                    }
+                    GradientStop {
+                        position: 0.33
+                        color: (root.currentSwatchGradient && root.currentSwatchGradient.length > 1)
+                                   ? root.currentSwatchGradient[1] : "transparent"
+                    }
+                    GradientStop {
+                        position: 0.67
+                        color: (root.currentSwatchGradient && root.currentSwatchGradient.length > 2)
+                                   ? root.currentSwatchGradient[2] : "transparent"
+                    }
+                    GradientStop {
+                        position: 1.0
+                        color: (root.currentSwatchGradient && root.currentSwatchGradient.length > 3)
+                                   ? root.currentSwatchGradient[3]
+                                   : ((root.currentSwatchGradient && root.currentSwatchGradient.length > 0)
+                                          ? root.currentSwatchGradient[root.currentSwatchGradient.length - 1]
+                                          : "transparent")
+                    }
+                }
+            }
+        }
+
         Text {
             id: valueLabel
-            anchors.left: parent.left
-            anchors.leftMargin: Theme.spacingSm
+            anchors.left: triggerSwatchBox.visible
+                              ? triggerSwatchBox.right
+                              : (triggerBadgePill.visible ? triggerBadgePill.right : parent.left)
+            anchors.leftMargin: (triggerSwatchBox.visible || triggerBadgePill.visible) ? Theme.spacingXs : Theme.spacingSm
             anchors.right: arrowIcon.left
             anchors.rightMargin: Theme.spacingXs
             anchors.verticalCenter: parent.verticalCenter
@@ -116,6 +197,9 @@ Item {
                     return root.tooltipText
                 }
                 if (root.showValueTooltipWhenTruncated && valueLabel.truncated) {
+                    if (!root.multiSelect && root.currentBadge.length > 0 && root.currentValue !== "None") {
+                        return "[" + root.currentBadge + "] " + root.displayText()
+                    }
                     return root.displayText()
                 }
                 return ""

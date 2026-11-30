@@ -195,6 +195,10 @@ int main(int argc, char* argv[]) {
         "RobotReplay.Render", 1, 0, "GlViewport");
     qmlRegisterType<robot_replay::TrackTimelineItem>(
         "RobotReplay.App", 1, 0, "TrackTimelineView");
+    qmlRegisterType<robot_replay::TrackMinimapItem>(
+        "RobotReplay.App", 1, 0, "TrackMinimapView");
+    qmlRegisterType<robot_replay::TrackRulerItem>(
+        "RobotReplay.App", 1, 0, "TrackRulerView");
     qmlRegisterSingletonInstance(
         "RobotReplay.App", 1, 0, "AppViewModel", &view_model);
 
@@ -214,6 +218,14 @@ int main(int argc, char* argv[]) {
 
     window->show();
     QTest::qWait(50);
+
+    bool only_tracks = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--only-tracks") {
+            only_tracks = true;
+        }
+    }
+    if (!only_tracks) {
 
     // 1. 验证统一 QML 菜单 Preferences... 可以打开模态偏好设置窗口，且模态期间拦截主窗口点击
     if (!ClickQmlMenuItem(window, QStringLiteral("app"), QStringLiteral("app_preferences")) ||
@@ -277,30 +289,48 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // 4. 验证左侧边栏 Frame 下拉展开后与触发框严格左对齐，并可正常切换
-    if (!ClickText(window, QStringLiteral("map"))) {
-        return 1;
-    }
-
-    auto* dropdown = window->findChild<QQuickItem*>(QStringLiteral("frameDropdown"));
-    if (dropdown == nullptr) {
-        std::cerr << "[FAIL] Could not locate frameDropdown\n";
-        return 1;
-    }
-
-    const qreal dropdown_x = dropdown->mapToScene(QPointF(0, 0)).x();
-    const qreal popup_x = popup->mapToScene(QPointF(0, 0)).x();
-    if (std::abs(dropdown_x - popup_x) > 0.5) {
-        std::cerr << "[FAIL] Dropdown popup is not left-aligned with trigger ("
-                  << "dropdown_x=" << dropdown_x << ", popup_x=" << popup_x << ")\n";
+    // 4. 验证左侧边栏 Frame Radio 组（map / base_link）切换正常，并用顶栏 Workspace 下拉验证弹窗左对齐与单选收起
+    auto* frame_radio = window->findChild<QQuickItem*>(QStringLiteral("frameRadioGroup"));
+    auto* frame_base_link_btn = FindItemByObjectName(
+        window->contentItem(), QStringLiteral("frameOptionBaseLink")
+    );
+    if (frame_radio == nullptr || frame_base_link_btn == nullptr) {
+        std::cerr << "[FAIL] Could not locate frameRadioGroup or frameOptionBaseLink\n";
         return 1;
     }
 
     if (!ClickText(window, QStringLiteral("base_link"))) {
         return 1;
     }
-    if (controller.GetState().viewport.coord_frame != robot_replay::CoordFrame::BaseLink) {
-        std::cerr << "[FAIL] Frame dropdown did not switch to base_link\n";
+    if (controller.GetState().viewport.coord_frame != robot_replay::CoordFrame::BaseLink ||
+        !frame_base_link_btn->property("active").toBool()) {
+        std::cerr << "[FAIL] Frame radio group did not switch to base_link\n";
+        return 1;
+    }
+
+    auto* ws_dropdown = window->findChild<QQuickItem*>(QStringLiteral("workspaceDropdown"));
+    if (ws_dropdown == nullptr) {
+        std::cerr << "[FAIL] Could not locate workspaceDropdown\n";
+        return 1;
+    }
+    const QPoint ws_pt = ws_dropdown->mapToScene(
+        QPointF(ws_dropdown->width() * 0.5, ws_dropdown->height() * 0.5)).toPoint();
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, ws_pt);
+    QTest::qWait(40);
+    if (!popup->isVisible()) {
+        std::cerr << "[FAIL] Workspace dropdown popup did not open\n";
+        return 1;
+    }
+    const qreal dropdown_x = ws_dropdown->mapToScene(QPointF(0, 0)).x();
+    const qreal popup_x = popup->mapToScene(QPointF(0, 0)).x();
+    if (std::abs(dropdown_x - popup_x) > 0.5) {
+        std::cerr << "[FAIL] Dropdown popup is not left-aligned with trigger ("
+                  << "dropdown_x=" << dropdown_x << ", popup_x=" << popup_x << ")\n";
+        return 1;
+    }
+    auto* popup_first_row = FindItemByObjectName(popup, QStringLiteral("popupMenuItemRow"));
+    if (popup_first_row == nullptr || !ClickQmlItem(window, popup_first_row)) {
+        std::cerr << "[FAIL] Failed to click first row inside opened workspace dropdown popup\n";
         return 1;
     }
     if (popup->isVisible()) {
@@ -335,7 +365,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    if (!ClickText(window, QStringLiteral("Reset View"))) {
+    if (!ClickQmlItem(window, reset_btn)) {
         return 1;
     }
     if (controller.GetState().IsCameraModified() || reset_btn->isVisible()) {
@@ -366,7 +396,7 @@ int main(int argc, char* argv[]) {
     cam_args.SetField("yaw_deg", 65.0);
     controller.ExecuteCommand("viewport.set_camera", cam_args);
     QTest::qWait(40);
-    if (!ClickText(window, QStringLiteral("Reset View"))) {
+    if (!ClickQmlItem(window, reset_btn)) {
         return 1;
     }
     if (std::abs(controller.GetState().camera.yaw_deg - 40.0) > 1e-4 || reset_btn->isVisible()) {
@@ -592,7 +622,7 @@ int main(int argc, char* argv[]) {
     controller.ExecuteCommand("ui.set_debug_panel_visible", show_debug);
     QTest::qWait(40);
 
-    auto* ui_tab = window->findChild<QQuickItem*>(QStringLiteral("debugTabUi"));
+    auto* ui_tab = FindItemByObjectName(window->contentItem(), QStringLiteral("debugTabUi"));
     auto* ui_overlay = window->findChild<QQuickItem*>(QStringLiteral("uiDebugOverlay"));
     if (ui_tab == nullptr || ui_overlay == nullptr) {
         std::cerr << "[FAIL] Could not find debugTabUi or uiDebugOverlay\n";
@@ -624,10 +654,10 @@ int main(int argc, char* argv[]) {
     }
 
     // 验证开启 UI Debug 覆盖层时，点击下拉列表仍可正常展开且弹出菜单及其条目均被置顶框出、绝不阻塞点击
-    click_item(dropdown);
+    click_item(ws_dropdown);
     QTest::qWait(40);
     if (!popup->isVisible()) {
-        std::cerr << "[FAIL] UI debug overlay must not block opening frame dropdown\n";
+        std::cerr << "[FAIL] UI debug overlay must not block opening workspace dropdown\n";
         return 1;
     }
     bool found_popup_frame = false;
@@ -645,7 +675,8 @@ int main(int argc, char* argv[]) {
         std::cerr << "[FAIL] Opened dropdown popup and its rows should be framed in uiDebugFrames\n";
         return 1;
     }
-    if (!ClickText(window, QStringLiteral("map")) || popup->isVisible()) {
+    auto* debug_popup_row = FindItemByObjectName(popup, QStringLiteral("popupMenuItemRow"));
+    if (debug_popup_row == nullptr || !ClickQmlItem(window, debug_popup_row) || popup->isVisible()) {
         std::cerr << "[FAIL] UI debug overlay must not block selecting an item inside opened popup\n";
         return 1;
     }
@@ -751,7 +782,7 @@ int main(int argc, char* argv[]) {
         if (g.value(QStringLiteral("groupName")).toString() == QStringLiteral("simulation")) {
             const QVariantList sim_items = g.value(QStringLiteral("items")).toList();
             if (sim_items.size() == 2 &&
-                sim_items[0].toMap().value(QStringLiteral("widget")).toString() == QStringLiteral("dropdown") &&
+                sim_items[0].toMap().value(QStringLiteral("widget")).toString() == QStringLiteral("radio") &&
                 sim_items[0].toMap().value(QStringLiteral("visible")).toBool() &&
                 !sim_items[1].toMap().value(QStringLiteral("visible")).toBool()) {
                 found_sim_group = true;
@@ -774,7 +805,7 @@ int main(int argc, char* argv[]) {
     controller.ExecuteCommand("ui.set_config_window_open", close_cfg);
     QTest::qWait(30);
 
-    auto* mem_tab = window->findChild<QQuickItem*>(QStringLiteral("debugTabMemory"));
+    auto* mem_tab = FindItemByObjectName(window->contentItem(), QStringLiteral("debugTabMemory"));
     auto* mem_view = window->findChild<QQuickItem*>(QStringLiteral("memoryDebugView"));
     if (mem_tab == nullptr || mem_view == nullptr) {
         std::cerr << "[FAIL] Could not find debugTabMemory or memoryDebugView\n";
@@ -1412,6 +1443,17 @@ int main(int argc, char* argv[]) {
         robot_replay::JsonValue step_log_topic = robot_replay::JsonValue::MakeObject();
         step_log_topic.SetField("filter", "/input/system/log");
         controller.ExecuteCommand("playback.set_step_filter", step_log_topic);
+        QTest::qWait(20);
+        auto* step_drop = window->findChild<QQuickItem*>(QStringLiteral("stepFilterDropdown"));
+        const QVariantList step_opts = view_model.StepOptionItems();
+        if (step_drop == nullptr ||
+            step_opts.size() < 2 ||
+            step_opts.first().toMap().value(QStringLiteral("label")).toString() != QStringLiteral("Any") ||
+            step_drop->property("currentValue").toString() != QStringLiteral("/input/system/log") ||
+            step_drop->property("currentBadge").toString() != QStringLiteral("Log")) {
+            std::cerr << "[FAIL] Step filter dropdown must capitalize 'Any' and expose topic data type badge\n";
+            return 1;
+        }
         controller.ExecuteCommand("playback.step_prev");
         QTest::qWait(20);
         if (controller.Playback().GetState().current_ts_ms != 14000) {
@@ -1459,6 +1501,14 @@ int main(int argc, char* argv[]) {
         }
 
         controller.ExecuteCommand("playback.stop");
+        // 恢复默认 Follow Playback 投喂模式，避免影响后续 Tracks 部分已播区间测试
+        {
+            robot_replay::JsonValue reset_fm = robot_replay::JsonValue::MakeObject();
+            reset_fm.SetField("group", "simulation");
+            reset_fm.SetField("key", "feed_mode");
+            reset_fm.SetField("value", "Follow Playback");
+            controller.ExecuteCommand("workspace.set_config_value", reset_fm);
+        }
         QTest::qWait(30);
         std::filesystem::remove_all(log_test_dir, ec);
     }
@@ -1488,10 +1538,10 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        // 15.1 有旁白 Label 的组件（如 Frame 下拉框）不再配置冗余功能性 Tooltip
-        auto* frame_drop_check = window->findChild<QQuickItem*>(QStringLiteral("frameDropdown"));
-        if (frame_drop_check == nullptr || !frame_drop_check->property("tooltipText").toString().isEmpty()) {
-            std::cerr << "[FAIL] Labeled controls like frameDropdown should not carry redundant functional tooltipText\n";
+        // 15.1 有旁白 Label 的组件（如 Frame Radio 组）不再配置冗余功能性 Tooltip
+        auto* frame_radio_check = window->findChild<QQuickItem*>(QStringLiteral("frameRadioGroup"));
+        if (frame_radio_check == nullptr || !frame_radio_check->property("tooltipText").toString().isEmpty()) {
+            std::cerr << "[FAIL] Labeled controls like frameRadioGroup should not carry redundant functional tooltipText\n";
             return 1;
         }
 
@@ -1676,7 +1726,9 @@ int main(int argc, char* argv[]) {
         auto* lp_float_btn = lp_header != nullptr ? FindItemByObjectName(lp_header, QStringLiteral("titleBarFloatButton")) : nullptr;
         auto* lp_dock_btn = lp_header != nullptr ? FindItemByObjectName(lp_header, QStringLiteral("titleBarDockButton")) : nullptr;
         auto* lp_close_btn = lp_header != nullptr ? FindItemByObjectName(lp_header, QStringLiteral("titleBarCloseButton")) : nullptr;
-        auto* type_field = lp != nullptr ? FindItemByObjectName(lp, QStringLiteral("rendererTypeField")) : nullptr;
+        auto* first_card = lp != nullptr ? FindItemByObjectName(lp, QStringLiteral("rendererCardItem")) : nullptr;
+        auto* type_badge = first_card != nullptr ? FindItemByObjectName(first_card, QStringLiteral("rendererTypeBadge")) : nullptr;
+        auto* type_field = first_card != nullptr ? FindItemByObjectName(first_card, QStringLiteral("rendererTypeField")) : nullptr;
         if (lp == nullptr || lp_header == nullptr || !lp_header->isVisible() ||
             lp_float_btn == nullptr || !lp_float_btn->isVisible() ||
             lp_close_btn == nullptr || !lp_close_btn->isVisible() ||
@@ -1686,8 +1738,14 @@ int main(int argc, char* argv[]) {
             std::cerr << "[FAIL] Docked Displays AppPanel must place Float on the left and Close on the right\n";
             return 1;
         }
-        if (type_field == nullptr || !type_field->property("readOnly").toBool()) {
-            std::cerr << "[FAIL] Every renderer card must have a read-only rendererTypeField as its first row\n";
+        if (first_card == nullptr || type_badge == nullptr || type_field == nullptr ||
+            !type_field->property("readOnly").toBool()) {
+            std::cerr << "[FAIL] Every renderer card must provide both rendererTypeBadge and read-only rendererTypeField\n";
+            return 1;
+        }
+        const bool first_expanded = controller.GetState().renderers.front()->expanded;
+        if (type_badge->isVisible() == first_expanded || type_field->isVisible() != first_expanded) {
+            std::cerr << "[FAIL] Header rendererTypeBadge must show only when collapsed, and rendererTypeField when expanded\n";
             return 1;
         }
 
@@ -2096,9 +2154,9 @@ int main(int argc, char* argv[]) {
         controller.ExecuteCommand("workspace.save_layout");
         QTest::qWait(30);
 
-        auto* persp_btn = window->findChild<QQuickItem*>(QStringLiteral("perspViewButton"));
-        auto* top_btn = window->findChild<QQuickItem*>(QStringLiteral("topViewButton"));
-        auto* side_btn = window->findChild<QQuickItem*>(QStringLiteral("sideViewButton"));
+        auto* persp_btn = FindItemByObjectName(window->contentItem(), QStringLiteral("perspViewButton"));
+        auto* top_btn = FindItemByObjectName(window->contentItem(), QStringLiteral("topViewButton"));
+        auto* side_btn = FindItemByObjectName(window->contentItem(), QStringLiteral("sideViewButton"));
         auto* reset_view_btn = window->findChild<QQuickItem*>(QStringLiteral("resetViewButton"));
         if (persp_btn == nullptr || top_btn == nullptr || side_btn == nullptr || reset_view_btn == nullptr ||
             !persp_btn->isVisible() || !top_btn->isVisible() || !side_btn->isVisible()) {
@@ -2139,14 +2197,19 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        // 真实移动相机后，Reset View 应显示在视口右下角（明显低于右上角的 Side 按钮）
+        // 真实移动相机后，Reset View 图标按钮（undo.png）应显示在视口左下角
         robot_replay::JsonValue move_cam = robot_replay::JsonValue::MakeObject();
         move_cam.SetField("yaw_deg", yaw_before + 18.0);
         controller.ExecuteCommand("viewport.set_camera", move_cam);
         QTest::qWait(30);
+        const QPointF reset_pos = reset_view_btn->mapToScene(QPointF(0, 0));
+        const QPointF side_pos = side_btn->mapToScene(QPointF(0, 0));
         if (!reset_view_btn->isVisible() ||
-            reset_view_btn->mapToScene(QPointF(0, 0)).y() <= side_btn->mapToScene(QPointF(0, 0)).y() + 100.0) {
-            std::cerr << "[FAIL] Reset View button must appear in bottom-right corner after camera movement\n";
+            reset_pos.y() <= side_pos.y() + 100.0 ||
+            reset_pos.x() >= side_pos.x() - 50.0 ||
+            !reset_view_btn->property("text").toString().isEmpty() ||
+            !reset_view_btn->property("iconSource").toString().endsWith(QStringLiteral("undo.png"))) {
+            std::cerr << "[FAIL] Reset View undo icon button must appear in bottom-left corner after camera movement\n";
             return 1;
         }
 
@@ -3222,7 +3285,7 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        // 点击 Details 首张卡片标题折叠它 + 修改运行期 Decay，均不可触发 workspace_modified
+        // 点击 Details 首张卡片标题折叠它不可触发 workspace_modified；修改 Decay 会进入工作区记忆并标脏
         const QPoint card_hdr_pt = det_cards.first()->mapToScene(QPointF(20, 12)).toPoint();
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, card_hdr_pt);
         QTest::qWait(40);
@@ -3230,11 +3293,15 @@ int main(int argc, char* argv[]) {
             std::cerr << "[FAIL] Clicking Details k-v card header should collapse it\n";
             return 1;
         }
+        if (controller.GetState().workspace_modified) {
+            std::cerr << "[FAIL] Collapsing cards in Details must NOT mark workspace_modified\n";
+            return 1;
+        }
         view_model.setDetailsDecayMs(50);
         view_model.setImagesDecayMs(50);
         QTest::qWait(30);
-        if (controller.GetState().workspace_modified) {
-            std::cerr << "[FAIL] Collapsing cards or editing runtime Decay in Details/Images must NOT mark workspace_modified\n";
+        if (!controller.GetState().workspace_modified) {
+            std::cerr << "[FAIL] Editing Details/Images Decay must mark workspace_modified for workspace persistence\n";
             return 1;
         }
 
@@ -3424,11 +3491,24 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        // 4) 验证 Work Dir 与 COPY_LOG_HERE 固定普通按钮（无高亮态）及后退 / 前进历史栈
-        if (workdir_btn->property("text").toString() != QStringLiteral("Work Dir") ||
+        // 4) 验证目录选择器图标按钮配置（全部无框纯图标）及历史栈
+        auto* up_btn = FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerUpButton"));
+        if (up_btn == nullptr ||
+            !back_btn->property("iconSource").toString().endsWith(QStringLiteral("backward.png")) ||
+            !back_btn->property("borderless").toBool() ||
+            !fwd_btn->property("iconSource").toString().endsWith(QStringLiteral("forward.png")) ||
+            !fwd_btn->property("borderless").toBool() ||
+            !up_btn->property("iconSource").toString().endsWith(QStringLiteral("up.png")) ||
+            !up_btn->property("borderless").toBool() ||
+            !go_btn->property("iconSource").toString().endsWith(QStringLiteral("go.png")) ||
+            !go_btn->property("borderless").toBool() ||
+            !workdir_btn->property("iconSource").toString().endsWith(QStringLiteral("workdir.png")) ||
+            !workdir_btn->property("borderless").toBool() ||
+            !shared_btn->property("iconSource").toString().endsWith(QStringLiteral("favorites.png")) ||
+            !shared_btn->property("borderless").toBool() ||
             FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerOptionsBar")) != nullptr ||
             FindItemByObjectName(picker_win->contentItem(), QStringLiteral("dirPickerSelectedPathText")) != nullptr) {
-            std::cerr << "[FAIL] Expected 'Work Dir' button and removal of old options bar & Selected text\n";
+            std::cerr << "[FAIL] Directory picker navigation/shortcut icon button config mismatch\n";
             return 1;
         }
         click_picker(shared_btn);
@@ -3495,6 +3575,8 @@ int main(int argc, char* argv[]) {
         std::filesystem::remove_all(picker_root, ec);
     }
 
+    }  // if (!only_tracks)
+
     // 验证 Tracks 按钮与非模态 Tracks 窗口：分组过滤、左右同步悬浮高亮（含组名行）、加载进度与 TopicSlice 高亮
     {
         auto* tracks_btn = FindItemByObjectName(window->contentItem(), QStringLiteral("tracksButton"));
@@ -3503,8 +3585,10 @@ int main(int argc, char* argv[]) {
             std::cerr << "[FAIL] Could not find tracksButton in playbackControlRow\n";
             return 1;
         }
-        if (tracks_btn->property("text").toString() != QStringLiteral("Tracks")) {
-            std::cerr << "[FAIL] tracksButton text must be 'Tracks'\n";
+        if (tracks_btn->property("iconSource").toString() != QStringLiteral(":/ui_icons/tracks.png") ||
+            !tracks_btn->property("borderless").toBool() ||
+            !tracks_btn->property("text").toString().isEmpty()) {
+            std::cerr << "[FAIL] tracksButton must be a borderless icon button using :/ui_icons/tracks.png\n";
             return 1;
         }
 
@@ -3611,22 +3695,28 @@ int main(int argc, char* argv[]) {
         std::filesystem::create_directories(tracks_sample_dir, tracks_ec);
         {
             std::ofstream pose_out(tracks_sample_dir / "pose.txt");
-            for (int i = 0; i < 20; ++i) {
+            for (int i = 0; i < 60; ++i) {
                 pose_out << (10000 + i * 100) << " " << i << " " << (i * 0.1) << " 0.0 0.0 0.0\n";
             }
             std::ofstream log_out(tracks_sample_dir / "runtime.log");
-            for (int i = 0; i < 20; ++i) {
+            for (int i = 0; i < 60; ++i) {
                 log_out << (10000 + i * 100) << "|INFO|nav|tracks_msg_" << i << "\n";
             }
         }
 
+        view_model.setTargetSpeed(QStringLiteral("1x"));
         view_model.setLogDirectory(QString::fromStdString(tracks_sample_dir.string()));
         view_model.togglePlayPause();
         for (int iter = 0; iter < 40 && !controller.Playback().GetState().loading_finished; ++iter) {
             controller.TickPlayback(50);
             QTest::qWait(15);
         }
-        controller.TickPlayback(100);
+        for (int step = 0; step < 8; ++step) {
+            controller.TickPlayback(50);
+        }
+        if (view_model.IsPlaying()) {
+            view_model.togglePlayPause();
+        }
         QTest::qWait(40);
 
         const auto pb_after = controller.Playback().GetState();
@@ -3656,6 +3746,511 @@ int main(int argc, char* argv[]) {
         }
         if (!found_active_slice || !found_occupied_pixel) {
             std::cerr << "[FAIL] TracksWindow must display loaded track rectangles and active TopicSlice\n";
+            return 1;
+        }
+
+        // 验证底部小地图高度（约等于 3 条轨道）、滚轮缩放与拖拽平移
+        auto* minimap_bar = FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksMinimapBar"));
+        auto* minimap_mouse = FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksMinimapMouse"));
+        if (minimap_bar == nullptr || minimap_mouse == nullptr) {
+            std::cerr << "[FAIL] Could not find tracksMinimapBar or tracksMinimapMouse\n";
+            return 1;
+        }
+        if (static_cast<int>(std::llround(minimap_bar->height())) != topic_h * 3) {
+            std::cerr << "[FAIL] Minimap height must equal 3 topic rows (" << (topic_h * 3)
+                      << "), got " << minimap_bar->height() << "\n";
+            return 1;
+        }
+
+        const QPoint minimap_center =
+            minimap_mouse->mapToScene(QPointF(minimap_mouse->width() * 0.5, minimap_mouse->height() * 0.5))
+                .toPoint();
+        {
+            QWheelEvent zoom_in_evt(
+                QPointF(minimap_center),
+                QPointF(tracks_win->mapToGlobal(minimap_center)),
+                QPoint(),
+                QPoint(0, 240),
+                Qt::NoButton,
+                Qt::NoModifier,
+                Qt::NoScrollPhase,
+                false);
+            QCoreApplication::sendEvent(tracks_win, &zoom_in_evt);
+            QTest::qWait(30);
+        }
+        const double zoomed_start = tracks_win->property("viewStartRatio").toDouble();
+        const double zoomed_end = tracks_win->property("viewEndRatio").toDouble();
+        const double zoomed_span = zoomed_end - zoomed_start;
+        if (!(zoomed_span < 0.95 && zoomed_span > 0.01)) {
+            std::cerr << "[FAIL] Scrolling wheel up on minimap must zoom in viewport range, got ["
+                      << zoomed_start << ", " << zoomed_end << "]\n";
+            return 1;
+        }
+
+        // 拖拽小地图高亮矩形平移视口范围
+        const double pad_px = tracks_win->property("timelineHorizontalPadding").toDouble();
+        const double usable_minimap_w = std::max(1.0, minimap_mouse->width() - 2.0 * pad_px);
+        const double vp_center_local_x = pad_px + ((zoomed_start + zoomed_end) * 0.5) * usable_minimap_w;
+        const QPoint drag_from =
+            minimap_mouse->mapToScene(QPointF(vp_center_local_x, minimap_mouse->height() * 0.5)).toPoint();
+        const QPoint drag_to =
+            minimap_mouse->mapToScene(QPointF(vp_center_local_x + 40.0, minimap_mouse->height() * 0.5)).toPoint();
+        QTest::mousePress(tracks_win, Qt::LeftButton, Qt::NoModifier, drag_from);
+        QTest::mouseMove(tracks_win, drag_to);
+        QTest::mouseRelease(tracks_win, Qt::LeftButton, Qt::NoModifier, drag_to);
+        QTest::qWait(30);
+        const double panned_start = tracks_win->property("viewStartRatio").toDouble();
+        const double panned_end = tracks_win->property("viewEndRatio").toDouble();
+        if (!(panned_start > zoomed_start + 0.01 && std::abs((panned_end - panned_start) - zoomed_span) < 0.02)) {
+            std::cerr << "[FAIL] Dragging minimap highlight rect must pan viewport preserving span\n";
+            return 1;
+        }
+
+        // 复位视口以便测试完整时间轴上的标尺悬浮与数据块点击预览
+        QMetaObject::invokeMethod(tracks_win, "resetViewportRange");
+        QTest::qWait(25);
+
+        // 验证轨道上方标尺悬浮：显示时间 Tooltip 与浅红色纵向参考线
+        auto* ruler_mouse = FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksRulerMouse"));
+        auto* ruler_tooltip = FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksRulerTooltip"));
+        auto* ruler_line = FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksRulerHoverLine"));
+        if (ruler_mouse == nullptr || ruler_tooltip == nullptr || ruler_line == nullptr) {
+            std::cerr << "[FAIL] Could not find ruler mouse, tooltip, or hover line\n";
+            return 1;
+        }
+        const QPoint ruler_pt =
+            ruler_mouse->mapToScene(QPointF(ruler_mouse->width() * 0.4, ruler_mouse->height() * 0.5)).toPoint();
+        QTest::mouseMove(tracks_win, ruler_pt);
+        QTest::qWait(30);
+        if (!tracks_win->property("rulerHoverActive").toBool() ||
+            !ruler_tooltip->isVisible() ||
+            !ruler_line->isVisible()) {
+            std::cerr << "[FAIL] Hovering ruler must show time tooltip and light-red vertical line\n";
+            return 1;
+        }
+
+        // 验证鼠标悬浮在轨道数据小矩形上时命中高亮，点击后右侧预览窗口显示详细信息
+        int target_topic_row = -1;
+        for (size_t i = 0; i < rows_playing.size(); ++i) {
+            if (!rows_playing[i].is_group && rows_playing[i].has_matched_slice) {
+                target_topic_row = static_cast<int>(i);
+                break;
+            }
+        }
+        if (target_topic_row < 0) {
+            std::cerr << "[FAIL] Expected at least one topic row with data for click preview test\n";
+            return 1;
+        }
+        double target_row_y = 0.0;
+        for (int i = 0; i < target_topic_row; ++i) {
+            target_row_y += rows_playing[static_cast<size_t>(i)].is_group ? group_h : topic_h;
+        }
+        target_row_y += topic_h * 0.5;
+        const double total_span_ms = static_cast<double>(pb_after.loaded_end_ts_ms - pb_after.start_ts_ms);
+        const double tick_ratio =
+            (total_span_ms > 0.0)
+                ? static_cast<double>(rows_playing[static_cast<size_t>(target_topic_row)].matched_ts_ms -
+                                      pb_after.start_ts_ms) /
+                      total_span_ms
+                : 0.0;
+        const double usable_canvas_w = std::max(1.0, right_canvas->width() - 2.0 * pad_px);
+        const QPoint tick_scene_pt =
+            right_canvas->mapToScene(QPointF(pad_px + tick_ratio * usable_canvas_w, target_row_y)).toPoint();
+        QTest::mouseMove(tracks_win, tick_scene_pt);
+        QTest::qWait(30);
+        auto* tick_tooltip =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksTickTooltip"));
+        if (!right_canvas->property("hasHoveredTick").toBool() ||
+            tick_tooltip == nullptr ||
+            !tick_tooltip->isVisible() ||
+            tick_tooltip->mapToScene(QPointF(0, 0)).y() >= tick_scene_pt.y()) {
+            std::cerr << "[FAIL] Hovering over a track data rectangle must show full-height hovered tick and immediate timestamp tooltip above it\n";
+            return 1;
+        }
+        QTest::mouseClick(tracks_win, Qt::LeftButton, Qt::NoModifier, tick_scene_pt);
+        QTest::qWait(40);
+        auto* preview_topic_txt =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksPreviewTopicText"));
+        auto* preview_json_txt =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksPreviewJsonText"));
+        if (!tracks_win->property("hasSelectedTick").toBool() ||
+            preview_topic_txt == nullptr ||
+            preview_topic_txt->property("text").toString().isEmpty() ||
+            preview_json_txt == nullptr ||
+            preview_json_txt->property("text").toString().isEmpty()) {
+            std::cerr << "[FAIL] Clicking a track data rectangle must display detailed info in right preview pane\n";
+            return 1;
+        }
+
+        // 验证按住小矩形左右拖拽：实时刷新预览时间戳，且即使纵坐标越过当前轨道仍严格锁定在原轨道上
+        const QString locked_topic = tracks_win->property("selectedTickTopic").toString();
+        const double locked_ts_before = tracks_win->property("selectedTickTsMs").toDouble();
+        const QPoint scrub_drag_to =
+            right_canvas->mapToScene(QPointF(pad_px + 0.85 * usable_canvas_w, target_row_y + 90.0)).toPoint();
+        QTest::mousePress(tracks_win, Qt::LeftButton, Qt::NoModifier, tick_scene_pt);
+        QTest::mouseMove(tracks_win, scrub_drag_to);
+        QTest::qWait(30);
+        const QString locked_topic_during = tracks_win->property("selectedTickTopic").toString();
+        const double locked_ts_during = tracks_win->property("selectedTickTsMs").toDouble();
+        const int hovered_row_during = tracks_win->property("hoveredRowIndex").toInt();
+        QTest::mouseRelease(tracks_win, Qt::LeftButton, Qt::NoModifier, scrub_drag_to);
+        QTest::qWait(25);
+        if (locked_topic_during != locked_topic ||
+            hovered_row_during != target_topic_row ||
+            std::abs(locked_ts_during - locked_ts_before) < 1.0) {
+            std::cerr << "[FAIL] Dragging a track tick must stay locked to its original row even when moving vertically off-row and live-update preview\n";
+            return 1;
+        }
+
+        // 验证垂直滚动条已位于左侧 Topics 区域内部
+        auto* left_pane_item =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksLeftPane"));
+        auto* vscroll_in_left =
+            left_pane_item ? FindItemByObjectName(left_pane_item, QStringLiteral("tracksVScrollBar")) : nullptr;
+        if (vscroll_in_left == nullptr) {
+            std::cerr << "[FAIL] Vertical scrollbar must be located inside tracksLeftPane\n";
+            return 1;
+        }
+
+        // 验证 Tracks 状态栏与标尺点击跳转 / 轨道小矩形右键单击跳转（仅限已播放快照区间，右键不支持拖拽）
+        auto* tracks_status_bar =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksStatusBar"));
+        auto* tracks_status_text =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksStatusHintText"));
+        if (tracks_status_bar == nullptr || !tracks_status_bar->isVisible() ||
+            tracks_status_text == nullptr || tracks_status_text->property("text").toString().isEmpty()) {
+            std::cerr << "[FAIL] TracksWindow must display bottom status bar with operation hint text\n";
+            return 1;
+        }
+
+        // 暂停回放并确保同时存在已播区间（含快照）与未播区间（无快照）
+        if (view_model.IsPlaying()) {
+            view_model.togglePlayPause();
+            QTest::qWait(25);
+        }
+        auto pb_seek = controller.Playback().GetState();
+        if (pb_seek.max_played_ts_ms < pb_seek.start_ts_ms + 300) {
+            view_model.togglePlayPause();
+            controller.TickPlayback(400);
+            view_model.togglePlayPause();
+            QTest::qWait(30);
+            pb_seek = controller.Playback().GetState();
+        }
+        if (!(pb_seek.max_played_ts_ms >= pb_seek.start_ts_ms + 200 &&
+              pb_seek.max_played_ts_ms < pb_seek.loaded_end_ts_ms - 200)) {
+            std::cerr << "[FAIL] Expected partial playback window with both played and unplayed regions: start="
+                      << pb_seek.start_ts_ms << " max_played=" << pb_seek.max_played_ts_ms
+                      << " loaded_end=" << pb_seek.loaded_end_ts_ms << "\n";
+            return 1;
+        }
+
+        const double seek_span_ms = static_cast<double>(pb_seek.loaded_end_ts_ms - pb_seek.start_ts_ms);
+        const double usable_ruler_w = std::max(1.0, ruler_mouse->width() - 2.0 * pad_px);
+
+        // 验证按阶段区分快照仓库（深色）与待分发队列（浅色）：部分回放时两类像素必须同时存在且前深后浅
+        {
+            const auto& target_row = rows_playing[static_cast<size_t>(target_topic_row)];
+            std::vector<uint8_t> store_px(200, 0);
+            std::vector<uint8_t> staging_px(200, 0);
+            view_model.MarkTrackOccupiedPixelsByStage(
+                target_row.data_type,
+                target_row.topic,
+                pb_seek.start_ts_ms,
+                pb_seek.loaded_end_ts_ms,
+                200,
+                store_px,
+                staging_px);
+            bool has_store_px = false;
+            bool has_staged_only_px = false;
+            for (size_t i = 0; i < 200; ++i) {
+                if (store_px[i] != 0) {
+                    has_store_px = true;
+                }
+                if (store_px[i] == 0 && staging_px[i] != 0) {
+                    has_staged_only_px = true;
+                }
+            }
+            if (!has_store_px || !has_staged_only_px) {
+                std::cerr << "[FAIL] Partial playback must distinguish in-snapshot pixels from staged-only pixels\n";
+                return 1;
+            }
+        }
+        const int64_t ts_before_unplayed_ruler = controller.Playback().GetState().current_ts_ms;
+
+        // 1) 右键点击标尺未播区域（> maxPlayedTsMs）：不应跳转，且状态栏显示未播提示，Tooltip 位于标尺上方
+        const double unplayed_ts = static_cast<double>(pb_seek.loaded_end_ts_ms - 100);
+        const double unplayed_ratio = (unplayed_ts - pb_seek.start_ts_ms) / seek_span_ms;
+        const QPoint ruler_unplayed_pt =
+            ruler_mouse->mapToScene(QPointF(pad_px + unplayed_ratio * usable_ruler_w, ruler_mouse->height() * 0.5))
+                .toPoint();
+        QTest::mouseMove(tracks_win, ruler_unplayed_pt);
+        QTest::qWait(25);
+        if (!tracks_status_text->property("text").toString().contains(QStringLiteral("Unplayed"))) {
+            std::cerr << "[FAIL] Hovering unplayed ruler region must update Tracks status bar hint\n";
+            return 1;
+        }
+        if (ruler_tooltip->mapToScene(QPointF(0, 0)).y() >= ruler_mouse->mapToScene(QPointF(0, 0)).y()) {
+            std::cerr << "[FAIL] Ruler hover tooltip must pop out above the ruler\n";
+            return 1;
+        }
+        auto* view_span_lbl =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksViewSpanLabel"));
+        const QString span_txt = view_span_lbl ? view_span_lbl->property("text").toString() : QString();
+        if (view_span_lbl == nullptr ||
+            (!span_txt.contains(QStringLiteral("ms/cell)")) &&
+             !span_txt.contains(QStringLiteral("s/cell)")) &&
+             !span_txt.contains(QStringLiteral("min/cell)")))) {
+            std::cerr << "[FAIL] Ruler left span label must include per-cell duration like '(Xms/cell)' or '(Xs/cell)'\n";
+            return 1;
+        }
+        QTest::mouseClick(tracks_win, Qt::RightButton, Qt::NoModifier, ruler_unplayed_pt);
+        QTest::qWait(30);
+        if (controller.Playback().GetState().current_ts_ms != ts_before_unplayed_ruler) {
+            std::cerr << "[FAIL] Right-clicking unplayed region on ruler must not seek\n";
+            return 1;
+        }
+
+        // 2) 左键点击标尺已播区域不应跳转；右键单击标尺已播区域（<= maxPlayedTsMs）直接跳转
+        const double played_ruler_ts = static_cast<double>(pb_seek.start_ts_ms + 100);
+        const double played_ruler_ratio = (played_ruler_ts - pb_seek.start_ts_ms) / seek_span_ms;
+        const QPoint ruler_played_pt =
+            ruler_mouse->mapToScene(QPointF(pad_px + played_ruler_ratio * usable_ruler_w, ruler_mouse->height() * 0.5))
+                .toPoint();
+        QTest::mouseMove(tracks_win, ruler_played_pt);
+        QTest::mouseClick(tracks_win, Qt::LeftButton, Qt::NoModifier, ruler_played_pt);
+        QTest::qWait(25);
+        if (controller.Playback().GetState().current_ts_ms != ts_before_unplayed_ruler) {
+            std::cerr << "[FAIL] Left-clicking ruler must not seek (only right-click seeks)\n";
+            return 1;
+        }
+        QTest::mouseClick(tracks_win, Qt::RightButton, Qt::NoModifier, ruler_played_pt);
+        QTest::qWait(30);
+        if (std::llabs(controller.Playback().GetState().current_ts_ms - static_cast<int64_t>(played_ruler_ts)) > 25) {
+            std::cerr << "[FAIL] Right-clicking played region on ruler must seek to clicked timestamp\n";
+            return 1;
+        }
+
+        // 3) 右键单击轨道上未播放的小矩形：不可跳转
+        const int64_t ts_before_right_unplayed = controller.Playback().GetState().current_ts_ms;
+        const QPoint tick_unplayed_pt =
+            right_canvas->mapToScene(QPointF(pad_px + unplayed_ratio * usable_canvas_w, target_row_y)).toPoint();
+        QTest::mouseMove(tracks_win, tick_unplayed_pt);
+        QTest::mouseClick(tracks_win, Qt::RightButton, Qt::NoModifier, tick_unplayed_pt);
+        QTest::qWait(30);
+        if (controller.Playback().GetState().current_ts_ms != ts_before_right_unplayed) {
+            std::cerr << "[FAIL] Right-clicking an unplayed track data block must not seek\n";
+            return 1;
+        }
+
+        // 4) 右键单击轨道上已播放的小矩形：直接跳转到该小矩形精确时间戳
+        const int64_t played_tick_ts = pb_seek.start_ts_ms + 200;
+        const double played_tick_ratio = static_cast<double>(played_tick_ts - pb_seek.start_ts_ms) / seek_span_ms;
+        const QPoint tick_played_pt =
+            right_canvas->mapToScene(QPointF(pad_px + played_tick_ratio * usable_canvas_w, target_row_y)).toPoint();
+        QTest::mouseMove(tracks_win, tick_played_pt);
+        QTest::mouseClick(tracks_win, Qt::RightButton, Qt::NoModifier, tick_played_pt);
+        QTest::qWait(30);
+        if (controller.Playback().GetState().current_ts_ms != played_tick_ts) {
+            std::cerr << "[FAIL] Right-clicking a played track data block must seek to its exact timestamp ("
+                      << played_tick_ts << "), got " << controller.Playback().GetState().current_ts_ms << "\n";
+            return 1;
+        }
+
+        // 5) 右键按住拖拽：不触发任何拖拽/滑动跳转
+        const QPoint tick_start_pt =
+            right_canvas->mapToScene(QPointF(pad_px, target_row_y)).toPoint();
+        QTest::mousePress(tracks_win, Qt::RightButton, Qt::NoModifier, tick_played_pt);
+        QTest::mouseMove(tracks_win, tick_start_pt);
+        QTest::mouseRelease(tracks_win, Qt::RightButton, Qt::NoModifier, tick_start_pt);
+        QTest::qWait(30);
+        if (controller.Playback().GetState().current_ts_ms != played_tick_ts) {
+            std::cerr << "[FAIL] Right-button drag on track must not trigger any seek or slide\n";
+            return 1;
+        }
+
+        // 验证点击组名行可折叠并再次点击展开该组
+        const int rows_before_fold = tracks_win->property("visibleTrackRows").toList().size();
+        const QString first_group_kind =
+            QString::fromStdString(robot_replay::RendererKindToString(rows_playing.front().renderer_kind));
+        auto* fold_group_row = FindItemByObjectName(
+            tracks_win->contentItem(),
+            QStringLiteral("tracksGroupRow_") + first_group_kind);
+        if (fold_group_row == nullptr || !ClickQmlItem(tracks_win, fold_group_row)) {
+            std::cerr << "[FAIL] Failed to click group header row to collapse\n";
+            return 1;
+        }
+        QTest::qWait(30);
+        const int rows_after_fold = tracks_win->property("visibleTrackRows").toList().size();
+        if (rows_after_fold >= rows_before_fold) {
+            std::cerr << "[FAIL] Clicking group header row must collapse its topic rows\n";
+            return 1;
+        }
+        fold_group_row = FindItemByObjectName(
+            tracks_win->contentItem(),
+            QStringLiteral("tracksGroupRow_") + first_group_kind);
+        if (fold_group_row == nullptr || !ClickQmlItem(tracks_win, fold_group_row)) {
+            std::cerr << "[FAIL] Failed to click group header row to expand\n";
+            return 1;
+        }
+        QTest::qWait(30);
+        if (tracks_win->property("visibleTrackRows").toList().size() != rows_before_fold) {
+            std::cerr << "[FAIL] Clicking collapsed group row again must expand its topic rows\n";
+            return 1;
+        }
+
+        // 验证 Topics (N) 格式、Group by 下拉切换（Renderer / Data Type / None）、图标按钮与精细滚轮平移
+        auto* topic_count_lbl =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksTopicCountLabel"));
+        auto* group_by_lbl =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksGroupByLabel"));
+        auto* group_by_drop =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksGroupByDropdown"));
+        auto* copy_btn =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksCopyPreviewButton"));
+        auto* reset_btn =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksResetZoomButton"));
+        if (topic_count_lbl == nullptr ||
+            !topic_count_lbl->property("text").toString().startsWith(QStringLiteral("Topics (")) ||
+            group_by_lbl == nullptr || group_by_drop == nullptr ||
+            copy_btn == nullptr || copy_btn->property("iconSource").toString() != QStringLiteral(":/ui_icons/copy.png") ||
+            copy_btn->property("tooltipText").toString() != QStringLiteral("Copy JSON") ||
+            reset_btn == nullptr || reset_btn->property("iconSource").toString() != QStringLiteral(":/ui_icons/undo.png") ||
+            reset_btn->property("tooltipText").toString() != QStringLiteral("Reset")) {
+            std::cerr << "[FAIL] Tracks header format, Group by controls, or icon buttons mismatch\n";
+            return 1;
+        }
+
+        const int enabled_topic_cnt = tracks_win->property("enabledTopicCount").toInt();
+        view_model.setTracksGroupBy(QStringLiteral("data_type"));
+        QTest::qWait(30);
+        const QVariantList dt_rows = tracks_win->property("visibleTrackRows").toList();
+        bool has_dt_group = false;
+        for (const QVariant& v : dt_rows) {
+            if (v.toMap().value(QStringLiteral("isGroup")).toBool()) {
+                has_dt_group = true;
+                break;
+            }
+        }
+        if (!has_dt_group) {
+            std::cerr << "[FAIL] Group by Data Type must produce DataType group header rows\n";
+            return 1;
+        }
+
+        view_model.setTracksGroupBy(QStringLiteral("none"));
+        QTest::qWait(30);
+        const QVariantList flat_rows = tracks_win->property("visibleTrackRows").toList();
+        bool any_group_in_none = false;
+        for (const QVariant& v : flat_rows) {
+            if (v.toMap().value(QStringLiteral("isGroup")).toBool()) {
+                any_group_in_none = true;
+                break;
+            }
+        }
+        if (any_group_in_none || flat_rows.size() != enabled_topic_cnt) {
+            std::cerr << "[FAIL] Group by None must list flat topic rows without group headers\n";
+            return 1;
+        }
+
+        view_model.setTracksGroupBy(QStringLiteral("renderer"));
+        QTest::qWait(30);
+
+        // 验证轨道区域滚轮精细横向平移时间轴（放大后在轨道区向下滚动应小步幅向右平移视口）
+        tracks_win->setProperty("viewStartRatio", 0.2);
+        tracks_win->setProperty("viewEndRatio", 0.5);
+        QTest::qWait(20);
+        const double fine_pan_before = tracks_win->property("viewStartRatio").toDouble();
+        const QPoint track_wheel_pt =
+            right_canvas->mapToScene(QPointF(right_canvas->width() * 0.5, right_canvas->height() * 0.5))
+                .toPoint();
+        {
+            QWheelEvent fine_pan_evt(
+                QPointF(track_wheel_pt),
+                QPointF(tracks_win->mapToGlobal(track_wheel_pt)),
+                QPoint(),
+                QPoint(0, -120),
+                Qt::NoButton,
+                Qt::NoModifier,
+                Qt::NoScrollPhase,
+                false);
+            QCoreApplication::sendEvent(tracks_win, &fine_pan_evt);
+            QTest::qWait(30);
+        }
+        const double fine_pan_after = tracks_win->property("viewStartRatio").toDouble();
+        const double fine_pan_delta = fine_pan_after - fine_pan_before;
+        if (!(fine_pan_delta > 0.005 && fine_pan_delta < 0.05)) {
+            std::cerr << "[FAIL] Wheel on tracks canvas must pan timeline horizontally in fine steps, got delta="
+                      << fine_pan_delta << "\n";
+            return 1;
+        }
+
+        // 验证缩小窗口高度后垂直滚动条可见且可交互拖拽，左侧 Topics 区域滚轮可上下滚动
+        const int orig_tracks_h = tracks_win->height();
+        tracks_win->setHeight(360);
+        QTest::qWait(40);
+        auto* left_flick =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksLeftFlickable"));
+        auto* vscroll_mouse =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksVScrollMouse"));
+        if (left_flick != nullptr && vscroll_mouse != nullptr && vscroll_mouse->isVisible()) {
+            const double y0 = left_flick->property("contentY").toDouble();
+            const QPoint sb_top =
+                vscroll_mouse->mapToScene(QPointF(vscroll_mouse->width() * 0.5, 10.0)).toPoint();
+            const QPoint sb_bot =
+                vscroll_mouse->mapToScene(QPointF(vscroll_mouse->width() * 0.5, vscroll_mouse->height() - 10.0))
+                    .toPoint();
+            QTest::mousePress(tracks_win, Qt::LeftButton, Qt::NoModifier, sb_top);
+            QTest::mouseMove(tracks_win, sb_bot);
+            QTest::mouseRelease(tracks_win, Qt::LeftButton, Qt::NoModifier, sb_bot);
+            QTest::qWait(30);
+            if (!(left_flick->property("contentY").toDouble() > y0 + 1.0)) {
+                std::cerr << "[FAIL] Dragging tracks vertical scrollbar must scroll track rows\n";
+                return 1;
+            }
+        }
+        tracks_win->setHeight(orig_tracks_h);
+        QTest::qWait(30);
+
+        // 验证主窗口左右侧边栏相邻停靠面板的高度可拖拽调节
+        view_model.setLeftPanelVisible(true);
+        view_model.setSelectionPanelVisible(true);
+        view_model.setDetailsPanelVisible(true);
+        view_model.setDebugPanelVisible(true);
+        QTest::qWait(50);
+
+        auto* left_panel_item = FindItemByObjectName(window->contentItem(), QStringLiteral("leftPanel"));
+        auto* left_splitter = FindItemByObjectName(window->contentItem(), QStringLiteral("leftDockSplitter"));
+        if (left_panel_item == nullptr || left_splitter == nullptr || !left_splitter->isVisible()) {
+            std::cerr << "[FAIL] Left dock splitter must be visible when Displays and Selection are both docked\n";
+            return 1;
+        }
+        const double left_h_before = left_panel_item->height();
+        const QPoint left_split_from =
+            left_splitter->mapToScene(QPointF(left_splitter->width() * 0.5, 0.5)).toPoint();
+        const QPoint left_split_to(left_split_from.x(), left_split_from.y() + 45);
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, left_split_from);
+        QTest::mouseMove(window, left_split_to);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, left_split_to);
+        QTest::qWait(30);
+        if (!(left_panel_item->height() > left_h_before + 25.0)) {
+            std::cerr << "[FAIL] Dragging left dock splitter must resize Displays and Selection panel heights\n";
+            return 1;
+        }
+
+        auto* right_splitter0 = FindItemByObjectName(window->contentItem(), QStringLiteral("rightDockSplitter_0"));
+        if (right_splitter0 == nullptr || !right_splitter0->isVisible()) {
+            std::cerr << "[FAIL] Right dock splitter must be visible when multiple right panels are docked\n";
+            return 1;
+        }
+        const double right_split_y_before = right_splitter0->y();
+        const QPoint right_split_from =
+            right_splitter0->mapToScene(QPointF(right_splitter0->width() * 0.5, 0.5)).toPoint();
+        const QPoint right_split_to(right_split_from.x(), right_split_from.y() + 40);
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, right_split_from);
+        QTest::mouseMove(window, right_split_to);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, right_split_to);
+        QTest::qWait(30);
+        if (!(right_splitter0->y() > right_split_y_before + 20.0)) {
+            std::cerr << "[FAIL] Dragging right dock splitter must resize adjacent right sidebar panel heights\n";
             return 1;
         }
 
@@ -3739,6 +4334,193 @@ int main(int argc, char* argv[]) {
             std::cerr << "[FAIL] Detached floating panel rejected QCloseEvent after hide\n";
             return 1;
         }
+    }
+
+    // 端到端 UI 重启复原测试：验证面板浮动/停靠、独立状态栏、主状态栏、左右边栏顺序与高度比例从磁盘完全恢复到 QML 界面
+    {
+        std::error_code persist_ec;
+        const std::filesystem::path persist_cfg_dir =
+            std::filesystem::temp_directory_path() / "robot_replay_ui_persist_restore_test";
+        std::filesystem::remove_all(persist_cfg_dir, persist_ec);
+
+        {
+            robot_replay::AppController c_save(robot_replay::DualBufferConfig{}, persist_cfg_dir);
+            robot_replay::JsonValue a = robot_replay::JsonValue::MakeObject();
+            a.SetField("visible", true);
+            c_save.ExecuteCommand("ui.set_selection_panel_visible", a);
+            c_save.ExecuteCommand("ui.set_debug_panel_visible", a);
+            robot_replay::JsonValue open_tracks = robot_replay::JsonValue::MakeObject();
+            open_tracks.SetField("open", true);
+            c_save.ExecuteCommand("ui.set_tracks_window_open", open_tracks);
+            a.SetField("visible", false);
+            c_save.ExecuteCommand("ui.set_status_bar_visible", a);
+
+            // 浮动 Debug 面板并关闭其浮动状态栏
+            robot_replay::JsonValue dbg_float = robot_replay::JsonValue::MakeObject();
+            dbg_float.SetField("panel", "debug");
+            dbg_float.SetField("mode", "float");
+            c_save.ExecuteCommand("ui.set_panel_dock_mode", dbg_float);
+            robot_replay::JsonValue dbg_sb = robot_replay::JsonValue::MakeObject();
+            dbg_sb.SetField("panel", "debug");
+            dbg_sb.SetField("visible", false);
+            c_save.ExecuteCommand("ui.set_panel_status_bar_visible", dbg_sb);
+
+            // 调整左侧边栏顺序（Selection 在上，Displays 在下）与高度权重（0.3 / 0.7）
+            robot_replay::JsonValue lsb = robot_replay::JsonValue::MakeObject();
+            lsb.SetField("side", "left");
+            robot_replay::JsonValue lorder = robot_replay::JsonValue::MakeArray();
+            lorder.PushBack("selection");
+            lorder.PushBack("displays");
+            lsb.SetField("panels", std::move(lorder));
+            robot_replay::JsonValue lweights = robot_replay::JsonValue::MakeObject();
+            lweights.SetField("selection", 0.30);
+            lweights.SetField("displays", 0.70);
+            lsb.SetField("weights", std::move(lweights));
+            c_save.ExecuteCommand("ui.set_sidebar_layout", lsb);
+
+            c_save.ExecuteCommand("workspace.save_layout");
+            // 自定义编辑 config.json：删掉部分解析器、保留一个 false 解析器并新增自定义分组与参数，
+            // 验证软件重启后严格按 config.json 展示，且取消勾选 checkbox 不会删除条目、可再次勾回
+            {
+                std::ofstream custom_cfg(persist_cfg_dir / "workspaces" / "default" / "config.json",
+                                         std::ios::trunc);
+                custom_cfg << R"({
+    "parser": {
+        "PointCloudBinParser": true,
+        "PoseTextParser": false
+    },
+    "simulation": {
+        "feed_mode": "Follow Playback",
+        "sim_speed": "1x"
+    },
+    "custom_algo": {
+        "enable_filter": false,
+        "threshold": 0.75
+    }
+}
+)";
+            }
+        }
+
+        {
+            robot_replay::AppController c_load(robot_replay::DualBufferConfig{}, persist_cfg_dir);
+            robot_replay::AppViewModel vm_load(c_load);
+            qmlRegisterSingletonInstance("RobotReplay.App", 1, 0, "AppViewModel", &vm_load);
+
+            // 校验 config.json 内容未被默认解析器覆盖，未列出的解析器视为关闭，false 条目完整保留且可再次勾选
+            if (robot_replay::IsParserEnabledInConfig(c_load.GetState().workspace_config, "RuntimeLogParser") ||
+                robot_replay::IsParserEnabledInConfig(c_load.GetState().workspace_config, "PoseTextParser") ||
+                !robot_replay::IsParserEnabledInConfig(c_load.GetState().workspace_config, "PointCloudBinParser")) {
+                std::cerr << "[FAIL] Loaded config.json must respect removed and disabled parser keys\n";
+                return 1;
+            }
+            const QVariantList custom_groups = vm_load.WorkspaceConfigGroups();
+            int parser_item_count = 0;
+            bool saw_false_pose = false;
+            bool saw_custom_group = false;
+            for (const QVariant& gv : custom_groups) {
+                const QVariantMap gm = gv.toMap();
+                const QString gname = gm.value(QStringLiteral("groupName")).toString();
+                const QVariantList items = gm.value(QStringLiteral("items")).toList();
+                if (gname == QStringLiteral("parser")) {
+                    parser_item_count = items.size();
+                    for (const QVariant& iv : items) {
+                        const QVariantMap im = iv.toMap();
+                        if (im.value(QStringLiteral("key")).toString() == QStringLiteral("PoseTextParser") &&
+                            !im.value(QStringLiteral("value")).toBool()) {
+                            saw_false_pose = true;
+                        }
+                    }
+                } else if (gname == QStringLiteral("custom_algo") && items.size() == 2) {
+                    saw_custom_group = true;
+                }
+            }
+            if (parser_item_count != 2 || !saw_false_pose || !saw_custom_group) {
+                std::cerr << "[FAIL] ConfigurationWindow must render exactly keys present in config.json including unchecked checkboxes and custom groups\n";
+                return 1;
+            }
+
+            // 取消勾选 PointCloudBinParser 后条目仍保留（值变为 false），且可再次勾回 true
+            vm_load.setWorkspaceConfigValue(
+                QStringLiteral("parser"), QStringLiteral("PointCloudBinParser"), false);
+            bool still_present_false = false;
+            for (const QVariant& gv : vm_load.WorkspaceConfigGroups()) {
+                const QVariantMap gm = gv.toMap();
+                if (gm.value(QStringLiteral("groupName")).toString() == QStringLiteral("parser")) {
+                    for (const QVariant& iv : gm.value(QStringLiteral("items")).toList()) {
+                        const QVariantMap im = iv.toMap();
+                        if (im.value(QStringLiteral("key")).toString() == QStringLiteral("PointCloudBinParser") &&
+                            !im.value(QStringLiteral("value")).toBool()) {
+                            still_present_false = true;
+                        }
+                    }
+                }
+            }
+            vm_load.setWorkspaceConfigValue(
+                QStringLiteral("parser"), QStringLiteral("PointCloudBinParser"), true);
+            if (!still_present_false ||
+                !robot_replay::IsParserEnabledInConfig(c_load.GetState().workspace_config, "PointCloudBinParser")) {
+                std::cerr << "[FAIL] Unchecking a config checkbox must keep it visible and allow re-checking\n";
+                return 1;
+            }
+
+            QQmlApplicationEngine engine2;
+            engine2.loadFromModule(QStringLiteral("RobotReplay"), QStringLiteral("Main"));
+            if (engine2.rootObjects().isEmpty()) {
+                std::cerr << "[FAIL] Failed to load Main.qml for persistence restore verification\n";
+                return 1;
+            }
+            auto* win2 = qobject_cast<QQuickWindow*>(engine2.rootObjects().first());
+            if (win2 == nullptr) {
+                std::cerr << "[FAIL] Restored root object is not a QQuickWindow\n";
+                return 1;
+            }
+            QTest::qWait(80);
+
+            auto* status2 = FindItemByObjectName(win2->contentItem(), QStringLiteral("statusStrip"));
+            auto* left2 = FindItemByObjectName(win2->contentItem(), QStringLiteral("leftPanel"));
+            auto* sel2 = FindItemByObjectName(win2->contentItem(), QStringLiteral("selectionPanel"));
+            auto* dbg2 = FindItemByObjectName(win2->contentItem(), QStringLiteral("debugPanel"));
+            auto* tracks2 = win2->findChild<QQuickWindow*>(QStringLiteral("tracksWindow"));
+            if (status2 == nullptr || left2 == nullptr || sel2 == nullptr ||
+                dbg2 == nullptr || tracks2 == nullptr) {
+                std::cerr << "[FAIL] Missing expected panel/window items in restored Main.qml window\n";
+                return 1;
+            }
+
+            if (status2->isVisible()) {
+                std::cerr << "[FAIL] Restored Main Status Bar should remain hidden\n";
+                return 1;
+            }
+            if (!tracks2->isVisible() ||
+                !FindQmlMenuItemData(win2, QStringLiteral("view"), QStringLiteral("view_toggle_tracks"))
+                     .value(QStringLiteral("checked"))
+                     .toBool()) {
+                std::cerr << "[FAIL] Restored Tracks Window must be visible and checked in View -> Layout menu\n";
+                return 1;
+            }
+            if (!ClickQmlMenuItem(win2, QStringLiteral("view"), QStringLiteral("view_toggle_tracks")) ||
+                tracks2->isVisible() || c_load.GetState().tracks_window_open) {
+                std::cerr << "[FAIL] Clicking View -> Tracks Window must toggle TracksWindow closed\n";
+                return 1;
+            }
+            if (!dbg2->property("detached").toBool() || dbg2->property("statusBarVisible").toBool()) {
+                std::cerr << "[FAIL] Restored Debug Panel must open in floating mode with its status bar hidden\n";
+                return 1;
+            }
+            const double sel_y = sel2->mapToScene(QPointF(0, 0)).y();
+            const double left_y = left2->mapToScene(QPointF(0, 0)).y();
+            if (!(sel_y < left_y && left2->height() > sel2->height() * 1.5)) {
+                std::cerr << "[FAIL] Restored left sidebar must preserve [selection(0.3), displays(0.7)] order and height ratio "
+                          << "(sel_y=" << sel_y << ", left_y=" << left_y
+                          << ", sel_h=" << sel2->height() << ", left_h=" << left2->height() << ")\n";
+                return 1;
+            }
+            win2->close();
+            QTest::qWait(40);
+        }
+
+        std::filesystem::remove_all(persist_cfg_dir, persist_ec);
     }
 
     std::cout << "All ui_menu_test checks passed.\n";

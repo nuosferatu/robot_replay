@@ -340,30 +340,22 @@ Window {
                                         color: Theme.textPrimary
                                     }
 
-                                    Row {
+                                    AppRadioGroup {
                                         id: radioRow
                                         anchors.right: parent.right
                                         anchors.verticalCenter: parent.verticalCenter
-                                        spacing: Theme.spacingXs
-
-                                        Repeater {
-                                            model: paramRow.modelData.options || []
-
-                                            AppButton {
-                                                required property string modelData
-                                                text: modelData
-                                                horizontalPadding: 6
-                                                statusHint: paramRow.resolvedHint
-                                                active: paramRow.modelData.value !== undefined &&
-                                                        paramRow.modelData.value.toString() === modelData
-                                                onClicked: {
-                                                    AppViewModel.setWorkspaceConfigValue(
-                                                        groupBlock.modelData.groupName,
-                                                        paramRow.modelData.key,
-                                                        modelData
-                                                    )
-                                                }
-                                            }
+                                        horizontalPadding: 6
+                                        statusHint: paramRow.resolvedHint
+                                        options: paramRow.modelData.options || []
+                                        currentValue: paramRow.modelData.value !== undefined
+                                                          ? paramRow.modelData.value.toString()
+                                                          : ""
+                                        onSelected: function(val) {
+                                            AppViewModel.setWorkspaceConfigValue(
+                                                groupBlock.modelData.groupName,
+                                                paramRow.modelData.key,
+                                                val
+                                            )
                                         }
                                     }
                                 }

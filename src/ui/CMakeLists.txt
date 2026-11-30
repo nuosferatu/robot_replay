@@ -20,6 +20,12 @@ set_source_files_properties(components/AppTextField.qml
 set_source_files_properties(components/AppToggle.qml
     PROPERTIES QT_RESOURCE_ALIAS "AppToggle.qml"
 )
+set_source_files_properties(components/AppRadioGroup.qml
+    PROPERTIES QT_RESOURCE_ALIAS "AppRadioGroup.qml"
+)
+set_source_files_properties(components/AppSliderInput.qml
+    PROPERTIES QT_RESOURCE_ALIAS "AppSliderInput.qml"
+)
 set_source_files_properties(components/AppDropdown.qml
     PROPERTIES QT_RESOURCE_ALIAS "AppDropdown.qml"
 )
@@ -103,6 +109,8 @@ qt_add_qml_module(robot_replay_ui
         components/AppButton.qml
         components/AppTextField.qml
         components/AppToggle.qml
+        components/AppRadioGroup.qml
+        components/AppSliderInput.qml
         components/AppDropdown.qml
         components/AppPopupMenu.qml
         components/AppMenuBar.qml
@@ -134,6 +142,8 @@ qt_add_resources(robot_replay_ui "ui_icons"
     BASE "${CMAKE_SOURCE_DIR}/assets/icons"
     FILES
         "${CMAKE_SOURCE_DIR}/assets/icons/add_card.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/backward.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/browse.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/card_collapsed.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/card_expanded.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/checked.png"
@@ -142,6 +152,9 @@ qt_add_resources(robot_replay_ui "ui_icons"
         "${CMAKE_SOURCE_DIR}/assets/icons/copy.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/dropdown_off.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/dropdown_on.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/favorites.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/forward.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/go.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/inside.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/locate.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/max_speed.png"
@@ -158,6 +171,10 @@ qt_add_resources(robot_replay_ui "ui_icons"
         "${CMAKE_SOURCE_DIR}/assets/icons/restore.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/robot-replay.png"
         "${CMAKE_SOURCE_DIR}/assets/icons/stop.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/tracks.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/undo.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/up.png"
+        "${CMAKE_SOURCE_DIR}/assets/icons/workdir.png"
 )
 
 # 将外部 UI Tooltip 文案配置文件打包进 UI 静态库资源（运行时允许用户配置目录同名文件覆盖）

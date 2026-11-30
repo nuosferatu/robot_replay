@@ -27,6 +27,7 @@ struct TrackRowDescriptor {
     bool is_group = false;
     RendererKind renderer_kind = RendererKind::PointCloud;
     DataType data_type = DataType::Unknown;
+    std::string group_key;
     std::string label;
     std::string topic;
     int topic_count = 0;
@@ -54,6 +55,11 @@ class AppViewModel : public QObject {
     Q_PROPERTY(bool leftPanelVisible READ LeftPanelVisible NOTIFY stateChanged)
     Q_PROPERTY(int leftPanelWidth READ LeftPanelWidth NOTIFY stateChanged)
     Q_PROPERTY(int rightPanelWidth READ RightPanelWidth NOTIFY stateChanged)
+    Q_PROPERTY(int layoutRevision READ LayoutRevision NOTIFY stateChanged)
+    Q_PROPERTY(QStringList leftSidebarPanels READ LeftSidebarPanels NOTIFY stateChanged)
+    Q_PROPERTY(QVariantMap leftSidebarWeights READ LeftSidebarWeights NOTIFY stateChanged)
+    Q_PROPERTY(QStringList rightSidebarPanels READ RightSidebarPanels NOTIFY stateChanged)
+    Q_PROPERTY(QVariantMap rightSidebarWeights READ RightSidebarWeights NOTIFY stateChanged)
     Q_PROPERTY(bool cameraExpanded READ CameraExpanded NOTIFY stateChanged)
     Q_PROPERTY(bool statusBarVisible READ StatusBarVisible NOTIFY stateChanged)
     Q_PROPERTY(bool debugPanelVisible READ DebugPanelVisible NOTIFY stateChanged)
@@ -64,6 +70,7 @@ class AppViewModel : public QObject {
     Q_PROPERTY(bool settingsWindowOpen READ SettingsWindowOpen NOTIFY stateChanged)
     Q_PROPERTY(bool configWindowOpen READ ConfigWindowOpen NOTIFY stateChanged)
     Q_PROPERTY(bool tracksWindowOpen READ TracksWindowOpen NOTIFY stateChanged)
+    Q_PROPERTY(QString tracksGroupBy READ TracksGroupBy NOTIFY stateChanged)
     Q_PROPERTY(QVariantList tracksRowsModel READ TracksRowsModel NOTIFY stateChanged)
     Q_PROPERTY(QVariantList workspaceConfigGroups READ WorkspaceConfigGroups NOTIFY stateChanged)
 
@@ -104,7 +111,10 @@ class AppViewModel : public QObject {
     Q_PROPERTY(QString actualSpeedText READ ActualSpeedText NOTIFY stateChanged)
     Q_PROPERTY(QString actualSimSpeedText READ ActualSimSpeedText NOTIFY stateChanged)
     Q_PROPERTY(QString stepFilter READ StepFilter NOTIFY stateChanged)
+    Q_PROPERTY(QString stepFilterDisplay READ StepFilterDisplay NOTIFY stateChanged)
+    Q_PROPERTY(QString stepFilterBadge READ StepFilterBadge NOTIFY stateChanged)
     Q_PROPERTY(QStringList stepOptions READ StepOptions NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList stepOptionItems READ StepOptionItems NOTIFY stateChanged)
 
     // 侧边栏可折叠渲染器配置模型与多 LogView 面板数据
     Q_PROPERTY(QVariantList renderersModel READ RenderersModel NOTIFY stateChanged)
@@ -172,6 +182,11 @@ public:
     bool LeftPanelVisible() const;
     int LeftPanelWidth() const;
     int RightPanelWidth() const;
+    int LayoutRevision() const;
+    QStringList LeftSidebarPanels() const;
+    QVariantMap LeftSidebarWeights() const;
+    QStringList RightSidebarPanels() const;
+    QVariantMap RightSidebarWeights() const;
     bool CameraExpanded() const;
     bool StatusBarVisible() const;
     bool DebugPanelVisible() const;
@@ -182,6 +197,7 @@ public:
     bool SettingsWindowOpen() const;
     bool ConfigWindowOpen() const;
     bool TracksWindowOpen() const;
+    QString TracksGroupBy() const;
     QVariantList TracksRowsModel() const;
     QVariantList WorkspaceConfigGroups() const;
 
@@ -194,6 +210,19 @@ public:
                                  int64_t end_ts_ms,
                                  int pixel_bins,
                                  std::vector<uint8_t>& occupied) const;
+    // 区分数据阶段投影：store_occupied 表示已入快照仓库（TimelineStore），staging_occupied 表示尚在待分发队列（OrderedStagingQueue）
+    void MarkTrackOccupiedPixelsByStage(DataType data_type,
+                                        const std::string& topic,
+                                        int64_t start_ts_ms,
+                                        int64_t end_ts_ms,
+                                        int pixel_bins,
+                                        std::vector<uint8_t>& store_occupied,
+                                        std::vector<uint8_t>& staging_occupied) const;
+    std::optional<int64_t> FindNearestTrackTimestamp(DataType data_type,
+                                                     const std::string& topic,
+                                                     int64_t target_ts_ms,
+                                                     int64_t min_ts_ms,
+                                                     int64_t max_ts_ms) const;
 
     QString ActiveWorkspace() const;
     bool WorkspaceModified() const;
@@ -231,7 +260,10 @@ public:
     QString ActualSpeedText() const;
     QString ActualSimSpeedText() const;
     QString StepFilter() const;
+    QString StepFilterDisplay() const;
+    QString StepFilterBadge() const;
     QStringList StepOptions() const;
+    QVariantList StepOptionItems() const;
 
     QVariantList RenderersModel() const;
     QVariantList LogViewsModel() const;
@@ -295,6 +327,10 @@ public:
     Q_INVOKABLE void setSettingsWindowOpen(bool open);
     Q_INVOKABLE void setConfigWindowOpen(bool open);
     Q_INVOKABLE void setTracksWindowOpen(bool open);
+    Q_INVOKABLE void setTracksGroupBy(const QString& mode);
+    Q_INVOKABLE QVariantMap queryTrackItemDetail(const QString& data_type,
+                                                 const QString& topic,
+                                                 double ts_ms) const;
     Q_INVOKABLE void setWorkspaceConfigBool(const QString& group,
                                             const QString& key,
                                             bool value);
@@ -342,6 +378,13 @@ public:
     Q_INVOKABLE void revertWorkspaceLayout();
     Q_INVOKABLE void setConfirmUnsavedWorkspace(bool enabled);
     Q_INVOKABLE void setPanelWidths(int left_width, int right_width);
+    Q_INVOKABLE QString panelDockMode(const QString& panel_key) const;
+    Q_INVOKABLE bool panelStatusBarVisible(const QString& panel_key) const;
+    Q_INVOKABLE void setPanelDockMode(const QString& panel_key, const QString& mode);
+    Q_INVOKABLE void setPanelStatusBarVisible(const QString& panel_key, bool visible);
+    Q_INVOKABLE void setSidebarLayout(const QString& side,
+                                      const QStringList& panels,
+                                      const QVariantMap& weights);
     Q_INVOKABLE void setCameraExpanded(bool expanded);
     Q_INVOKABLE void togglePlayPause();
     Q_INVOKABLE void stopPlayback();
@@ -362,6 +405,9 @@ public:
     Q_INVOKABLE void setRendererDecayMs(const QString& id, double decay_ms);
     Q_INVOKABLE void setRendererSyncPoseType(const QString& id, const QString& pose_type);
     Q_INVOKABLE void setRendererSyncPoseTopic(const QString& id, const QString& pose_topic);
+    Q_INVOKABLE void setRendererSyncPose(const QString& id,
+                                         const QString& pose_type,
+                                         const QString& pose_topic);
     Q_INVOKABLE void setRendererColor(const QString& id, const QString& color_name);
     Q_INVOKABLE void setRendererPointSize(const QString& id, double size);
     Q_INVOKABLE void setRendererGridResolution(const QString& id, double resolution);

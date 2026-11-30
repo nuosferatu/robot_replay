@@ -4,10 +4,10 @@ import RobotReplay
 import RobotReplay.App 1.0
 
 // 非模态 Tracks 时间轴轨道窗口（统一无边框直角外壳 + 1px 外框 + 自绘标题栏）：
-// - 主体左右分栏：左侧按渲染器类型分组列出所有已开启渲染器的 Topic，右侧为对应的时间轴轨道；
-// - 右侧每条轨道以小矩形标记数据在时间轴上出现的位置，进度实时跟随日志加载进度；
-// - 当前播放位置以贯穿所有轨道的红色竖线标示，每个 Topic 在当前 TopicSlice 命中的小矩形以异色高亮；
-// - 鼠标悬浮于左侧或右侧任意一行（含组名行）均联动高亮整行。
+// - 左侧为支持按渲染器/数据类型/不分组切换的可折叠 Topic 列表（Topics 区域滚轮上下滚动）；
+// - 中间上方为最小单位 10ms 的比例尺标尺（当前播放红线贯通标尺与轨道，悬浮显示时间 Tooltip 与浅红竖线）；
+// - 中间主体为局部缩放时间轴轨道（轨道区域滚轮精细横向平移时间轴，悬浮小矩形撑满轨道高度，点击右侧预览详情）；
+// - 底部为约三轨高度的全局小地图（滚轮缩放视口、拖拽高亮矩形平移）；右侧整体为数据预览窗口。
 Window {
     id: tracksWindow
     objectName: "tracksWindow"
@@ -15,16 +15,48 @@ Window {
     property bool uiDebugActive: false
     property bool uiDebugShowLabels: true
 
-    property int leftPaneWidth: 260
-    readonly property int minLeftPaneWidth: 160
-    readonly property int minRightPaneWidth: 260
+    property int leftPaneWidth: 270
+    property int previewPaneWidth: 300
+    readonly property int minLeftPaneWidth: 230
+    readonly property int minTimelinePaneWidth: 240
+    readonly property int minPreviewPaneWidth: 210
+    readonly property int maxPreviewPaneWidth: 560
     readonly property int headerBarHeight: 28
+    readonly property int rulerBarHeight: 26
     readonly property int groupRowHeight: 24
     readonly property int topicRowHeight: 26
+    readonly property int minimapBarHeight: topicRowHeight * 3
+    readonly property int statusBarHeight: Theme.statusBarHeight
     readonly property int timelineHorizontalPadding: 8
 
     // 仅在窗口可见时订阅模型，关闭状态零额外刷新开销
     readonly property var trackRows: tracksWindow.visible ? AppViewModel.tracksRowsModel : []
+
+    // 组折叠状态表（groupKey -> true 表示折叠）
+    property var collapsedGroups: ({})
+    readonly property var collapsedGroupsList: {
+        let arr = []
+        for (let key in collapsedGroups) {
+            if (collapsedGroups[key]) {
+                arr.push(key)
+            }
+        }
+        return arr
+    }
+
+    // 过滤折叠组后的可见行模型（左侧列表与 C++ TrackTimelineView 严格保持一致的行序号）
+    readonly property var visibleTrackRows: {
+        let out = []
+        for (let i = 0; i < trackRows.length; ++i) {
+            const row = trackRows[i]
+            const gkey = row.groupKey || ""
+            if (row.isGroup || gkey.length === 0 || !Boolean(collapsedGroups[gkey])) {
+                out.push(row)
+            }
+        }
+        return out
+    }
+
     readonly property int enabledTopicCount: {
         let count = 0
         for (let i = 0; i < trackRows.length; ++i) {
@@ -35,21 +67,118 @@ Window {
         return count
     }
 
+    // Group By 下拉弹出菜单状态
+    property bool groupByPopupOpen: false
+    property real groupByPopupX: 0
+    property real groupByPopupY: 0
+    property int groupByPopupWidth: 100
+
+    function groupByDisplayLabel() {
+        const mode = AppViewModel.tracksGroupBy
+        if (mode === "data_type") {
+            return "Data Type"
+        }
+        if (mode === "none") {
+            return "None"
+        }
+        return "Renderer"
+    }
+
+    function openGroupByPopup() {
+        if (groupByPopupOpen) {
+            groupByPopupOpen = false
+            return
+        }
+        TooltipBus.hideAll()
+        const pt = groupByDropdown.mapToItem(tracksWindow.contentItem, 0, groupByDropdown.height + 1)
+        groupByPopupWidth = Math.max(100, Math.round(groupByDropdown.width))
+        groupByPopupX = Math.max(4, Math.min(tracksWindow.width - groupByPopupWidth - 4, pt.x))
+        groupByPopupY = pt.y
+        groupByPopupOpen = true
+    }
+
+    function closeGroupByPopup() {
+        groupByPopupOpen = false
+    }
+
+    // 小地图与轨道区共享的归一化局部显示范围 [viewStartRatio, viewEndRatio]
+    property real viewStartRatio: 0.0
+    property real viewEndRatio: 1.0
+    readonly property bool isZoomed: viewStartRatio > 1e-5 || viewEndRatio < 1.0 - 1e-5
+
+    readonly property double totalStartTsMs: AppViewModel.hasPlaybackData ? AppViewModel.startTsMs : 0
+    readonly property double totalEndTsMs: AppViewModel.hasPlaybackData
+                                               ? Math.max(AppViewModel.startTsMs, AppViewModel.loadedEndTsMs)
+                                               : 0
+    readonly property double totalSpanMs: Math.max(0, totalEndTsMs - totalStartTsMs)
+
+    readonly property double viewStartTsMs: {
+        if (!AppViewModel.hasPlaybackData) {
+            return 0
+        }
+        if (totalSpanMs <= 0) {
+            return totalStartTsMs
+        }
+        const s = Math.max(0.0, Math.min(1.0, viewStartRatio))
+        return Math.round(totalStartTsMs + s * totalSpanMs)
+    }
+    readonly property double viewEndTsMs: {
+        if (!AppViewModel.hasPlaybackData) {
+            return 0
+        }
+        if (totalSpanMs <= 0) {
+            return totalEndTsMs
+        }
+        const e = Math.max(viewStartRatio, Math.min(1.0, viewEndRatio))
+        let endVal = Math.round(totalStartTsMs + e * totalSpanMs)
+        if (endVal <= viewStartTsMs && totalEndTsMs > totalStartTsMs) {
+            endVal = Math.min(totalEndTsMs, viewStartTsMs + 1)
+        }
+        return endVal
+    }
+    readonly property double viewSpanMs: Math.max(0, viewEndTsMs - viewStartTsMs)
+    readonly property real zoomFactor: {
+        const spanRatio = Math.max(1e-6, viewEndRatio - viewStartRatio)
+        return 1.0 / spanRatio
+    }
+
+    // 标尺悬浮状态（用于实时时间 Tooltip 与浅红色参考竖线）
+    property bool rulerHoverActive: false
+    property real rulerHoverX: 0
+    property double rulerHoverTsMs: 0
+
+    // 数据小矩形悬浮/拖拽实时时间戳 Tooltip 状态（零延迟立即显示在小矩形正上方）
+    property bool tickTooltipActive: false
+    property real tickTooltipX: 0
+    property real tickTooltipRowTopY: 0
+    property double tickTooltipTsMs: 0
+
+    // 点击选中的数据块与右侧预览详情
+    property bool hasSelectedTick: false
+    property string selectedTickTopic: ""
+    property string selectedTickDataType: ""
+    property string selectedTickRendererKind: ""
+    property double selectedTickTsMs: 0
+    property var selectedItemDetail: ({})
+
     // 与 TrackTimelineItem::paint 严格保持一致的行悬浮高亮色
     readonly property color rowHoverColor: Theme.isLight ? "#C5D0DF" : "#38414F"
     readonly property color playheadColor: Theme.isLight ? "#DC2626" : "#EF4444"
+    readonly property color rulerHoverLineColor: Theme.isLight
+                                                     ? Qt.rgba(0.86, 0.15, 0.15, 0.28)
+                                                     : Qt.rgba(0.94, 0.27, 0.27, 0.34)
 
     property int leftHoveredRow: -1
     property int rightHoveredRow: -1
     readonly property int hoveredRowIndex: {
         const idx = rightHoveredRow >= 0 ? rightHoveredRow : leftHoveredRow
-        return (idx >= 0 && idx < trackRows.length) ? idx : -1
+        return (idx >= 0 && idx < visibleTrackRows.length) ? idx : -1
     }
 
-    width: 920
-    height: 520
-    minimumWidth: 600
-    minimumHeight: 300
+    width: 1200
+    height: 600
+    minimumWidth: 800
+    minimumHeight: 360
 
     title: "Tracks"
     color: Theme.bgSurface
@@ -64,12 +193,186 @@ Window {
         return Math.round(tsMs).toString() + " ms"
     }
 
+    function formatSpan(spanMs) {
+        if (!AppViewModel.hasPlaybackData) {
+            return "--"
+        }
+        const rounded = Math.max(0, Math.round(spanMs))
+        if (rounded >= 1000) {
+            const sec = rounded / 1000.0
+            const text = (rounded % 1000 === 0)
+                             ? String(Math.round(sec))
+                             : Number(sec.toFixed(2)).toString()
+            return text + " s"
+        }
+        return rounded.toString() + " ms"
+    }
+
+    function formatCellStep(cellMs) {
+        if (!AppViewModel.hasPlaybackData || cellMs <= 0) {
+            return ""
+        }
+        const rounded = Math.max(10, Math.round(cellMs))
+        if (rounded >= 60000 && rounded % 60000 === 0) {
+            return Math.round(rounded / 60000) + "min/cell"
+        }
+        if (rounded >= 1000) {
+            const sec = rounded / 1000.0
+            const text = (rounded % 1000 === 0)
+                             ? String(Math.round(sec))
+                             : Number(sec.toFixed(2)).toString()
+            return text + "s/cell"
+        }
+        return rounded.toString() + "ms/cell"
+    }
+
+    function isGroupCollapsed(groupKey) {
+        return Boolean(groupKey && groupKey.length > 0 && collapsedGroups[groupKey])
+    }
+
+    function toggleGroupCollapsed(groupKey) {
+        if (!groupKey || groupKey.length === 0) {
+            return
+        }
+        let next = {}
+        for (let key in collapsedGroups) {
+            next[key] = collapsedGroups[key]
+        }
+        next[groupKey] = !Boolean(collapsedGroups[groupKey])
+        collapsedGroups = next
+        leftHoveredRow = -1
+        rightHoveredRow = -1
+        tickTooltipActive = false
+        if (trackTimelineCanvas) {
+            trackTimelineCanvas.clearHover()
+        }
+    }
+
+    function resetViewportRange() {
+        viewStartRatio = 0.0
+        viewEndRatio = 1.0
+    }
+
+    function minViewSpanRatio() {
+        if (!AppViewModel.hasPlaybackData || totalSpanMs <= 0) {
+            return 1.0
+        }
+        // 标尺最小单位为 10ms，最大放大后保持约 50ms 可见跨度，避免过度放大到 1ms 级刻度
+        return Math.min(1.0, Math.max(50.0 / totalSpanMs, 1e-5))
+    }
+
+    function zoomViewportAt(anchorRatio, scaleFactor) {
+        const curSpan = Math.max(1e-6, viewEndRatio - viewStartRatio)
+        const minSpan = minViewSpanRatio()
+        const nextSpan = Math.max(minSpan, Math.min(1.0, curSpan * scaleFactor))
+        if (Math.abs(nextSpan - curSpan) < 1e-9) {
+            return
+        }
+        const clampedAnchor = Math.max(0.0, Math.min(1.0, anchorRatio))
+        // 若锚点在当前视口内则围绕鼠标位置缩放，否则围绕当前视口中心缩放避免视口突跳
+        const effectiveAnchor = (clampedAnchor >= viewStartRatio && clampedAnchor <= viewEndRatio)
+                                    ? clampedAnchor
+                                    : (viewStartRatio + viewEndRatio) * 0.5
+        const rel = curSpan > 0 ? ((effectiveAnchor - viewStartRatio) / curSpan) : 0.5
+        let nextStart = effectiveAnchor - rel * nextSpan
+        nextStart = Math.max(0.0, Math.min(1.0 - nextSpan, nextStart))
+        viewStartRatio = nextStart
+        viewEndRatio = nextStart + nextSpan
+    }
+
+    function panViewportToStart(targetStartRatio) {
+        const span = Math.max(minViewSpanRatio(), Math.min(1.0, viewEndRatio - viewStartRatio))
+        const clampedStart = Math.max(0.0, Math.min(1.0 - span, targetStartRatio))
+        viewStartRatio = clampedStart
+        viewEndRatio = clampedStart + span
+    }
+
+    function canSeekToTimestamp(tsMs) {
+        if (!AppViewModel.hasPlaybackData) {
+            return false
+        }
+        return tsMs >= AppViewModel.startTsMs && tsMs <= AppViewModel.maxPlayedTsMs
+    }
+
+    function seekToTimestampIfPlayed(tsMs) {
+        if (!canSeekToTimestamp(tsMs)) {
+            return false
+        }
+        AppViewModel.seekTo(Math.round(tsMs))
+        return true
+    }
+
+    function updateTickTooltip(hit) {
+        if (hit && hit.hit) {
+            tickTooltipActive = true
+            tickTooltipX = hit.tickX !== undefined ? hit.tickX : 0
+            tickTooltipRowTopY = hit.rowTopY !== undefined ? hit.rowTopY : 0
+            tickTooltipTsMs = hit.timestampMs !== undefined ? hit.timestampMs : 0
+        } else {
+            tickTooltipActive = false
+        }
+    }
+
+    function selectTrackTick(hit) {
+        if (!hit || !hit.hit) {
+            return
+        }
+        const nextTopic = hit.topic || ""
+        const nextDataType = hit.dataType || ""
+        const nextRendererKind = hit.rendererKind || ""
+        const nextTsMs = hit.timestampMs || 0
+        if (hasSelectedTick &&
+            selectedTickTopic === nextTopic &&
+            selectedTickDataType === nextDataType &&
+            Math.round(selectedTickTsMs) === Math.round(nextTsMs)) {
+            return
+        }
+        selectedTickTopic = nextTopic
+        selectedTickDataType = nextDataType
+        selectedTickRendererKind = nextRendererKind
+        selectedTickTsMs = nextTsMs
+        const detail = AppViewModel.queryTrackItemDetail(
+            selectedTickDataType,
+            selectedTickTopic,
+            selectedTickTsMs
+        )
+        selectedItemDetail = detail
+        hasSelectedTick = Boolean(detail && detail.valid)
+    }
+
+    function clearSelectedTick() {
+        hasSelectedTick = false
+        selectedTickTopic = ""
+        selectedTickDataType = ""
+        selectedTickRendererKind = ""
+        selectedTickTsMs = 0
+        selectedItemDetail = ({})
+    }
+
+    Connections {
+        target: AppViewModel
+        function onStateChanged() {
+            if (!AppViewModel.hasPlaybackData) {
+                tracksWindow.resetViewportRange()
+                tracksWindow.clearSelectedTick()
+                tracksWindow.rulerHoverActive = false
+                tracksWindow.tickTooltipActive = false
+            }
+        }
+    }
+
     onVisibleChanged: {
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(tracksWindow.contentItem)
         tracksWindowFrame.closeContextMenu()
+        closeGroupByPopup()
         leftHoveredRow = -1
         rightHoveredRow = -1
+        rulerHoverActive = false
+        tickTooltipActive = false
+        if (trackTimelineCanvas) {
+            trackTimelineCanvas.clearHover()
+        }
         if (visible) {
             AppViewModel.configureWindow(tracksWindow, false)
         } else {
@@ -82,8 +385,14 @@ Window {
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(tracksWindow.contentItem)
         tracksWindowFrame.closeContextMenu()
+        closeGroupByPopup()
         leftHoveredRow = -1
         rightHoveredRow = -1
+        rulerHoverActive = false
+        tickTooltipActive = false
+        if (trackTimelineCanvas) {
+            trackTimelineCanvas.clearHover()
+        }
         if (AppViewModel.tracksWindowOpen) {
             AppViewModel.setTracksWindowOpen(false)
         }
@@ -123,384 +432,1167 @@ Window {
             objectName: "tracksContent"
             anchors.fill: parent
 
+            readonly property int effectivePreviewWidth: Math.max(
+                tracksWindow.minPreviewPaneWidth,
+                Math.min(
+                    tracksWindow.previewPaneWidth,
+                    Math.min(
+                        tracksWindow.maxPreviewPaneWidth,
+                        Math.max(
+                            tracksWindow.minPreviewPaneWidth,
+                            width - tracksWindow.minLeftPaneWidth - tracksWindow.minTimelinePaneWidth - 2
+                        )
+                    )
+                )
+            )
+            readonly property int mainSectionWidth: Math.max(1, width - effectivePreviewWidth - 1)
             readonly property int effectiveLeftWidth: Math.max(
                 tracksWindow.minLeftPaneWidth,
-                Math.min(tracksWindow.leftPaneWidth, Math.max(tracksWindow.minLeftPaneWidth, width - tracksWindow.minRightPaneWidth))
+                Math.min(
+                    tracksWindow.leftPaneWidth,
+                    Math.max(tracksWindow.minLeftPaneWidth, mainSectionWidth - tracksWindow.minTimelinePaneWidth - 1)
+                )
             )
 
-            // 顶部表头栏（左：Topics 计数；右：时间轴起止与当前播放时间戳）
-            Rectangle {
-                id: headerBar
-                objectName: "tracksHeaderBar"
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
-                height: tracksWindow.headerBarHeight
-                color: Theme.bgHeader
-
-                // 左侧表头
-                Item {
-                    id: leftHeader
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    anchors.left: parent.left
-                    width: tracksRoot.effectiveLeftWidth
-
-                    Text {
-                        anchors.left: parent.left
-                        anchors.leftMargin: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "Topics"
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSizeSm
-                        font.weight: Font.DemiBold
-                        color: Theme.textPrimary
-                    }
-
-                    Text {
-                        objectName: "tracksTopicCountLabel"
-                        anchors.right: parent.right
-                        anchors.rightMargin: 10
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: tracksWindow.enabledTopicCount + (tracksWindow.enabledTopicCount === 1 ? " topic" : " topics")
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSizeXs
-                        color: Theme.textMuted
-                    }
-                }
-
-                // 表头中线分隔
-                Rectangle {
-                    id: headerDivider
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    anchors.left: leftHeader.right
-                    width: 1
-                    color: Theme.borderSubtle
-                }
-
-                // 右侧时间轴表头（展示开始时间戳、当前时间戳、已加载最新时间戳及红线顶部锚点）
-                Item {
-                    id: rightHeader
-                    objectName: "tracksTimelineHeader"
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    anchors.left: headerDivider.right
-                    anchors.right: parent.right
-                    clip: true
-
-                    readonly property double totalSpanMs: Math.max(0, AppViewModel.loadedEndTsMs - AppViewModel.startTsMs)
-                    readonly property double currentRatio: AppViewModel.hasPlaybackData
-                                                               ? (totalSpanMs > 0
-                                                                      ? Math.max(0, Math.min(1, (AppViewModel.currentTsMs - AppViewModel.startTsMs) / totalSpanMs))
-                                                                      : 0)
-                                                               : 0
-                    readonly property real usableWidth: Math.max(1, width - tracksWindow.timelineHorizontalPadding * 2)
-
-                    Text {
-                        objectName: "tracksStartTsLabel"
-                        anchors.left: parent.left
-                        anchors.leftMargin: tracksWindow.timelineHorizontalPadding
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: tracksWindow.formatTs(AppViewModel.startTsMs)
-                        font.family: Theme.monoFontFamily
-                        font.pixelSize: 10
-                        color: Theme.textMuted
-                    }
-
-                    Text {
-                        objectName: "tracksCurrentTsLabel"
-                        anchors.centerIn: parent
-                        visible: AppViewModel.hasPlaybackData
-                        text: AppViewModel.loadingData && !AppViewModel.loadingFinished
-                                  ? ("Current: " + tracksWindow.formatTs(AppViewModel.currentTsMs) +
-                                     (AppViewModel.loadingPaused ? "  (Buffered)" : "  (Loading...)"))
-                                  : ("Current: " + tracksWindow.formatTs(AppViewModel.currentTsMs))
-                        font.family: Theme.monoFontFamily
-                        font.pixelSize: 10
-                        color: Theme.textSecondary
-                    }
-
-                    Text {
-                        objectName: "tracksLoadedEndTsLabel"
-                        anchors.right: parent.right
-                        anchors.rightMargin: tracksWindow.timelineHorizontalPadding
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: tracksWindow.formatTs(AppViewModel.loadedEndTsMs)
-                        font.family: Theme.monoFontFamily
-                        font.pixelSize: 10
-                        color: Theme.textMuted
-                    }
-
-                    // 红色竖线在时间轴表头底部的微型对齐标记
-                    Rectangle {
-                        visible: AppViewModel.hasPlaybackData && tracksWindow.trackRows.length > 0
-                        width: 6
-                        height: 4
-                        anchors.bottom: parent.bottom
-                        x: Math.floor(tracksWindow.timelineHorizontalPadding + rightHeader.currentRatio * rightHeader.usableWidth) - 2
-                        color: tracksWindow.playheadColor
-                    }
-                }
-
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 1
-                    color: Theme.borderSubtle
-                }
-            }
-
-            // 主体区域：左侧分组 Topic 列表 + 右侧时间轴轨道画布（共享垂直滚动偏移与悬浮行索引）
+            // ==================== 左侧 + 中间轨道与小地图主区域 ====================
             Item {
-                id: bodyArea
-                objectName: "tracksBodyArea"
-                anchors.top: headerBar.bottom
+                id: tracksMainSection
+                objectName: "tracksMainSection"
+                anchors.top: parent.top
+                anchors.bottom: tracksStatusBar.top
                 anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
+                width: tracksRoot.mainSectionWidth
 
-                // 左侧分组 Topic 列表
+                // 顶部表头栏（左：Topics (N) + Group by 下拉切换；右：当前显示时间起止与当前播放时间戳）
                 Rectangle {
-                    id: leftPane
-                    objectName: "tracksLeftPane"
+                    id: headerBar
+                    objectName: "tracksHeaderBar"
                     anchors.top: parent.top
-                    anchors.bottom: parent.bottom
                     anchors.left: parent.left
-                    width: tracksRoot.effectiveLeftWidth
-                    color: Theme.bgBase
+                    anchors.right: parent.right
+                    height: tracksWindow.headerBarHeight
+                    color: Theme.bgHeader
 
-                    Flickable {
-                        id: leftListFlickable
-                        objectName: "tracksLeftFlickable"
-                        anchors.fill: parent
-                        contentWidth: width
-                        contentHeight: leftRowsColumn.implicitHeight
+                    Item {
+                        id: leftHeader
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        width: tracksRoot.effectiveLeftWidth
+
+                        Text {
+                            id: topicsTitleText
+                            objectName: "tracksTopicCountLabel"
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            anchors.right: groupByControlRow.left
+                            anchors.rightMargin: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            elide: Text.ElideRight
+                            text: "Topics (" + tracksWindow.enabledTopicCount + ")"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontSizeSm
+                            font.weight: Font.DemiBold
+                            color: Theme.textPrimary
+                        }
+
+                        Row {
+                            id: groupByControlRow
+                            anchors.right: parent.right
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 5
+
+                            Text {
+                                objectName: "tracksGroupByLabel"
+                                text: "Group by"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.fontSizeXs
+                                color: Theme.textSecondary
+                                anchors.verticalCenter: parent.verticalCenter
+                            }
+
+                            AppDropdown {
+                                id: groupByDropdown
+                                objectName: "tracksGroupByDropdown"
+                                width: 92
+                                height: 20
+                                anchors.verticalCenter: parent.verticalCenter
+                                externalPopup: true
+                                expanded: tracksWindow.groupByPopupOpen
+                                currentValue: tracksWindow.groupByDisplayLabel()
+                                statusHint: TooltipBus.text("status.tracks_group_by")
+                                onToggleRequested: tracksWindow.openGroupByPopup()
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        id: headerDivider
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.left: leftHeader.right
+                        width: 1
+                        color: splitterHandle.containsMouse || splitterHandle.pressed
+                                   ? Theme.borderAccent
+                                   : Theme.borderSubtle
+                    }
+
+                    Item {
+                        id: rightHeader
+                        objectName: "tracksTimelineHeader"
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.left: headerDivider.right
+                        anchors.right: parent.right
                         clip: true
-                        boundsBehavior: Flickable.StopAtBounds
 
-                        Column {
-                            id: leftRowsColumn
-                            objectName: "tracksLeftRowsColumn"
-                            width: leftListFlickable.width
-                            spacing: 0
+                        Text {
+                            objectName: "tracksStartTsLabel"
+                            anchors.left: parent.left
+                            anchors.leftMargin: tracksWindow.timelineHorizontalPadding
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: tracksWindow.formatTs(tracksWindow.viewStartTsMs)
+                            font.family: Theme.monoFontFamily
+                            font.pixelSize: 10
+                            color: Theme.textMuted
+                        }
 
-                            Repeater {
-                                id: leftRowsRepeater
-                                model: tracksWindow.trackRows
+                        Text {
+                            objectName: "tracksCurrentTsLabel"
+                            anchors.centerIn: parent
+                            visible: AppViewModel.hasPlaybackData
+                            text: AppViewModel.loadingData && !AppViewModel.loadingFinished
+                                      ? ("Current: " + tracksWindow.formatTs(AppViewModel.currentTsMs) +
+                                         (AppViewModel.loadingPaused ? "  (Buffered)" : "  (Loading...)"))
+                                      : ("Current: " + tracksWindow.formatTs(AppViewModel.currentTsMs))
+                            font.family: Theme.monoFontFamily
+                            font.pixelSize: 10
+                            color: Theme.textSecondary
+                        }
 
-                                Item {
-                                    id: rowRoot
-                                    required property var modelData
-                                    required property int index
+                        Text {
+                            objectName: "tracksLoadedEndTsLabel"
+                            anchors.right: parent.right
+                            anchors.rightMargin: tracksWindow.timelineHorizontalPadding
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: tracksWindow.formatTs(tracksWindow.viewEndTsMs)
+                            font.family: Theme.monoFontFamily
+                            font.pixelSize: 10
+                            color: Theme.textMuted
+                        }
+                    }
 
-                                    readonly property bool isGroup: Boolean(modelData.isGroup)
-                                    readonly property bool isHovered: tracksWindow.hoveredRowIndex === index
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: Theme.borderSubtle
+                    }
+                }
 
-                                    objectName: isGroup
-                                                    ? ("tracksGroupRow_" + modelData.rendererKind)
-                                                    : ("tracksTopicRow_" + modelData.rendererKind + "_" + index)
-                                    width: leftRowsColumn.width
-                                    height: isGroup ? tracksWindow.groupRowHeight : tracksWindow.topicRowHeight
+                // 轨道区域上方时间比例尺标尺栏
+                Item {
+                    id: rulerBar
+                    objectName: "tracksRulerBar"
+                    anchors.top: headerBar.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: tracksWindow.rulerBarHeight
 
-                                    Rectangle {
-                                        id: rowBg
-                                        objectName: "tracksLeftRowBg"
-                                        anchors.fill: parent
-                                        color: rowRoot.isHovered
-                                                   ? tracksWindow.rowHoverColor
-                                                   : (rowRoot.isGroup ? Theme.bgHeader : Theme.bgSurface)
-                                    }
+                    Rectangle {
+                        id: rulerLeftSpacer
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        width: tracksRoot.effectiveLeftWidth
+                        color: Theme.isLight ? "#DFE3E9" : "#202328"
 
-                                    // 组名行文本 + 计数
-                                    Text {
-                                        visible: rowRoot.isGroup
-                                        anchors.left: parent.left
-                                        anchors.leftMargin: 10
-                                        anchors.right: groupCountText.left
-                                        anchors.rightMargin: 6
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        elide: Text.ElideRight
-                                        text: rowRoot.modelData.label || ""
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: Theme.fontSizeXs
-                                        font.weight: Font.DemiBold
-                                        color: rowRoot.isHovered ? Theme.textPrimary : Theme.textSecondary
-                                    }
+                        Text {
+                            id: rulerLeftTitle
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "Ruler"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                            color: Theme.textMuted
+                        }
 
-                                    Text {
-                                        id: groupCountText
-                                        visible: rowRoot.isGroup
-                                        anchors.right: parent.right
-                                        anchors.rightMargin: 10
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: rowRoot.modelData.topicCount !== undefined
-                                                  ? String(rowRoot.modelData.topicCount)
-                                                  : ""
-                                        font.family: Theme.monoFontFamily
-                                        font.pixelSize: 10
-                                        color: Theme.textMuted
-                                    }
+                        Text {
+                            objectName: "tracksViewSpanLabel"
+                            anchors.left: rulerLeftTitle.right
+                            anchors.leftMargin: 6
+                            anchors.right: parent.right
+                            anchors.rightMargin: 10
+                            anchors.verticalCenter: parent.verticalCenter
+                            horizontalAlignment: Text.AlignRight
+                            elide: Text.ElideRight
+                            text: AppViewModel.hasPlaybackData
+                                      ? (tracksWindow.formatSpan(tracksWindow.viewSpanMs) +
+                                         (tracksRuler.cellStepMs > 0
+                                              ? (" (" + tracksWindow.formatCellStep(tracksRuler.cellStepMs) + ")")
+                                              : ""))
+                                      : "--"
+                            font.family: Theme.monoFontFamily
+                            font.pixelSize: 10
+                            color: Theme.textSecondary
+                        }
 
-                                    // Topic 行文本（缩进归属在组名下方）
-                                    Text {
-                                        id: topicLabel
-                                        visible: !rowRoot.isGroup
-                                        anchors.left: parent.left
-                                        anchors.leftMargin: 20
-                                        anchors.right: parent.right
-                                        anchors.rightMargin: 10
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        elide: Text.ElideMiddle
-                                        text: rowRoot.modelData.topic || ""
-                                        font.family: Theme.monoFontFamily
-                                        font.pixelSize: Theme.fontSizeXs
-                                        color: Theme.textPrimary
-                                    }
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            height: 1
+                            color: Theme.borderSubtle
+                        }
+                    }
 
-                                    Rectangle {
-                                        anchors.left: parent.left
-                                        anchors.right: parent.right
-                                        anchors.bottom: parent.bottom
-                                        height: 1
-                                        color: Theme.borderSubtle
-                                    }
+                    Rectangle {
+                        id: rulerDivider
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.left: rulerLeftSpacer.right
+                        width: 1
+                        color: splitterHandle.containsMouse || splitterHandle.pressed
+                                   ? Theme.borderAccent
+                                   : Theme.borderSubtle
+                    }
 
-                                    MouseArea {
-                                        id: leftRowMouse
-                                        anchors.fill: parent
-                                        hoverEnabled: true
+                    Item {
+                        id: rulerRightArea
+                        objectName: "tracksRulerArea"
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.left: rulerDivider.right
+                        anchors.right: parent.right
+                        clip: true
 
-                                        onContainsMouseChanged: {
-                                            if (containsMouse) {
-                                                tracksWindow.leftHoveredRow = rowRoot.index
-                                            } else if (tracksWindow.leftHoveredRow === rowRoot.index) {
-                                                tracksWindow.leftHoveredRow = -1
-                                            }
-                                            if (!rowRoot.isGroup && topicLabel.truncated) {
-                                                TooltipBus.handleHover(rowRoot, containsMouse, rowRoot.modelData.topic)
-                                            } else if (!containsMouse) {
-                                                TooltipBus.hideFor(rowRoot)
-                                            }
-                                        }
-                                    }
+                        TrackRulerView {
+                            id: tracksRuler
+                            objectName: "tracksRuler"
+                            anchors.fill: parent
+                            viewModel: AppViewModel
+                            revision: tracksWindow.visible ? AppViewModel.sceneRevision : 0
+                            isLightTheme: Theme.isLight
+                            horizontalPadding: tracksWindow.timelineHorizontalPadding
+                            viewStartRatio: tracksWindow.viewStartRatio
+                            viewEndRatio: tracksWindow.viewEndRatio
+                            hoverActive: tracksWindow.rulerHoverActive
+                            hoverX: tracksWindow.rulerHoverX
+                            monoFontFamily: Theme.monoFontFamily
+                        }
 
-                                    Component.onDestruction: {
-                                        TooltipBus.hideFor(rowRoot)
+                        MouseArea {
+                            id: rulerMouse
+                            objectName: "tracksRulerMouse"
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.RightButton
+                            cursorShape: (AppViewModel.hasPlaybackData &&
+                                          tracksWindow.rulerHoverActive &&
+                                          tracksWindow.canSeekToTimestamp(tracksWindow.rulerHoverTsMs))
+                                             ? Qt.PointingHandCursor
+                                             : Qt.ArrowCursor
+
+                            property real rightPressX: 0
+                            property real rightPressY: 0
+                            property bool rightClickCandidate: false
+
+                            function updateRulerStatusHint() {
+                                if (!containsMouse) {
+                                    TooltipBus.clearStatusHintFor(rulerMouse)
+                                    return
+                                }
+                                if (AppViewModel.hasPlaybackData &&
+                                    tracksWindow.rulerHoverActive &&
+                                    !tracksWindow.canSeekToTimestamp(tracksWindow.rulerHoverTsMs)) {
+                                    TooltipBus.setStatusHint(
+                                        rulerMouse,
+                                        true,
+                                        TooltipBus.text("status.tracks_ruler_unplayed")
+                                    )
+                                } else {
+                                    TooltipBus.setStatusHint(
+                                        rulerMouse,
+                                        true,
+                                        TooltipBus.text("status.tracks_ruler")
+                                    )
+                                }
+                            }
+
+                            function updateRulerHover(mx) {
+                                if (!AppViewModel.hasPlaybackData) {
+                                    tracksWindow.rulerHoverActive = false
+                                    updateRulerStatusHint()
+                                    return
+                                }
+                                const pad = tracksWindow.timelineHorizontalPadding
+                                const usableW = Math.max(1.0, width - pad * 2)
+                                const clampedX = Math.max(pad, Math.min(pad + usableW, mx))
+                                const ratio = (clampedX - pad) / usableW
+                                tracksWindow.rulerHoverX = clampedX
+                                tracksWindow.rulerHoverTsMs = Math.round(
+                                    tracksWindow.viewStartTsMs + ratio * tracksWindow.viewSpanMs
+                                )
+                                tracksWindow.rulerHoverActive = true
+                                updateRulerStatusHint()
+                            }
+
+                            onEntered: updateRulerHover(mouseX)
+                            onPressed: function(mouse) {
+                                if (mouse.button === Qt.RightButton) {
+                                    rightPressX = mouse.x
+                                    rightPressY = mouse.y
+                                    rightClickCandidate = true
+                                }
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (rightClickCandidate && (mouse.buttons & Qt.RightButton)) {
+                                    const dx = mouse.x - rightPressX
+                                    const dy = mouse.y - rightPressY
+                                    if (dx * dx + dy * dy > 16) {
+                                        rightClickCandidate = false
                                     }
                                 }
+                                updateRulerHover(mouse.x)
+                            }
+                            onCanceled: {
+                                rightClickCandidate = false
+                            }
+                            onExited: {
+                                rightClickCandidate = false
+                                tracksWindow.rulerHoverActive = false
+                                TooltipBus.clearStatusHintFor(rulerMouse)
+                            }
+                            onClicked: function(mouse) {
+                                if (mouse.button !== Qt.RightButton) {
+                                    return
+                                }
+                                const dx = mouse.x - rightPressX
+                                const dy = mouse.y - rightPressY
+                                const isCleanClick = rightClickCandidate && (dx * dx + dy * dy <= 16)
+                                rightClickCandidate = false
+                                if (!isCleanClick) {
+                                    return
+                                }
+                                updateRulerHover(mouse.x)
+                                // 右键单击标尺时仅在已播放（拥有快照）的时间区间内执行跳转
+                                tracksWindow.seekToTimestampIfPlayed(tracksWindow.rulerHoverTsMs)
                             }
                         }
                     }
                 }
 
-                // 中间 1px 分隔线
-                Rectangle {
-                    id: bodyDivider
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    anchors.left: leftPane.right
-                    width: 1
-                    color: Theme.borderSubtle
-                }
-
-                // 右侧时间轴轨道画布区
+                // 底部小地图区域（高度约等于三个轨道）
                 Item {
-                    id: rightPane
-                    objectName: "tracksRightPane"
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    anchors.left: bodyDivider.right
+                    id: minimapBar
+                    objectName: "tracksMinimapBar"
+                    anchors.left: parent.left
                     anchors.right: parent.right
-                    clip: true
+                    anchors.bottom: parent.bottom
+                    height: tracksWindow.minimapBarHeight
 
-                    TrackTimelineView {
-                        id: trackTimelineCanvas
-                        objectName: "trackTimelineCanvas"
-                        anchors.fill: parent
-                        viewModel: AppViewModel
-                        revision: tracksWindow.visible ? AppViewModel.sceneRevision : 0
-                        scrollY: leftListFlickable.contentY
-                        hoveredRowIndex: tracksWindow.hoveredRowIndex
-                        isLightTheme: Theme.isLight
-                        groupRowHeight: tracksWindow.groupRowHeight
-                        topicRowHeight: tracksWindow.topicRowHeight
-                        horizontalPadding: tracksWindow.timelineHorizontalPadding
+                    Rectangle {
+                        id: minimapTopDivider
+                        anchors.top: parent.top
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        height: 1
+                        color: Theme.borderSubtle
+                        z: 5
                     }
 
-                    MouseArea {
-                        id: rightTracksMouse
-                        objectName: "rightTracksMouse"
-                        anchors.fill: parent
-                        hoverEnabled: true
+                    // 左侧小地图信息与重置缩放图标按钮
+                    Rectangle {
+                        id: minimapLeftInfo
+                        anchors.top: minimapTopDivider.bottom
+                        anchors.bottom: parent.bottom
+                        anchors.left: parent.left
+                        width: tracksRoot.effectiveLeftWidth
+                        color: Theme.bgHeader
 
-                        onEntered: {
-                            tracksWindow.rightHoveredRow = trackTimelineCanvas.rowIndexAtY(mouseY)
+                        Column {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 8
+                            spacing: 6
+
+                            Item {
+                                width: parent.width
+                                height: 22
+
+                                Row {
+                                    anchors.left: parent.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    spacing: 6
+
+                                    Text {
+                                        text: "Minimap"
+                                        font.family: Theme.fontFamily
+                                        font.pixelSize: Theme.fontSizeXs
+                                        font.weight: Font.DemiBold
+                                        color: Theme.textPrimary
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+
+                                    Text {
+                                        objectName: "tracksZoomLabel"
+                                        text: tracksWindow.zoomFactor.toFixed(1) + "x"
+                                        font.family: Theme.monoFontFamily
+                                        font.pixelSize: 10
+                                        color: tracksWindow.isZoomed ? Theme.accent : Theme.textMuted
+                                        anchors.verticalCenter: parent.verticalCenter
+                                    }
+                                }
+
+                                AppButton {
+                                    id: resetZoomBtn
+                                    objectName: "tracksResetZoomButton"
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    iconSource: ":/ui_icons/undo.png"
+                                    iconSize: 13
+                                    width: 22
+                                    height: 22
+                                    minWidth: 22
+                                    horizontalPadding: 0
+                                    borderless: true
+                                    enabledState: tracksWindow.isZoomed
+                                    tooltipText: "Reset"
+                                    statusHint: TooltipBus.text("status.tracks_reset_zoom")
+                                    onClicked: tracksWindow.resetViewportRange()
+                                }
+                            }
+
+                            Text {
+                                width: parent.width
+                                text: "Wheel: zoom  |  Drag: pan"
+                                font.family: Theme.fontFamily
+                                font.pixelSize: 10
+                                color: Theme.textMuted
+                                elide: Text.ElideRight
+                            }
                         }
-                        onPositionChanged: function(mouse) {
-                            tracksWindow.rightHoveredRow = trackTimelineCanvas.rowIndexAtY(mouse.y)
+                    }
+
+                    Rectangle {
+                        id: minimapMidDivider
+                        anchors.top: minimapTopDivider.bottom
+                        anchors.bottom: parent.bottom
+                        anchors.left: minimapLeftInfo.right
+                        width: 1
+                        color: splitterHandle.containsMouse || splitterHandle.pressed
+                                   ? Theme.borderAccent
+                                   : Theme.borderSubtle
+                    }
+
+                    // 右侧全时间轴小地图画布与缩放/拖拽交互层
+                    Item {
+                        id: minimapRightArea
+                        objectName: "tracksMinimapRightArea"
+                        anchors.top: minimapTopDivider.bottom
+                        anchors.bottom: parent.bottom
+                        anchors.left: minimapMidDivider.right
+                        anchors.right: parent.right
+                        clip: true
+
+                        TrackMinimapView {
+                            id: trackMinimapCanvas
+                            objectName: "trackMinimapCanvas"
+                            anchors.fill: parent
+                            viewModel: AppViewModel
+                            revision: tracksWindow.visible ? AppViewModel.sceneRevision : 0
+                            isLightTheme: Theme.isLight
+                            horizontalPadding: tracksWindow.timelineHorizontalPadding
+                            viewStartRatio: tracksWindow.viewStartRatio
+                            viewEndRatio: tracksWindow.viewEndRatio
+                            hoveredViewport: minimapMouse.viewportHovered
+                            draggingViewport: minimapMouse.draggingViewport
                         }
-                        onExited: {
-                            tracksWindow.rightHoveredRow = -1
-                        }
-                        onWheel: function(wheel) {
-                            const maxY = Math.max(0, leftListFlickable.contentHeight - leftListFlickable.height)
-                            if (maxY > 0) {
-                                const delta = wheel.pixelDelta.y !== 0
-                                                  ? wheel.pixelDelta.y
-                                                  : (wheel.angleDelta.y / 120.0) * 36.0
-                                leftListFlickable.contentY = Math.max(
-                                    0,
-                                    Math.min(maxY, leftListFlickable.contentY - delta)
-                                )
-                                tracksWindow.rightHoveredRow = trackTimelineCanvas.rowIndexAtY(wheel.y)
+
+                        MouseArea {
+                            id: minimapMouse
+                            objectName: "tracksMinimapMouse"
+                            anchors.fill: parent
+                            hoverEnabled: true
+
+                            property bool viewportHovered: false
+                            property bool draggingViewport: false
+                            property real dragStartMouseX: 0
+                            property real dragStartViewStart: 0
+
+                            function viewportBoundsPx() {
+                                const pad = tracksWindow.timelineHorizontalPadding
+                                const usableW = Math.max(1.0, width - pad * 2)
+                                let x0 = pad + tracksWindow.viewStartRatio * usableW
+                                let x1 = pad + tracksWindow.viewEndRatio * usableW
+                                if (x1 - x0 < 8.0) {
+                                    const cx = (x0 + x1) * 0.5
+                                    x0 = Math.max(pad, Math.min(pad + usableW - 8.0, cx - 4.0))
+                                    x1 = x0 + 8.0
+                                }
+                                return { x0: x0, x1: x1, pad: pad, usableW: usableW }
+                            }
+
+                            function hitViewport(mx) {
+                                const b = viewportBoundsPx()
+                                return mx >= (b.x0 - 2) && mx <= (b.x1 + 2)
+                            }
+
+                            cursorShape: draggingViewport
+                                             ? Qt.ClosedHandCursor
+                                             : (viewportHovered ? Qt.OpenHandCursor : Qt.ArrowCursor)
+
+                            onEntered: {
+                                viewportHovered = hitViewport(mouseX)
+                                TooltipBus.setStatusHint(minimapMouse, true, TooltipBus.text("status.tracks_minimap"))
+                            }
+                            onExited: {
+                                viewportHovered = false
+                                TooltipBus.clearStatusHintFor(minimapMouse)
+                            }
+                            onPressed: function(mouse) {
+                                const b = viewportBoundsPx()
+                                if (!hitViewport(mouse.x)) {
+                                    // 点击高亮矩形外部时，平滑将视口中心定位到点击位置并直接支持继续拖拽
+                                    const clickRatio = Math.max(0.0, Math.min(1.0, (mouse.x - b.pad) / b.usableW))
+                                    const span = tracksWindow.viewEndRatio - tracksWindow.viewStartRatio
+                                    tracksWindow.panViewportToStart(clickRatio - span * 0.5)
+                                }
+                                draggingViewport = true
+                                viewportHovered = true
+                                dragStartMouseX = mouse.x
+                                dragStartViewStart = tracksWindow.viewStartRatio
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (draggingViewport && pressed) {
+                                    const b = viewportBoundsPx()
+                                    const dxRatio = (mouse.x - dragStartMouseX) / b.usableW
+                                    tracksWindow.panViewportToStart(dragStartViewStart + dxRatio)
+                                } else {
+                                    viewportHovered = hitViewport(mouse.x)
+                                }
+                            }
+                            onReleased: {
+                                draggingViewport = false
+                                viewportHovered = containsMouse && hitViewport(mouseX)
+                            }
+                            onCanceled: {
+                                draggingViewport = false
+                                viewportHovered = false
+                            }
+                            onDoubleClicked: {
+                                tracksWindow.resetViewportRange()
+                            }
+                            onWheel: function(wheel) {
+                                const rawDelta = wheel.angleDelta.y !== 0
+                                                     ? wheel.angleDelta.y
+                                                     : wheel.pixelDelta.y
+                                if (rawDelta === 0) {
+                                    return
+                                }
+                                const b = viewportBoundsPx()
+                                const anchorRatio = Math.max(0.0, Math.min(1.0, (wheel.x - b.pad) / b.usableW))
+                                // 兼容普通鼠标滚轮（120/格）与高精触控板平滑滚动：向上放大、向下缩小
+                                const steps = Math.max(-2.0, Math.min(2.0, rawDelta / 120.0))
+                                const scaleFactor = Math.pow(0.8, steps)
+                                tracksWindow.zoomViewportAt(anchorRatio, scaleFactor)
+                                viewportHovered = hitViewport(wheel.x)
                                 wheel.accepted = true
                             }
                         }
                     }
+                }
 
-                    // 精简工业风右侧滚动条指示器（仅内容超出视口高度时显示）
+                // 主体区域：左侧可折叠分组 Topic 列表 + 右侧时间轴轨道画布（共享垂直滚动偏移与悬浮行索引）
+                Item {
+                    id: bodyArea
+                    objectName: "tracksBodyArea"
+                    anchors.top: rulerBar.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: minimapBar.top
+
+                    // 左侧分组 Topic 列表（在此区域滚动鼠标滚轮控制上下翻动轨道列表）
                     Rectangle {
-                        id: vScrollTrack
-                        visible: leftListFlickable.contentHeight > leftListFlickable.height + 1
+                        id: leftPane
+                        objectName: "tracksLeftPane"
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        anchors.right: parent.right
-                        anchors.margins: 2
-                        width: 5
-                        color: "transparent"
+                        anchors.left: parent.left
+                        width: tracksRoot.effectiveLeftWidth
+                        color: Theme.bgBase
 
-                        Rectangle {
-                            width: parent.width
-                            radius: 2
-                            color: Theme.borderStrong
-                            opacity: 0.75
-                            height: Math.max(
-                                24,
-                                parent.height * (leftListFlickable.height / Math.max(1, leftListFlickable.contentHeight))
-                            )
-                            y: (parent.height - height) * (
-                                leftListFlickable.contentY / Math.max(1, leftListFlickable.contentHeight - leftListFlickable.height)
-                            )
+                        Flickable {
+                            id: leftListFlickable
+                            objectName: "tracksLeftFlickable"
+                            anchors.fill: parent
+                            contentWidth: width
+                            contentHeight: leftRowsColumn.implicitHeight
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            interactive: false
+
+                            Column {
+                                id: leftRowsColumn
+                                objectName: "tracksLeftRowsColumn"
+                                width: leftListFlickable.width
+                                spacing: 0
+
+                                Repeater {
+                                    id: leftRowsRepeater
+                                    model: tracksWindow.visibleTrackRows
+
+                                    Item {
+                                        id: rowRoot
+                                        required property var modelData
+                                        required property int index
+
+                                        readonly property bool isGroup: Boolean(modelData.isGroup)
+                                        readonly property string groupKey: modelData.groupKey || ""
+                                        readonly property bool isCollapsed: isGroup && tracksWindow.isGroupCollapsed(groupKey)
+                                        readonly property bool isHovered: tracksWindow.hoveredRowIndex === index
+
+                                        objectName: isGroup
+                                                        ? ("tracksGroupRow_" + groupKey)
+                                                        : ("tracksTopicRow_" + modelData.rendererKind + "_" + index)
+                                        width: leftRowsColumn.width
+                                        height: isGroup ? tracksWindow.groupRowHeight : tracksWindow.topicRowHeight
+
+                                        Rectangle {
+                                            id: rowBg
+                                            objectName: "tracksLeftRowBg"
+                                            anchors.fill: parent
+                                            color: rowRoot.isHovered
+                                                       ? tracksWindow.rowHoverColor
+                                                       : (rowRoot.isGroup ? Theme.bgHeader : Theme.bgSurface)
+                                        }
+
+                                        // 组名行折叠/展开箭头图标
+                                        AppIcon {
+                                            id: groupChevron
+                                            visible: rowRoot.isGroup
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 8
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 11
+                                            height: 11
+                                            source: rowRoot.isCollapsed
+                                                        ? ":/ui_icons/card_collapsed.png"
+                                                        : ":/ui_icons/card_expanded.png"
+                                            color: rowRoot.isHovered ? Theme.textPrimary : Theme.textSecondary
+                                        }
+
+                                        // 组名行文本：紧跟括号标示组内 Topic 数量
+                                        Text {
+                                            id: groupLabelText
+                                            visible: rowRoot.isGroup
+                                            anchors.left: groupChevron.right
+                                            anchors.leftMargin: 5
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: vScrollTrack.visible ? 16 : 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            elide: Text.ElideRight
+                                            text: (rowRoot.modelData.label || "") +
+                                                  (rowRoot.modelData.topicCount !== undefined
+                                                       ? (" (" + rowRoot.modelData.topicCount + ")")
+                                                       : "")
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fontSizeXs
+                                            font.weight: Font.DemiBold
+                                            color: rowRoot.isHovered ? Theme.textPrimary : Theme.textSecondary
+                                        }
+
+                                        // Topic 行文本（分组模式下缩进归属在组名下方；不分组模式靠左对齐）
+                                        Text {
+                                            id: topicLabel
+                                            visible: !rowRoot.isGroup
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: rowRoot.groupKey.length > 0 ? 24 : 10
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: vScrollTrack.visible ? 16 : 10
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            elide: Text.ElideMiddle
+                                            text: rowRoot.modelData.topic || ""
+                                            font.family: Theme.monoFontFamily
+                                            font.pixelSize: Theme.fontSizeXs
+                                            color: Theme.textPrimary
+                                        }
+
+                                        Rectangle {
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.bottom: parent.bottom
+                                            height: 1
+                                            color: Theme.borderSubtle
+                                        }
+
+                                        MouseArea {
+                                            id: leftRowMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: rowRoot.isGroup ? Qt.PointingHandCursor : Qt.ArrowCursor
+
+                                            onClicked: {
+                                                if (rowRoot.isGroup) {
+                                                    tracksWindow.toggleGroupCollapsed(rowRoot.groupKey)
+                                                }
+                                            }
+
+                                            onWheel: function(wheel) {
+                                                const maxY = Math.max(0, leftListFlickable.contentHeight - leftListFlickable.height)
+                                                if (maxY > 0) {
+                                                    const delta = wheel.pixelDelta.y !== 0
+                                                                      ? wheel.pixelDelta.y
+                                                                      : (wheel.angleDelta.y / 120.0) * 36.0
+                                                    leftListFlickable.contentY = Math.max(
+                                                        0,
+                                                        Math.min(maxY, leftListFlickable.contentY - delta)
+                                                    )
+                                                    wheel.accepted = true
+                                                }
+                                            }
+
+                                            onContainsMouseChanged: {
+                                                if (containsMouse) {
+                                                    tracksWindow.leftHoveredRow = rowRoot.index
+                                                } else if (tracksWindow.leftHoveredRow === rowRoot.index) {
+                                                    tracksWindow.leftHoveredRow = -1
+                                                }
+                                                TooltipBus.setStatusHint(
+                                                    leftRowMouse,
+                                                    containsMouse,
+                                                    TooltipBus.text("status.tracks_topics_list")
+                                                )
+                                                if (!rowRoot.isGroup && topicLabel.truncated) {
+                                                    TooltipBus.handleHover(rowRoot, containsMouse, rowRoot.modelData.topic)
+                                                } else if (!containsMouse) {
+                                                    TooltipBus.hideFor(rowRoot)
+                                                }
+                                            }
+                                        }
+
+                                        Component.onDestruction: {
+                                            TooltipBus.hideFor(rowRoot)
+                                            TooltipBus.clearStatusHintFor(leftRowMouse)
+                                        }
+                                    }
+                                }
+                            }
                         }
+
+                        // 空白底部区域补齐滚轮上下滚动支持
+                        MouseArea {
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            z: -1
+                            onWheel: function(wheel) {
+                                const maxY = Math.max(0, leftListFlickable.contentHeight - leftListFlickable.height)
+                                if (maxY > 0) {
+                                    const delta = wheel.pixelDelta.y !== 0
+                                                      ? wheel.pixelDelta.y
+                                                      : (wheel.angleDelta.y / 120.0) * 36.0
+                                    leftListFlickable.contentY = Math.max(
+                                        0,
+                                        Math.min(maxY, leftListFlickable.contentY - delta)
+                                    )
+                                    wheel.accepted = true
+                                }
+                            }
+                        }
+
+                        // 可交互工业风垂直滚动条（置于左侧 Topics 区域右侧，与 Topics 滚轮滚动方向语义一致）
+                        Item {
+                            id: vScrollTrack
+                            objectName: "tracksVScrollBar"
+                            visible: leftListFlickable.contentHeight > leftListFlickable.height + 1
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            anchors.right: parent.right
+                            anchors.topMargin: 2
+                            anchors.bottomMargin: 2
+                            anchors.rightMargin: 2
+                            width: 10
+                            z: 20
+
+                            readonly property real maxContentY: Math.max(
+                                1,
+                                leftListFlickable.contentHeight - leftListFlickable.height
+                            )
+                            readonly property real thumbHeight: Math.max(
+                                24,
+                                height * (leftListFlickable.height / Math.max(1, leftListFlickable.contentHeight))
+                            )
+                            readonly property real travelRange: Math.max(1, height - thumbHeight)
+                            readonly property real thumbY: travelRange * Math.max(
+                                0,
+                                Math.min(1, leftListFlickable.contentY / maxContentY)
+                            )
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 3
+                                color: vScrollMouse.containsMouse || vScrollMouse.pressed
+                                           ? (Theme.isLight ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.06))
+                                           : "transparent"
+                            }
+
+                            Rectangle {
+                                id: vScrollThumb
+                                objectName: "tracksVScrollThumb"
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: (vScrollMouse.containsMouse || vScrollMouse.pressed) ? 7 : 5
+                                radius: 3
+                                y: vScrollTrack.thumbY
+                                height: vScrollTrack.thumbHeight
+                                color: vScrollMouse.pressed
+                                           ? Theme.accent
+                                           : (vScrollMouse.containsMouse ? Theme.textSecondary : Theme.borderStrong)
+                                opacity: (vScrollMouse.containsMouse || vScrollMouse.pressed) ? 0.95 : 0.78
+                            }
+
+                            MouseArea {
+                                id: vScrollMouse
+                                objectName: "tracksVScrollMouse"
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+
+                                property real dragStartY: 0
+                                property real dragStartContentY: 0
+
+                                onContainsMouseChanged: TooltipBus.setStatusHint(
+                                    vScrollMouse,
+                                    containsMouse,
+                                    TooltipBus.text("status.tracks_scrollbar")
+                                )
+
+                                onPressed: function(mouse) {
+                                    if (mouse.y < vScrollTrack.thumbY ||
+                                        mouse.y > vScrollTrack.thumbY + vScrollTrack.thumbHeight) {
+                                        const targetThumbY = Math.max(
+                                            0,
+                                            Math.min(vScrollTrack.travelRange, mouse.y - vScrollTrack.thumbHeight * 0.5)
+                                        )
+                                        leftListFlickable.contentY =
+                                            (targetThumbY / vScrollTrack.travelRange) * vScrollTrack.maxContentY
+                                    }
+                                    dragStartY = mouse.y
+                                    dragStartContentY = leftListFlickable.contentY
+                                }
+
+                                onPositionChanged: function(mouse) {
+                                    if (!pressed) {
+                                        return
+                                    }
+                                    const dy = mouse.y - dragStartY
+                                    const nextY = dragStartContentY +
+                                                  (dy / vScrollTrack.travelRange) * vScrollTrack.maxContentY
+                                    leftListFlickable.contentY = Math.max(0, Math.min(vScrollTrack.maxContentY, nextY))
+                                }
+
+                                onWheel: function(wheel) {
+                                    const delta = wheel.pixelDelta.y !== 0
+                                                      ? wheel.pixelDelta.y
+                                                      : (wheel.angleDelta.y / 120.0) * 36.0
+                                    leftListFlickable.contentY = Math.max(
+                                        0,
+                                        Math.min(vScrollTrack.maxContentY, leftListFlickable.contentY - delta)
+                                    )
+                                    wheel.accepted = true
+                                }
+                            }
+                        }
+                    }
+
+                    // 中间 1px 分隔线
+                    Rectangle {
+                        id: bodyDivider
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.left: leftPane.right
+                        width: 1
+                        color: splitterHandle.containsMouse || splitterHandle.pressed
+                                   ? Theme.borderAccent
+                                   : Theme.borderSubtle
+                    }
+
+                    // 右侧时间轴轨道画布区（在此区域滚动鼠标滚轮实现精细横向平移时间轴）
+                    Item {
+                        id: rightPane
+                        objectName: "tracksRightPane"
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        anchors.left: bodyDivider.right
+                        anchors.right: parent.right
+                        clip: true
+
+                        TrackTimelineView {
+                            id: trackTimelineCanvas
+                            objectName: "trackTimelineCanvas"
+                            anchors.fill: parent
+                            viewModel: AppViewModel
+                            revision: tracksWindow.visible ? AppViewModel.sceneRevision : 0
+                            scrollY: leftListFlickable.contentY
+                            hoveredRowIndex: tracksWindow.hoveredRowIndex
+                            isLightTheme: Theme.isLight
+                            groupRowHeight: tracksWindow.groupRowHeight
+                            topicRowHeight: tracksWindow.topicRowHeight
+                            horizontalPadding: tracksWindow.timelineHorizontalPadding
+                            viewStartRatio: tracksWindow.viewStartRatio
+                            viewEndRatio: tracksWindow.viewEndRatio
+                            collapsedGroups: tracksWindow.collapsedGroupsList
+                            hasSelectedTick: tracksWindow.hasSelectedTick
+                            selectedTickTopic: tracksWindow.selectedTickTopic
+                            selectedTickDataType: tracksWindow.selectedTickDataType
+                            selectedTickTsMs: tracksWindow.selectedTickTsMs
+                        }
+
+                        MouseArea {
+                            id: rightTracksMouse
+                            objectName: "rightTracksMouse"
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+
+                            property bool pointerInteractive: false
+                            property bool scrubbingTrack: false
+                            property int scrubRowIndex: -1
+                            property real rightPressX: 0
+                            property real rightPressY: 0
+                            property bool rightClickCandidate: false
+
+                            cursorShape: scrubbingTrack
+                                             ? Qt.SizeHorCursor
+                                             : (pointerInteractive ? Qt.PointingHandCursor : Qt.ArrowCursor)
+
+                            function updateTrackStatusHint(hit) {
+                                if (!containsMouse && !scrubbingTrack) {
+                                    TooltipBus.clearStatusHintFor(rightTracksMouse)
+                                    return
+                                }
+                                if (hit && hit.hit) {
+                                    const hintKey = tracksWindow.canSeekToTimestamp(hit.timestampMs)
+                                                        ? "status.tracks_canvas_tick_played"
+                                                        : "status.tracks_canvas_tick_unplayed"
+                                    TooltipBus.setStatusHint(rightTracksMouse, true, TooltipBus.text(hintKey))
+                                } else {
+                                    TooltipBus.setStatusHint(
+                                        rightTracksMouse,
+                                        true,
+                                        TooltipBus.text("status.tracks_canvas")
+                                    )
+                                }
+                            }
+
+                            function syncHover(mx, my) {
+                                const hit = trackTimelineCanvas.updateHoverAt(mx, my)
+                                tracksWindow.rightHoveredRow = (hit && hit.rowIndex !== undefined)
+                                                                   ? hit.rowIndex
+                                                                   : trackTimelineCanvas.rowIndexAtY(my)
+                                pointerInteractive = Boolean(hit && (hit.hit || hit.isGroup))
+                                tracksWindow.updateTickTooltip(hit)
+                                updateTrackStatusHint(hit)
+                            }
+
+                            onEntered: {
+                                if (!scrubbingTrack) {
+                                    syncHover(mouseX, mouseY)
+                                }
+                            }
+                            onPressed: function(mouse) {
+                                if (mouse.button === Qt.RightButton) {
+                                    // 右键仅支持单击跳转，绝不触发任何拖拽或滑动交互
+                                    rightPressX = mouse.x
+                                    rightPressY = mouse.y
+                                    rightClickCandidate = true
+                                    return
+                                }
+                                if (mouse.button !== Qt.LeftButton) {
+                                    return
+                                }
+                                const hit = trackTimelineCanvas.hitTestTick(mouse.x, mouse.y)
+                                if (hit && hit.hit) {
+                                    // 按住小矩形后锁定当前轨道，左右拖拽实时在右侧预览窗口刷新该轨道对应数据
+                                    scrubbingTrack = true
+                                    scrubRowIndex = hit.rowIndex
+                                    tracksWindow.rightHoveredRow = scrubRowIndex
+                                    const scrubbed = trackTimelineCanvas.scrubRowAtX(scrubRowIndex, mouse.x)
+                                    const activeHit = (scrubbed && scrubbed.hit) ? scrubbed : hit
+                                    tracksWindow.selectTrackTick(activeHit)
+                                    tracksWindow.updateTickTooltip(activeHit)
+                                    updateTrackStatusHint(activeHit)
+                                    pointerInteractive = true
+                                }
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (rightClickCandidate && (mouse.buttons & Qt.RightButton)) {
+                                    const dx = mouse.x - rightPressX
+                                    const dy = mouse.y - rightPressY
+                                    if (dx * dx + dy * dy > 16) {
+                                        rightClickCandidate = false
+                                    }
+                                    return
+                                }
+                                if (scrubbingTrack && (mouse.buttons & Qt.LeftButton)) {
+                                    // 拖拽锁定期间严格忽略纵向位移，即使鼠标越过当前轨道也不切换到其他轨道
+                                    tracksWindow.rightHoveredRow = scrubRowIndex
+                                    const scrubbed = trackTimelineCanvas.scrubRowAtX(scrubRowIndex, mouse.x)
+                                    if (scrubbed && scrubbed.hit) {
+                                        tracksWindow.selectTrackTick(scrubbed)
+                                        tracksWindow.updateTickTooltip(scrubbed)
+                                        updateTrackStatusHint(scrubbed)
+                                    }
+                                    return
+                                }
+                                syncHover(mouse.x, mouse.y)
+                            }
+                            onReleased: function(mouse) {
+                                if (mouse.button === Qt.LeftButton && scrubbingTrack) {
+                                    scrubbingTrack = false
+                                    scrubRowIndex = -1
+                                    if (containsMouse) {
+                                        syncHover(mouse.x, mouse.y)
+                                    } else {
+                                        tracksWindow.rightHoveredRow = -1
+                                        pointerInteractive = false
+                                        tracksWindow.tickTooltipActive = false
+                                        trackTimelineCanvas.clearHover()
+                                        TooltipBus.clearStatusHintFor(rightTracksMouse)
+                                    }
+                                }
+                            }
+                            onCanceled: {
+                                scrubbingTrack = false
+                                scrubRowIndex = -1
+                                rightClickCandidate = false
+                                tracksWindow.rightHoveredRow = -1
+                                pointerInteractive = false
+                                tracksWindow.tickTooltipActive = false
+                                trackTimelineCanvas.clearHover()
+                                TooltipBus.clearStatusHintFor(rightTracksMouse)
+                            }
+                            onExited: {
+                                if (!scrubbingTrack) {
+                                    tracksWindow.rightHoveredRow = -1
+                                    pointerInteractive = false
+                                    tracksWindow.tickTooltipActive = false
+                                    trackTimelineCanvas.clearHover()
+                                    TooltipBus.clearStatusHintFor(rightTracksMouse)
+                                }
+                            }
+                            onClicked: function(mouse) {
+                                if (mouse.button === Qt.RightButton) {
+                                    const dx = mouse.x - rightPressX
+                                    const dy = mouse.y - rightPressY
+                                    const isCleanClick = rightClickCandidate && (dx * dx + dy * dy <= 16)
+                                    rightClickCandidate = false
+                                    if (!isCleanClick) {
+                                        return
+                                    }
+                                    // 右键单击已播放（拥有快照）的小矩形时直接跳转至该时间戳
+                                    const hit = trackTimelineCanvas.hitTestTick(mouse.x, mouse.y)
+                                    if (hit && hit.hit) {
+                                        tracksWindow.seekToTimestampIfPlayed(hit.timestampMs)
+                                    }
+                                    return
+                                }
+                                const hit = trackTimelineCanvas.hitTestTick(mouse.x, mouse.y)
+                                if (hit && hit.isGroup) {
+                                    tracksWindow.toggleGroupCollapsed(hit.groupKey)
+                                    return
+                                }
+                                if (hit && hit.hit) {
+                                    tracksWindow.selectTrackTick(hit)
+                                    tracksWindow.updateTickTooltip(hit)
+                                    updateTrackStatusHint(hit)
+                                }
+                            }
+                            onWheel: function(wheel) {
+                                // 在轨道区域滚动鼠标滚轮：以较小步调横向精细平移当前显示的时间轴范围
+                                const curSpan = Math.max(0.0, tracksWindow.viewEndRatio - tracksWindow.viewStartRatio)
+                                if (!AppViewModel.hasPlaybackData || curSpan >= 1.0 - 1e-6) {
+                                    wheel.accepted = true
+                                    return
+                                }
+                                let rawDelta = 0
+                                if (wheel.angleDelta.x !== 0) {
+                                    rawDelta = wheel.angleDelta.x
+                                } else if (wheel.angleDelta.y !== 0) {
+                                    rawDelta = wheel.angleDelta.y
+                                } else if (wheel.pixelDelta.x !== 0) {
+                                    rawDelta = wheel.pixelDelta.x
+                                } else {
+                                    rawDelta = wheel.pixelDelta.y
+                                }
+                                if (rawDelta === 0) {
+                                    return
+                                }
+                                const steps = Math.max(-2.0, Math.min(2.0, rawDelta / 120.0))
+                                // 每次标准滚轮格仅移动当前视口宽度的 6%，便于精细定位局部时间范围
+                                const deltaRatio = -steps * curSpan * 0.06
+                                tracksWindow.panViewportToStart(tracksWindow.viewStartRatio + deltaRatio)
+                                if (!scrubbingTrack) {
+                                    syncHover(wheel.x, wheel.y)
+                                }
+                                wheel.accepted = true
+                            }
+                        }
+
+                        // 标尺悬浮时向下贯穿所有轨道的浅红色参考竖线
+                        Rectangle {
+                            id: rulerHoverLine
+                            objectName: "tracksRulerHoverLine"
+                            visible: tracksWindow.rulerHoverActive && AppViewModel.hasPlaybackData
+                            enabled: false
+                            z: 15
+                            x: Math.floor(tracksWindow.rulerHoverX)
+                            y: 0
+                            width: 1
+                            height: parent.height
+                            color: tracksWindow.rulerHoverLineColor
+                        }
+                    }
+
+                    // 无已开启 Topic 渲染器时的空状态提示
+                    Text {
+                        objectName: "tracksEmptyHint"
+                        visible: tracksWindow.trackRows.length === 0
+                        anchors.centerIn: parent
+                        text: "No enabled renderers with topics"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSizeSm
+                        color: Theme.textMuted
                     }
                 }
 
-                // 左右分栏拖拽调宽热区（跨越表头与主体之间的 1px 分隔线）
+                // 左侧 Topic 列与中间时间轴列之间的拖拽调宽热区（贯穿表头、标尺、主体与小地图）
                 MouseArea {
                     id: splitterHandle
                     objectName: "tracksSplitterHandle"
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    x: leftPane.width - 2
-                    width: 5
-                    z: 20
-                    cursorShape: Qt.SizeHorCursor
+                    x: tracksRoot.effectiveLeftWidth - 2
+                    width: 6
+                    z: 25
+                    cursorShape: Qt.SplitHCursor
                     hoverEnabled: true
 
                     property real pressGlobalX: 0
-                    property int startWidth: 260
+                    property int startWidth: 270
+
+                    onContainsMouseChanged: TooltipBus.setStatusHint(
+                        splitterHandle,
+                        containsMouse,
+                        TooltipBus.text("status.tracks_splitter")
+                    )
 
                     onPressed: function(mouse) {
                         const pt = mapToItem(tracksRoot, mouse.x, 0)
@@ -515,7 +1607,7 @@ Window {
                         const pt = mapToItem(tracksRoot, mouse.x, 0)
                         const maxLeft = Math.max(
                             tracksWindow.minLeftPaneWidth,
-                            tracksRoot.width - tracksWindow.minRightPaneWidth
+                            tracksRoot.mainSectionWidth - tracksWindow.minTimelinePaneWidth - 1
                         )
                         tracksWindow.leftPaneWidth = Math.max(
                             tracksWindow.minLeftPaneWidth,
@@ -523,18 +1615,667 @@ Window {
                         )
                     }
                 }
+            }
 
-                // 无已开启 Topic 渲染器时的空状态提示
-                Text {
-                    objectName: "tracksEmptyHint"
-                    visible: tracksWindow.trackRows.length === 0
-                    anchors.centerIn: parent
-                    text: "No enabled renderers with topics"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSizeSm
-                    color: Theme.textMuted
+            // 轨道主区域与右侧数据预览窗口之间的 1px 可拖拽调宽分隔线（对齐主窗口侧边栏风格）
+            Rectangle {
+                id: previewSplitterDivider
+                objectName: "tracksPreviewSplitter"
+                anchors.top: parent.top
+                anchors.bottom: tracksStatusBar.top
+                anchors.left: tracksMainSection.right
+                width: 1
+                z: 25
+                color: previewSplitterMouse.containsMouse || previewSplitterMouse.pressed
+                           ? Theme.borderAccent
+                           : Theme.borderSubtle
+
+                MouseArea {
+                    id: previewSplitterMouse
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: 6
+                    hoverEnabled: true
+                    cursorShape: Qt.SplitHCursor
+
+                    property real pressGlobalX: 0
+                    property int startWidth: 300
+
+                    onContainsMouseChanged: TooltipBus.setStatusHint(
+                        previewSplitterMouse,
+                        containsMouse,
+                        TooltipBus.text("status.tracks_splitter")
+                    )
+
+                    onPressed: function(mouse) {
+                        pressGlobalX = mapToItem(tracksRoot, mouse.x, 0).x
+                        startWidth = tracksRoot.effectivePreviewWidth
+                    }
+
+                    onPositionChanged: function(mouse) {
+                        if (!pressed) {
+                            return
+                        }
+                        const curX = mapToItem(tracksRoot, mouse.x, 0).x
+                        const maxAllowed = Math.min(
+                            tracksWindow.maxPreviewPaneWidth,
+                            Math.max(
+                                tracksWindow.minPreviewPaneWidth,
+                                tracksRoot.width - tracksWindow.minLeftPaneWidth - tracksWindow.minTimelinePaneWidth - 2
+                            )
+                        )
+                        tracksWindow.previewPaneWidth = Math.max(
+                            tracksWindow.minPreviewPaneWidth,
+                            Math.min(maxAllowed, Math.round(startWidth - (curX - pressGlobalX)))
+                        )
+                    }
                 }
             }
+
+            // ==================== 右侧整体数据预览窗口 ====================
+            Rectangle {
+                id: previewPane
+                objectName: "tracksPreviewPane"
+                anchors.top: parent.top
+                anchors.bottom: tracksStatusBar.top
+                anchors.left: previewSplitterDivider.right
+                anchors.right: parent.right
+                color: Theme.bgBase
+                clip: true
+
+                // 预览面板顶栏
+                Rectangle {
+                    id: previewHeader
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: tracksWindow.headerBarHeight
+                    color: Theme.bgHeader
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "Data Preview"
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontSizeSm
+                        font.weight: Font.DemiBold
+                        color: Theme.textPrimary
+                    }
+
+                    AppButton {
+                        id: copyPreviewJsonBtn
+                        objectName: "tracksCopyPreviewButton"
+                        visible: tracksWindow.hasSelectedTick
+                        anchors.right: parent.right
+                        anchors.rightMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        iconSource: ":/ui_icons/copy.png"
+                        iconSize: 13
+                        width: 22
+                        height: 22
+                        minWidth: 22
+                        horizontalPadding: 0
+                        borderless: true
+                        tooltipText: "Copy JSON"
+                        statusHint: TooltipBus.text("status.tracks_preview_copy")
+                        onClicked: {
+                            const text = tracksWindow.selectedItemDetail.jsonText || ""
+                            if (text.length > 0) {
+                                AppViewModel.copyToClipboard(text)
+                                TooltipBus.showNotice(copyPreviewJsonBtn, "Copied", ":/ui_icons/checked.png")
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 1
+                        color: Theme.borderSubtle
+                    }
+                }
+
+                // 未选中数据块时的空状态提示
+                Text {
+                    id: previewEmptyHint
+                    objectName: "tracksPreviewEmptyHint"
+                    visible: !tracksWindow.hasSelectedTick
+                    anchors.centerIn: parent
+                    width: Math.max(120, parent.width - 32)
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: "Click a data block on any track to inspect its details"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSizeXs
+                    color: Theme.textMuted
+                }
+
+                // 已选中数据块时的可滚动详情内容
+                Flickable {
+                    id: previewFlickable
+                    objectName: "tracksPreviewContent"
+                    visible: tracksWindow.hasSelectedTick
+                    anchors.top: previewHeader.bottom
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    contentWidth: width
+                    contentHeight: previewColumn.implicitHeight + 16
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+
+                    Column {
+                        id: previewColumn
+                        width: previewFlickable.width - 16
+                        x: 8
+                        y: 8
+                        spacing: 8
+
+                        // 基础元信息卡片
+                        Rectangle {
+                            width: parent.width
+                            height: metaCol.implicitHeight + 14
+                            radius: Theme.radiusSm
+                            color: Theme.bgSurface
+                            border.width: 1
+                            border.color: Theme.borderSubtle
+
+                            Column {
+                                id: metaCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 7
+                                spacing: 4
+
+                                Text {
+                                    objectName: "tracksPreviewTopicText"
+                                    width: parent.width
+                                    text: tracksWindow.selectedItemDetail.topic || ""
+                                    font.family: Theme.monoFontFamily
+                                    font.pixelSize: Theme.fontSizeXs
+                                    font.weight: Font.DemiBold
+                                    color: Theme.textPrimary
+                                    wrapMode: Text.WrapAnywhere
+                                }
+
+                                Flow {
+                                    width: parent.width
+                                    spacing: 6
+
+                                    Rectangle {
+                                        height: 18
+                                        width: typeBadgeText.implicitWidth + 10
+                                        radius: 2
+                                        color: Theme.accentSoft
+                                        border.width: 1
+                                        border.color: Theme.borderAccent
+
+                                        Text {
+                                            id: typeBadgeText
+                                            objectName: "tracksPreviewTypeText"
+                                            anchors.centerIn: parent
+                                            text: tracksWindow.selectedItemDetail.dataType || ""
+                                            font.family: Theme.monoFontFamily
+                                            font.pixelSize: 10
+                                            color: Theme.textPrimary
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        height: 18
+                                        width: tsBadgeText.implicitWidth + 10
+                                        radius: 2
+                                        color: Theme.bgHeader
+                                        border.width: 1
+                                        border.color: Theme.borderSubtle
+
+                                        Text {
+                                            id: tsBadgeText
+                                            objectName: "tracksPreviewTsText"
+                                            anchors.centerIn: parent
+                                            text: tracksWindow.selectedItemDetail.timestampMs !== undefined
+                                                      ? (Math.round(tracksWindow.selectedItemDetail.timestampMs) + " ms")
+                                                      : "--"
+                                            font.family: Theme.monoFontFamily
+                                            font.pixelSize: 10
+                                            color: Theme.textSecondary
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        height: 18
+                                        width: countBadgeText.implicitWidth + 10
+                                        radius: 2
+                                        color: Theme.bgHeader
+                                        border.width: 1
+                                        border.color: Theme.borderSubtle
+
+                                        Text {
+                                            id: countBadgeText
+                                            anchors.centerIn: parent
+                                            text: (tracksWindow.selectedItemDetail.recordCount || 0) + " rec  |  " +
+                                                  (tracksWindow.selectedItemDetail.memoryText || "0 B")
+                                            font.family: Theme.monoFontFamily
+                                            font.pixelSize: 10
+                                            color: Theme.textMuted
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 逐条记录详情列表
+                        Repeater {
+                            model: tracksWindow.selectedItemDetail.records || []
+
+                            Rectangle {
+                                required property var modelData
+                                width: previewColumn.width
+                                height: recCol.implicitHeight + 14
+                                radius: Theme.radiusSm
+                                color: Theme.bgSurface
+                                border.width: 1
+                                border.color: Theme.borderSubtle
+
+                                Column {
+                                    id: recCol
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 7
+                                    spacing: 6
+
+                                    Row {
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Text {
+                                            text: "Record #" + modelData.index
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fontSizeXs
+                                            font.weight: Font.DemiBold
+                                            color: Theme.textSecondary
+                                        }
+
+                                        Text {
+                                            text: "arrival: " + Math.round(modelData.arrivalTsMs || 0) + " ms  (" +
+                                                  (modelData.memoryText || "0 B") + ")"
+                                            font.family: Theme.monoFontFamily
+                                            font.pixelSize: 10
+                                            color: Theme.textMuted
+                                            anchors.verticalCenter: parent.verticalCenter
+                                        }
+                                    }
+
+                                    // 文本日志正文块
+                                    Rectangle {
+                                        visible: (modelData.textContent || "").length > 0
+                                        width: parent.width
+                                        height: logTextContent.implicitHeight + 10
+                                        radius: 2
+                                        color: Theme.bgBase
+                                        border.width: 1
+                                        border.color: Theme.borderSubtle
+
+                                        Text {
+                                            id: logTextContent
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.top: parent.top
+                                            anchors.margins: 5
+                                            text: modelData.textContent || ""
+                                            font.family: Theme.monoFontFamily
+                                            font.pixelSize: 10
+                                            color: Theme.textPrimary
+                                            wrapMode: Text.WrapAnywhere
+                                        }
+                                    }
+
+                                    // 结构化键值字段列表
+                                    Column {
+                                        visible: (modelData.fields || []).length > 0
+                                        width: parent.width
+                                        spacing: 3
+
+                                        Repeater {
+                                            model: modelData.fields || []
+
+                                            Row {
+                                                required property var modelData
+                                                width: recCol.width
+                                                spacing: 6
+
+                                                Text {
+                                                    width: Math.min(108, Math.floor(parent.width * 0.42))
+                                                    text: modelData.key || ""
+                                                    font.family: Theme.monoFontFamily
+                                                    font.pixelSize: 10
+                                                    color: Theme.textMuted
+                                                    elide: Text.ElideRight
+                                                }
+
+                                                Text {
+                                                    width: Math.max(40, parent.width - Math.min(108, Math.floor(parent.width * 0.42)) - 6)
+                                                    text: modelData.value || ""
+                                                    font.family: Theme.monoFontFamily
+                                                    font.pixelSize: 10
+                                                    color: Theme.textPrimary
+                                                    wrapMode: Text.WrapAnywhere
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 图像路径与缩略图预览（针对 Images 数据类型）
+                                    Column {
+                                        visible: (modelData.imageItems || []).length > 0
+                                        width: parent.width
+                                        spacing: 6
+
+                                        Repeater {
+                                            model: modelData.imageItems || []
+
+                                            Column {
+                                                required property var modelData
+                                                width: recCol.width
+                                                spacing: 3
+
+                                                Text {
+                                                    width: parent.width
+                                                    text: (modelData.key || "") + ": " + (modelData.path || "")
+                                                    font.family: Theme.monoFontFamily
+                                                    font.pixelSize: 10
+                                                    color: Theme.textSecondary
+                                                    wrapMode: Text.WrapAnywhere
+                                                }
+
+                                                Rectangle {
+                                                    width: parent.width
+                                                    height: 120
+                                                    radius: 2
+                                                    color: Theme.bgBase
+                                                    border.width: 1
+                                                    border.color: Theme.borderSubtle
+                                                    clip: true
+
+                                                    Image {
+                                                        anchors.fill: parent
+                                                        anchors.margins: 2
+                                                        source: modelData.imageUrl || ""
+                                                        fillMode: Image.PreserveAspectFit
+                                                        asynchronous: true
+                                                        cache: false
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // 点云 / 激光 / 路径 / 图元采样明细
+                                    Rectangle {
+                                        visible: (modelData.sampleLines || []).length > 0
+                                        width: parent.width
+                                        height: sampleCol.implicitHeight + 10
+                                        radius: 2
+                                        color: Theme.bgBase
+                                        border.width: 1
+                                        border.color: Theme.borderSubtle
+
+                                        Column {
+                                            id: sampleCol
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.top: parent.top
+                                            anchors.margins: 5
+                                            spacing: 2
+
+                                            Text {
+                                                text: "Samples"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 10
+                                                font.weight: Font.DemiBold
+                                                color: Theme.textMuted
+                                            }
+
+                                            Repeater {
+                                                model: modelData.sampleLines || []
+
+                                                Text {
+                                                    required property string modelData
+                                                    width: sampleCol.width
+                                                    text: modelData
+                                                    font.family: Theme.monoFontFamily
+                                                    font.pixelSize: 10
+                                                    color: Theme.textSecondary
+                                                    wrapMode: Text.WrapAnywhere
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // 完整结构化 JSON 摘要区
+                        Rectangle {
+                            visible: (tracksWindow.selectedItemDetail.jsonText || "").length > 0
+                            width: parent.width
+                            height: jsonCol.implicitHeight + 14
+                            radius: Theme.radiusSm
+                            color: Theme.bgSurface
+                            border.width: 1
+                            border.color: Theme.borderSubtle
+
+                            Column {
+                                id: jsonCol
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 7
+                                spacing: 4
+
+                                Text {
+                                    text: "Raw Summary (JSON)"
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: Theme.fontSizeXs
+                                    font.weight: Font.DemiBold
+                                    color: Theme.textSecondary
+                                }
+
+                                Rectangle {
+                                    width: parent.width
+                                    height: rawJsonText.implicitHeight + 10
+                                    radius: 2
+                                    color: Theme.bgBase
+                                    border.width: 1
+                                    border.color: Theme.borderSubtle
+
+                                    TextEdit {
+                                        id: rawJsonText
+                                        objectName: "tracksPreviewJsonText"
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 5
+                                        readOnly: true
+                                        selectByMouse: true
+                                        wrapMode: TextEdit.WrapAnywhere
+                                        text: tracksWindow.selectedItemDetail.jsonText || ""
+                                        font.family: Theme.monoFontFamily
+                                        font.pixelSize: 10
+                                        color: Theme.textSecondary
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 标尺悬浮实时时间 Tooltip（随鼠标横向实时跟随，零延迟显示该位置时间）
+            Rectangle {
+                id: rulerTooltip
+                objectName: "tracksRulerTooltip"
+                visible: tracksWindow.rulerHoverActive && AppViewModel.hasPlaybackData
+                enabled: false
+                z: 40
+                radius: 4
+                color: Theme.bgElevated
+                border.width: 1
+                border.color: Theme.borderStrong
+                width: rulerTooltipText.implicitWidth + 12
+                height: rulerTooltipText.implicitHeight + 6
+
+                readonly property real rawX: tracksRoot.effectiveLeftWidth + 1 + tracksWindow.rulerHoverX - width * 0.5
+                x: Math.max(
+                    tracksRoot.effectiveLeftWidth + 4,
+                    Math.min(tracksRoot.mainSectionWidth - width - 4, rawX)
+                )
+                // 从标尺正上方弹出显示当前悬浮时间戳
+                y: Math.max(2, tracksWindow.headerBarHeight - height - 2)
+
+                Text {
+                    id: rulerTooltipText
+                    anchors.centerIn: parent
+                    text: tracksWindow.formatTs(tracksWindow.rulerHoverTsMs)
+                    font.family: Theme.monoFontFamily
+                    font.pixelSize: 10
+                    color: Theme.textPrimary
+                }
+            }
+
+            // 轨道小矩形悬浮/拖拽实时时间戳 Tooltip（零延迟立即显示在小矩形正上方）
+            Rectangle {
+                id: tickTooltip
+                objectName: "tracksTickTooltip"
+                visible: tracksWindow.tickTooltipActive && !tracksWindow.rulerHoverActive && AppViewModel.hasPlaybackData
+                enabled: false
+                z: 42
+                radius: 4
+                color: Theme.bgElevated
+                border.width: 1
+                border.color: Theme.borderStrong
+                width: tickTooltipText.implicitWidth + 12
+                height: tickTooltipText.implicitHeight + 6
+
+                readonly property real rawX: tracksRoot.effectiveLeftWidth + 1 + tracksWindow.tickTooltipX - width * 0.5
+                readonly property real rawY: tracksWindow.headerBarHeight + tracksWindow.rulerBarHeight +
+                                             tracksWindow.tickTooltipRowTopY - height - 2
+                x: Math.max(
+                    tracksRoot.effectiveLeftWidth + 4,
+                    Math.min(tracksRoot.mainSectionWidth - width - 4, rawX)
+                )
+                y: Math.max(
+                    2,
+                    Math.min(
+                        tracksRoot.height - tracksWindow.minimapBarHeight - tracksWindow.statusBarHeight - height - 2,
+                        rawY
+                    )
+                )
+
+                Text {
+                    id: tickTooltipText
+                    anchors.centerIn: parent
+                    text: tracksWindow.formatTs(tracksWindow.tickTooltipTsMs)
+                    font.family: Theme.monoFontFamily
+                    font.pixelSize: 10
+                    color: Theme.textPrimary
+                }
+            }
+
+            // ==================== 底部单行操作提示状态栏 ====================
+            Rectangle {
+                id: tracksStatusBar
+                objectName: "tracksStatusBar"
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: tracksWindow.statusBarHeight
+                color: Theme.bgHeader
+
+                readonly property string liveHint: TooltipBus.statusHintFor(tracksWindow.contentItem)
+
+                Rectangle {
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: 1
+                    color: Theme.borderSubtle
+                }
+
+                Text {
+                    id: tracksStatusHintText
+                    objectName: "tracksStatusHintText"
+                    anchors.left: parent.left
+                    anchors.leftMargin: Theme.spacingSm
+                    anchors.right: parent.right
+                    anchors.rightMargin: Theme.spacingSm
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    text: tracksStatusBar.liveHint.length > 0
+                              ? tracksStatusBar.liveHint
+                              : TooltipBus.text("status.tracks_default_hint")
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSizeXs
+                    color: tracksStatusBar.liveHint.length > 0 ? Theme.textSecondary : Theme.textMuted
+                }
+            }
+        }
+    }
+
+    // 顶层 Group By 下拉弹出菜单覆盖层（防止被窄顶栏裁剪，点击空白处收起）
+    Item {
+        id: tracksPopupOverlay
+        anchors.fill: parent
+        visible: tracksWindow.groupByPopupOpen
+        z: 200
+
+        MouseArea {
+            anchors.fill: parent
+            onClicked: tracksWindow.closeGroupByPopup()
+        }
+
+        AppPopupMenu {
+            id: tracksGroupByMenu
+            objectName: "tracksGroupByPopupMenu"
+            z: 2
+            visible: tracksWindow.groupByPopupOpen
+            x: tracksWindow.groupByPopupX
+            y: tracksWindow.groupByPopupY
+            menuWidth: tracksWindow.groupByPopupWidth
+            maxMenuHeight: 180
+            items: [
+                {
+                    id: "renderer",
+                    label: "Renderer",
+                    checkable: true,
+                    checked: AppViewModel.tracksGroupBy === "renderer"
+                },
+                {
+                    id: "data_type",
+                    label: "Data Type",
+                    checkable: true,
+                    checked: AppViewModel.tracksGroupBy === "data_type"
+                },
+                {
+                    id: "none",
+                    label: "None",
+                    checkable: true,
+                    checked: AppViewModel.tracksGroupBy === "none"
+                }
+            ]
+            onItemTriggered: function(itemId) {
+                AppViewModel.setTracksGroupBy(itemId)
+                tracksWindow.collapsedGroups = ({})
+                tracksWindow.leftHoveredRow = -1
+                tracksWindow.rightHoveredRow = -1
+                tracksWindow.closeGroupByPopup()
+            }
+            onCloseRequested: tracksWindow.closeGroupByPopup()
         }
     }
 
@@ -551,5 +2292,6 @@ Window {
         active: tracksWindow.visible && tracksWindow.uiDebugActive
         showLabels: tracksWindow.uiDebugShowLabels
         targetRoot: tracksRoot
+        extraRoots: tracksWindow.groupByPopupOpen ? [tracksGroupByMenu] : []
     }
 }

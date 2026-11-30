@@ -1288,15 +1288,17 @@ void TestDetailsAndImagesParsersDecayAndRuntimeState() {
     ExpectTrue(controller.GetState().details_decay_ms == 250 &&
                    controller.GetState().images_decay_ms == 250,
                "details_decay_ms and images_decay_ms should update to 250ms");
-    ExpectTrue(!controller.GetState().workspace_modified,
-               "changing Details/Images runtime decay must NOT mark workspace_modified");
+    ExpectTrue(controller.GetState().workspace_modified,
+               "changing Details/Images decay must mark workspace_modified for persistence");
 
     // 复位回 100ms 测试标准 Decay 语义
     dec_args.SetField("decay_ms", 100);
     controller.ExecuteCommand("details.set_decay_ms", dec_args);
     controller.ExecuteCommand("images.set_decay_ms", dec_args);
+    ExpectTrue(!controller.GetState().workspace_modified,
+               "restoring Details/Images decay back to saved baseline should clear workspace_modified");
 
-    // 验证 Logs 窗口内部选项（tag_filter / rainbow_colors / show_tag / follow）修改不计入布局且不标脏
+    // 验证 Logs 窗口内部选项（tag_filter / rainbow_colors / show_tag / follow / panel_mode / status_bar_visible）随 LogView 渲染器一起持久化
     std::string log_renderer_id;
     for (const auto& r : controller.GetState().renderers) {
         if (r && r->Kind() == robot_replay::RendererKind::LogView) {
@@ -1311,12 +1313,14 @@ void TestDetailsAndImagesParsersDecayAndRuntimeState() {
     log_upd.SetField("rainbow_colors", false);
     log_upd.SetField("show_tag", false);
     log_upd.SetField("follow", false);
+    log_upd.SetField("panel_mode", "float");
+    log_upd.SetField("status_bar_visible", false);
     ExpectTrue(controller.ExecuteCommand("renderer.update", log_upd).ok,
-               "updating LogView runtime display toggles should succeed");
-    ExpectTrue(!controller.GetState().workspace_modified,
-               "modifying LogView tag_filter/rainbow_colors/show_tag/follow must NOT mark workspace_modified");
+               "updating LogView panel settings should succeed");
+    ExpectTrue(controller.GetState().workspace_modified,
+               "modifying LogView panel attributes must mark workspace_modified");
 
-    // 验证新增 Details 与 Images 渲染器并持久化布局（同时验证 layout.json 不含 LogView 运行期字段）
+    // 验证新增 Details 与 Images 渲染器并持久化布局（同时验证 layout.json 完整保存 LogView 面板属性与 Details/Images decay）
     robot_replay::JsonValue add_det = robot_replay::JsonValue::MakeObject();
     add_det.SetField("kind", "details");
     add_det.SetField("topic", "/input/details/vehicle_state");
@@ -1332,18 +1336,19 @@ void TestDetailsAndImagesParsersDecayAndRuntimeState() {
                "adding Details/Images renderers in Displays must mark workspace_modified");
     ExpectTrue(controller.ExecuteCommand("workspace.save_layout").ok, "save_layout should succeed");
 
-    // 读取落盘 layout.json 校验 LogView 绝不写入 tag_filter / follow / show_tag / rainbow_colors
+    // 读取落盘 layout.json 校验 LogView 面板属性与 Details/Images decay 均已完整写入
     {
         std::ifstream in(cfg_dir / "workspaces" / "default" / "layout.json");
         std::string layout_text((std::istreambuf_iterator<char>(in)),
                                 std::istreambuf_iterator<char>());
-        ExpectTrue(layout_text.find("tag_filter") == std::string::npos &&
-                       layout_text.find("rainbow_colors") == std::string::npos &&
-                       layout_text.find("show_tag") == std::string::npos &&
-                       layout_text.find("\"follow\"") == std::string::npos &&
-                       layout_text.find("details_decay_ms") == std::string::npos &&
-                       layout_text.find("images_decay_ms") == std::string::npos,
-                   "layout.json must exclude LogView runtime controls and Details/Images decay");
+        ExpectTrue(layout_text.find("tag_filter") != std::string::npos &&
+                       layout_text.find("rainbow_colors") != std::string::npos &&
+                       layout_text.find("show_tag") != std::string::npos &&
+                       layout_text.find("\"follow\"") != std::string::npos &&
+                       layout_text.find("panel_mode") != std::string::npos &&
+                       layout_text.find("details_decay_ms") != std::string::npos &&
+                       layout_text.find("images_decay_ms") != std::string::npos,
+                   "layout.json must persist LogView panel settings and Details/Images decay");
     }
 
     // 加载测试目录并播放，验证 3 个新解析器、双目缺图不丢弃以及 100ms Decay 语义
@@ -1782,6 +1787,25 @@ void TestTrackTimestampIndexingAndPixelProjection() {
     ExpectTrue(single_px[0] == 1 && single_px[1] == 0,
                "Zero-span projection must map to pixel 0 without division by zero");
 
+    // 5) 局部缩放窗口投影不能将窗口外时间戳堆积到首尾像素，且精确查找/明细查询必须覆盖 Store 与 StagingQueue
+    std::vector<uint8_t> zoomed_px(51, 0);
+    store.MarkOccupiedPixels(DataType::Pose3D, "/pose", 1200, 1700, 51, zoomed_px);
+    queue.MarkOccupiedPixels(DataType::Pose3D, "/pose", 1200, 1700, 51, zoomed_px);
+    ExpectTrue(zoomed_px[0] == 0 && zoomed_px[5] == 1 && zoomed_px[30] == 1 && zoomed_px[50] == 0,
+               "Zoomed sub-range projection must exclude out-of-range timestamps without edge piling");
+
+    const auto nearest_store = store.FindNearestTimestamp(DataType::Pose3D, "/pose", 1240, 1200, 1300);
+    const auto nearest_queue = queue.FindNearestTimestamp(DataType::Pose3D, "/pose", 1520, 1450, 1600);
+    ExpectTrue(nearest_store.has_value() && *nearest_store == 1250,
+               "TimelineStore::FindNearestTimestamp must find closest in-range timestamp");
+    ExpectTrue(nearest_queue.has_value() && *nearest_queue == 1500,
+               "OrderedStagingQueue::FindNearestTimestamp must find closest in-range timestamp");
+
+    const auto store_recs = store.QueryRecordsAtTimestamp(DataType::Pose3D, "/pose", 1000);
+    const auto queue_recs = queue.QueryRecordsAtTimestamp(DataType::Pose3D, "/pose", 1500);
+    ExpectTrue(store_recs.size() == 2 && queue_recs.size() == 1,
+               "QueryRecordsAtTimestamp must return all records at exact millisecond in both stores");
+
     queue.Clear();
     ExpectTrue(queue.ListUniqueTimestamps(DataType::Pose3D, "/pose").empty(),
                "OrderedStagingQueue::Clear must clear per-topic timestamp indices");
@@ -1935,6 +1959,302 @@ void TestAsyncLoadModeAdaptiveAndPersistence() {
     std::filesystem::remove_all(cfg_dir, ec);
 }
 
+void TestFullGlobalAndWorkspaceMemoryPersistence() {
+    const auto cfg_dir =
+        std::filesystem::temp_directory_path() / "robot_replay_full_memory_test_cfg";
+    std::error_code ec;
+    std::filesystem::remove_all(cfg_dir, ec);
+
+    std::string log_id_default;
+    {
+        robot_replay::AppController c1(robot_replay::DualBufferConfig{}, cfg_dir);
+
+        // 1. 全局记忆：全部偏好设置 + 历史日志目录（首条即当前选中）+ 播放常规档位与极速模式
+        {
+            robot_replay::JsonValue a = robot_replay::JsonValue::MakeObject();
+            a.SetField("theme", "light");
+            ExpectTrue(c1.ExecuteCommand("ui.set_theme", a).ok, "mem: set light theme");
+            a = robot_replay::JsonValue::MakeObject();
+            a.SetField("style", "borderless");
+            ExpectTrue(c1.ExecuteCommand("ui.set_icon_style", a).ok, "mem: set borderless icon");
+            a = robot_replay::JsonValue::MakeObject();
+            a.SetField("enabled", true);
+            ExpectTrue(c1.ExecuteCommand("ui.set_confirm_unsaved_workspace", a).ok,
+                       "mem: enable unsaved prompt");
+            a = robot_replay::JsonValue::MakeObject();
+            a.SetField("mode", "adaptive");
+            ExpectTrue(c1.ExecuteCommand("ui.set_async_load_mode", a).ok,
+                       "mem: set adaptive async load");
+
+            a = robot_replay::JsonValue::MakeObject();
+            a.SetField("path", "/logs/run_first");
+            ExpectTrue(c1.ExecuteCommand("data.set_directory", a).ok, "mem: set dir 1");
+            a.SetField("path", "/logs/run_second");
+            ExpectTrue(c1.ExecuteCommand("data.set_directory", a).ok, "mem: set dir 2");
+
+            a = robot_replay::JsonValue::MakeObject();
+            a.SetField("speed", "16x");
+            ExpectTrue(c1.ExecuteCommand("playback.set_speed", a).ok, "mem: set normal speed 16x");
+            a.SetField("speed", "MAX");
+            ExpectTrue(c1.ExecuteCommand("playback.set_speed", a).ok, "mem: enter MAX mode");
+        }
+
+        // 校验 preferences.json 落盘格式：仅以 recent_log_directories[0] 表示当前选中，使用 normal_speed + max_speed_mode
+        {
+            std::ifstream in(cfg_dir / "preferences.json");
+            const std::string prefs_text((std::istreambuf_iterator<char>(in)),
+                                         std::istreambuf_iterator<char>());
+            const auto parsed = robot_replay::JsonValue::Parse(prefs_text);
+            ExpectTrue(parsed.has_value() && parsed->IsObject(), "mem: preferences.json valid");
+            ExpectTrue(parsed->FindField("last_log_directory") == nullptr,
+                       "mem: preferences.json should store current dir as recent_log_directories[0] without redundant last_log_directory");
+            ExpectTrue(*parsed->FindField("normal_speed")->AsString() == "16x" &&
+                           *parsed->FindField("max_speed_mode")->AsBool(),
+                       "mem: preferences.json must store normal_speed and max_speed_mode");
+            const auto* dirs = parsed->FindField("recent_log_directories")->AsArray();
+            ExpectTrue(dirs != nullptr && dirs->size() == 2 &&
+                           *(*dirs)[0].AsString() == "/logs/run_second" &&
+                           *(*dirs)[1].AsString() == "/logs/run_first",
+                       "mem: recent_log_directories[0] must be currently selected log directory");
+        }
+
+        // 2. 配置 default 工作区的完整布局与参数（含面板 dock/float、状态栏、边栏顺序/权重、LogView 面板、Details/Images、Selection、Tracks、Camera、Config）
+        for (const auto& r : c1.GetState().renderers) {
+            if (r && r->Kind() == robot_replay::RendererKind::LogView) {
+                log_id_default = r->id;
+                break;
+            }
+        }
+        ExpectTrue(!log_id_default.empty(), "mem: default has LogView");
+
+        {
+            // 临时切换到俯视正交与 Select 模式，验证这两项视口模式绝不记忆
+            robot_replay::JsonValue vm = robot_replay::JsonValue::MakeObject();
+            vm.SetField("view_mode", "top_ortho");
+            c1.ExecuteCommand("viewport.set_view_mode", vm);
+
+            robot_replay::JsonValue sel_tool = robot_replay::JsonValue::MakeObject();
+            sel_tool.SetField("active", true);
+            c1.ExecuteCommand("selection.set_tool_active", sel_tool);
+
+            robot_replay::JsonValue sel_opt = robot_replay::JsonValue::MakeObject();
+            sel_opt.SetField("granularity", "object");
+            sel_opt.SetField("containment", "contain");
+            sel_opt.SetField("occlusion", "visible_only");
+            sel_opt.SetField("highlight_style", "bounding_box");
+            ExpectTrue(c1.ExecuteCommand("selection.set_options", sel_opt).ok,
+                       "mem: set selection options");
+
+            robot_replay::JsonValue det_d = robot_replay::JsonValue::MakeObject();
+            det_d.SetField("decay_ms", 420);
+            c1.ExecuteCommand("details.set_decay_ms", det_d);
+            robot_replay::JsonValue img_d = robot_replay::JsonValue::MakeObject();
+            img_d.SetField("decay_ms", 850);
+            c1.ExecuteCommand("images.set_decay_ms", img_d);
+
+            robot_replay::JsonValue log_upd = robot_replay::JsonValue::MakeObject();
+            log_upd.SetField("id", log_id_default);
+            log_upd.SetField("name", "Custom Runtime Log");
+            log_upd.SetField("enabled", true);
+            log_upd.SetField("tag_filter", "Tagged");
+            log_upd.SetField("rainbow_colors", false);
+            log_upd.SetField("show_tag", false);
+            log_upd.SetField("follow", false);
+            log_upd.SetField("panel_mode", "float");
+            log_upd.SetField("status_bar_visible", false);
+            ExpectTrue(c1.ExecuteCommand("renderer.update", log_upd).ok,
+                       "mem: update LogView renderer & panel props");
+
+            robot_replay::JsonValue dock_a = robot_replay::JsonValue::MakeObject();
+            dock_a.SetField("panel", "details");
+            dock_a.SetField("mode", "float");
+            ExpectTrue(c1.ExecuteCommand("ui.set_panel_dock_mode", dock_a).ok,
+                       "mem: float details panel");
+            robot_replay::JsonValue sb_a = robot_replay::JsonValue::MakeObject();
+            sb_a.SetField("panel", "details");
+            sb_a.SetField("visible", false);
+            ExpectTrue(c1.ExecuteCommand("ui.set_panel_status_bar_visible", sb_a).ok,
+                       "mem: hide details floating status bar");
+
+            robot_replay::JsonValue main_sb = robot_replay::JsonValue::MakeObject();
+            main_sb.SetField("visible", false);
+            ExpectTrue(c1.ExecuteCommand("ui.set_status_bar_visible", main_sb).ok,
+                       "mem: hide main status bar in default");
+
+            robot_replay::JsonValue dbg_vis = robot_replay::JsonValue::MakeObject();
+            dbg_vis.SetField("visible", true);
+            c1.ExecuteCommand("ui.set_debug_panel_visible", dbg_vis);
+
+            robot_replay::JsonValue tracks_open = robot_replay::JsonValue::MakeObject();
+            tracks_open.SetField("open", true);
+            c1.ExecuteCommand("ui.set_tracks_window_open", tracks_open);
+            robot_replay::JsonValue tracks_grp = robot_replay::JsonValue::MakeObject();
+            tracks_grp.SetField("group_by", "data_type");
+            ExpectTrue(c1.ExecuteCommand("ui.set_tracks_group_by", tracks_grp).ok,
+                       "mem: set tracks group_by");
+
+            // 自定义左右边栏面板顺序与高度分配比例
+            robot_replay::JsonValue left_sb = robot_replay::JsonValue::MakeObject();
+            left_sb.SetField("side", "left");
+            robot_replay::JsonValue left_order = robot_replay::JsonValue::MakeArray();
+            left_order.PushBack("selection");
+            left_order.PushBack("displays");
+            left_sb.SetField("panels", std::move(left_order));
+            robot_replay::JsonValue left_w = robot_replay::JsonValue::MakeObject();
+            left_w.SetField("selection", 0.35);
+            left_w.SetField("displays", 0.65);
+            left_sb.SetField("weights", std::move(left_w));
+            ExpectTrue(c1.ExecuteCommand("ui.set_sidebar_layout", left_sb).ok,
+                       "mem: set left sidebar order & weights");
+
+            robot_replay::JsonValue right_sb = robot_replay::JsonValue::MakeObject();
+            right_sb.SetField("side", "right");
+            robot_replay::JsonValue right_order = robot_replay::JsonValue::MakeArray();
+            right_order.PushBack("debug");
+            right_order.PushBack("images");
+            right_order.PushBack("details");
+            right_order.PushBack("log:" + log_id_default);
+            right_sb.SetField("panels", std::move(right_order));
+            robot_replay::JsonValue right_w = robot_replay::JsonValue::MakeObject();
+            right_w.SetField("debug", 0.25);
+            right_w.SetField("images", 0.45);
+            right_w.SetField("details", 0.15);
+            right_w.SetField("log:" + log_id_default, 0.15);
+            right_sb.SetField("weights", std::move(right_w));
+            ExpectTrue(c1.ExecuteCommand("ui.set_sidebar_layout", right_sb).ok,
+                       "mem: set right sidebar order & weights");
+
+            robot_replay::JsonValue cfg_val = robot_replay::JsonValue::MakeObject();
+            cfg_val.SetField("group", "simulation");
+            cfg_val.SetField("key", "feed_mode");
+            cfg_val.SetField("value", robot_replay::FEED_MODE_FIXED_SPEED);
+            ExpectTrue(c1.ExecuteCommand("workspace.set_config_value", cfg_val).ok,
+                       "mem: set default feed_mode");
+
+            ExpectTrue(c1.ExecuteCommand("workspace.save_layout").ok,
+                       "mem: save default workspace layout & config");
+        }
+
+        // 3. 切到 tof_dynamic_obstacle 配置另一套独立布局与主状态栏（保持可见）并保存
+        {
+            robot_replay::JsonValue sel_ws = robot_replay::JsonValue::MakeObject();
+            sel_ws.SetField("name", "tof_dynamic_obstacle");
+            ExpectTrue(c1.ExecuteCommand("workspace.select", sel_ws).ok,
+                       "mem: switch to tof_dynamic_obstacle");
+            ExpectTrue(c1.GetState().status_bar_visible,
+                       "mem: tof_dynamic_obstacle starts with main status bar visible");
+            ExpectTrue(c1.GetState().camera.view_mode == robot_replay::CameraViewMode::Perspective &&
+                           !c1.GetState().selection.tool_active,
+                       "mem: switching workspace must reset to perspective & play mode");
+
+            robot_replay::JsonValue dock_disp = robot_replay::JsonValue::MakeObject();
+            dock_disp.SetField("panel", "displays");
+            dock_disp.SetField("mode", "float");
+            c1.ExecuteCommand("ui.set_panel_dock_mode", dock_disp);
+            robot_replay::JsonValue disp_sb = robot_replay::JsonValue::MakeObject();
+            disp_sb.SetField("panel", "displays");
+            disp_sb.SetField("visible", false);
+            c1.ExecuteCommand("ui.set_panel_status_bar_visible", disp_sb);
+            ExpectTrue(c1.ExecuteCommand("workspace.save_layout").ok,
+                       "mem: save tof_dynamic_obstacle layout");
+        }
+    }
+
+    // 4. 模拟另一台电脑拉取代码后首次冷启动：完整复原全局记忆与每个工作区独立状态
+    {
+        robot_replay::AppController c2(robot_replay::DualBufferConfig{}, cfg_dir);
+        const auto& st = c2.GetState();
+
+        // 全局记忆校验
+        ExpectTrue(st.theme == robot_replay::ThemeMode::Light &&
+                       st.icon_style == robot_replay::IconStyle::Borderless &&
+                       st.confirm_unsaved_workspace &&
+                       st.async_load_mode == robot_replay::AsyncLoadMode::Adaptive &&
+                       st.active_workspace == "tof_dynamic_obstacle",
+                   "mem reload: all preferences and last_workspace restored");
+        ExpectTrue(c2.Playback().GetState().log_directory == "/logs/run_second" &&
+                       st.recent_log_directories.size() == 2 &&
+                       st.recent_log_directories[0] == "/logs/run_second",
+                   "mem reload: log history & current selection restored from index 0");
+        ExpectTrue(c2.Playback().GetState().target_speed == "MAX" &&
+                       c2.Playback().GetState().last_normal_speed == "16x",
+                   "mem reload: normal_speed and max_speed_mode restored");
+
+        // tof_dynamic_obstacle 工作区独立状态校验
+        ExpectTrue(st.status_bar_visible &&
+                       st.displays_panel.mode == robot_replay::PanelDockMode::Float &&
+                       !st.displays_panel.status_bar_visible &&
+                       st.camera.view_mode == robot_replay::CameraViewMode::Perspective &&
+                       !st.selection.tool_active,
+                   "mem reload: tof_dynamic_obstacle independent panel/status bar state restored");
+
+        // 切回 default，校验其完整工作区记忆
+        robot_replay::JsonValue back_def = robot_replay::JsonValue::MakeObject();
+        back_def.SetField("name", "default");
+        ExpectTrue(c2.ExecuteCommand("workspace.select", back_def).ok,
+                   "mem reload: switch back to default");
+
+        const auto& def_st = c2.GetState();
+        ExpectTrue(!def_st.status_bar_visible &&
+                       def_st.selection_panel_visible &&
+                       def_st.debug_panel_visible &&
+                       def_st.tracks_window_open &&
+                       def_st.tracks_group_by == "data_type" &&
+                       def_st.details_decay_ms == 420 &&
+                       def_st.images_decay_ms == 850 &&
+                       def_st.details_panel.mode == robot_replay::PanelDockMode::Float &&
+                       !def_st.details_panel.status_bar_visible &&
+                       def_st.selection.options.granularity == robot_replay::SelectionGranularity::Object &&
+                       def_st.selection.options.containment == robot_replay::SelectionContainment::Contain &&
+                       def_st.selection.options.occlusion == robot_replay::SelectionOcclusion::VisibleOnly &&
+                       def_st.selection.options.highlight_style == robot_replay::SelectionHighlightStyle::BoundingBox &&
+                       def_st.camera.view_mode == robot_replay::CameraViewMode::Perspective &&
+                       !def_st.selection.tool_active,
+                   "mem reload: default workspace panels, status bars, decay, tracks, selection options restored and viewport stays persp/play");
+
+        ExpectTrue(def_st.left_sidebar.panels.size() == 2 &&
+                       def_st.left_sidebar.panels[0].id == "selection" &&
+                       std::abs(def_st.left_sidebar.panels[0].weight - 0.35) < 1e-4 &&
+                       def_st.left_sidebar.panels[1].id == "displays" &&
+                       std::abs(def_st.left_sidebar.panels[1].weight - 0.65) < 1e-4,
+                   "mem reload: left sidebar order and height weights restored");
+
+        ExpectTrue(def_st.right_sidebar.panels.size() == 4 &&
+                       def_st.right_sidebar.panels[0].id == "debug" &&
+                       std::abs(def_st.right_sidebar.panels[0].weight - 0.25) < 1e-4 &&
+                       def_st.right_sidebar.panels[1].id == "images" &&
+                       std::abs(def_st.right_sidebar.panels[1].weight - 0.45) < 1e-4 &&
+                       def_st.right_sidebar.panels[2].id == "details" &&
+                       def_st.right_sidebar.panels[3].id == ("log:" + log_id_default),
+                   "mem reload: right sidebar order and height weights restored");
+
+        const robot_replay::LogViewRendererConfig* restored_log = nullptr;
+        for (const auto& r : def_st.renderers) {
+            if (const auto* lv = dynamic_cast<const robot_replay::LogViewRendererConfig*>(r.get());
+                lv && lv->id == log_id_default) {
+                restored_log = lv;
+                break;
+            }
+        }
+        ExpectTrue(restored_log != nullptr &&
+                       restored_log->name == "Custom Runtime Log" &&
+                       restored_log->enabled &&
+                       restored_log->tag_filter == "Tagged" &&
+                       !restored_log->rainbow_colors &&
+                       !restored_log->show_tag &&
+                       !restored_log->follow &&
+                       restored_log->panel_mode == "float" &&
+                       !restored_log->status_bar_visible,
+                   "mem reload: LogView renderer & its Logs panel settings/mode/status bar restored");
+
+        ExpectTrue(robot_replay::GetFeedModeFromConfig(def_st.workspace_config) ==
+                       robot_replay::FEED_MODE_FIXED_SPEED,
+                   "mem reload: default workspace config.json restored");
+    }
+
+    std::filesystem::remove_all(cfg_dir, ec);
+}
+
 }  // namespace
 
 int main() {
@@ -1947,6 +2267,7 @@ int main() {
     TestPathMarkerArrayWorkspaceAndSyncPoseDecay();
     TestTrackTimestampIndexingAndPixelProjection();
     TestAsyncLoadModeAdaptiveAndPersistence();
+    TestFullGlobalAndWorkspaceMemoryPersistence();
 
     if (g_failed_checks > 0) {
         std::cerr << "m1_engine_test failed with " << g_failed_checks << " error(s).\n";

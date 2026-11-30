@@ -43,7 +43,7 @@ WorkspaceConfigSchema BuildDefaultWorkspaceSchema() {
     }
     schema.groups.push_back(std::move(parser_group));
 
-    // 2. 仿真投喂模式分组（Dropdown：默认 Follow Playback，切换 Fixed Speed 后显示模拟速率下拉框）
+    // 2. 仿真投喂模式分组（Radio：默认 Follow Playback，切换 Fixed Speed 后显示模拟速率下拉框）
     ConfigGroupSpec sim_group;
     sim_group.group_name = "simulation";
     sim_group.title = "Simulation";
@@ -51,7 +51,7 @@ WorkspaceConfigSchema BuildDefaultWorkspaceSchema() {
     ConfigFieldSpec feed_mode;
     feed_mode.key = "feed_mode";
     feed_mode.label = "Feed Mode";
-    feed_mode.widget = ConfigFieldWidget::Dropdown;
+    feed_mode.widget = ConfigFieldWidget::Radio;
     feed_mode.default_value = std::string(FEED_MODE_FOLLOW_PLAYBACK);
     feed_mode.options = {FEED_MODE_FOLLOW_PLAYBACK, FEED_MODE_FIXED_SPEED};
     sim_group.fields.push_back(std::move(feed_mode));
@@ -109,7 +109,8 @@ bool IsParserEnabledInConfig(const JsonValue& config, const std::string& parser_
     }
     const JsonValue* flag = parser_group->FindField(parser_name);
     if (flag == nullptr || !flag->AsBool().has_value()) {
-        return true;
+        // config.json 已显式定义 parser 分组时，未列出的解析器视为不启用
+        return false;
     }
     return *flag->AsBool();
 }

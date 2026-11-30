@@ -57,6 +57,10 @@ Rectangle {
                     objectName: isSeparator ? "popupMenuSeparator" : "popupMenuItemRow"
                     readonly property alias deleteButtonItem: deleteBtn
                     readonly property string itemLabel: modelData.label || ""
+                    readonly property string itemBadge: modelData.badge || ""
+                    readonly property string itemSwatchColor: modelData.swatchColor || ""
+                    readonly property var itemSwatchGradient: modelData.swatchGradient || []
+                    readonly property bool hasSwatch: !isSeparator && (itemSwatchColor.length > 0 || itemSwatchGradient.length >= 2)
                     readonly property bool isEnabled: !isSeparator && modelData.enabled !== false
                     readonly property bool showDelete: !isSeparator && root.deletable && (modelData.deletable !== false)
                     // 删除按钮位于条目内部，鼠标悬浮在删除按钮上时仍视为悬浮在该条目范围内，保持整行高亮
@@ -93,7 +97,10 @@ Rectangle {
                         cursorShape: itemRow.isEnabled ? Qt.PointingHandCursor : Qt.ArrowCursor
 
                         onContainsMouseChanged: {
-                            const tip = modelData.tooltip || modelData.label || ""
+                            const fallbackTip = itemRow.itemBadge.length > 0
+                                                    ? ("[" + itemRow.itemBadge + "] " + (modelData.label || ""))
+                                                    : (modelData.label || "")
+                            const tip = modelData.tooltip || fallbackTip
                             TooltipBus.handleHover(itemRow, containsMouse, tip)
                         }
                         onPressed: TooltipBus.hideAll()
@@ -132,11 +139,83 @@ Rectangle {
                         }
                     }
 
+                    // 可选数据类型标签（位于复选槽与文本之间，灰色小圆角矩形）
+                    Rectangle {
+                        id: badgePill
+                        visible: !itemRow.isSeparator && itemRow.itemBadge.length > 0
+                        anchors.left: checkSlot.right
+                        anchors.leftMargin: Theme.spacingXs
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: visible ? (badgeText.implicitWidth + 8) : 0
+                        height: 16
+                        radius: 3
+                        color: Theme.isLight ? "#D2D7E0" : "#3A3F49"
+                        border.width: 1
+                        border.color: Theme.borderSubtle
+
+                        Text {
+                            id: badgeText
+                            anchors.centerIn: parent
+                            text: itemRow.itemBadge
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 10
+                            font.weight: Font.Medium
+                            color: Theme.textSecondary
+                        }
+                    }
+
+                    // 可选颜色小方块 / 渐变色带（位于复选槽与文本之间）
+                    Rectangle {
+                        id: swatchBox
+                        visible: itemRow.hasSwatch
+                        anchors.left: badgePill.visible ? badgePill.right : checkSlot.right
+                        anchors.leftMargin: Theme.spacingXs
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: visible ? (itemRow.itemSwatchGradient.length >= 2 ? 22 : 11) : 0
+                        height: 11
+                        radius: 2
+                        color: itemRow.itemSwatchColor.length > 0 ? itemRow.itemSwatchColor : "transparent"
+                        border.width: 1
+                        border.color: Theme.borderStrong
+
+                        Rectangle {
+                            visible: itemRow.itemSwatchGradient.length >= 2
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            radius: 1
+                            gradient: Gradient {
+                                orientation: Gradient.Horizontal
+                                GradientStop {
+                                    position: 0.0
+                                    color: itemRow.itemSwatchGradient.length > 0 ? itemRow.itemSwatchGradient[0] : "transparent"
+                                }
+                                GradientStop {
+                                    position: 0.33
+                                    color: itemRow.itemSwatchGradient.length > 1 ? itemRow.itemSwatchGradient[1] : "transparent"
+                                }
+                                GradientStop {
+                                    position: 0.67
+                                    color: itemRow.itemSwatchGradient.length > 2 ? itemRow.itemSwatchGradient[2] : "transparent"
+                                }
+                                GradientStop {
+                                    position: 1.0
+                                    color: itemRow.itemSwatchGradient.length > 3
+                                               ? itemRow.itemSwatchGradient[3]
+                                               : (itemRow.itemSwatchGradient.length > 0
+                                                      ? itemRow.itemSwatchGradient[itemRow.itemSwatchGradient.length - 1]
+                                                      : "transparent")
+                                }
+                            }
+                        }
+                    }
+
                     // 中间条目文本（多行模式允许长路径自动换行显示，普通下拉保持单行省略）
                     Text {
                         id: itemText
                         visible: !itemRow.isSeparator
-                        anchors.left: checkSlot.right
+                        anchors.left: swatchBox.visible
+                                          ? swatchBox.right
+                                          : (badgePill.visible ? badgePill.right : checkSlot.right)
                         anchors.leftMargin: Theme.spacingXs
                         anchors.right: itemRow.showDelete ? deleteBtn.left : parent.right
                         anchors.rightMargin: Theme.spacingSm

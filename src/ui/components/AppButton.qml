@@ -13,6 +13,8 @@ Item {
     property bool primary: false
     property bool enabledState: true
     property int horizontalPadding: Theme.spacingMd
+    property int fontSize: Theme.fontSizeSm
+    property int minWidth: 54
     property string tooltipText: ""
     property string statusHint: ""
 
@@ -25,7 +27,7 @@ Item {
         if (text.length === 0 && iconSource.length > 0) {
             return Math.max(Theme.controlHeight, iconSize + 4)
         }
-        return Math.max(54, contentRow.implicitWidth + horizontalPadding * 2)
+        return Math.max(root.minWidth, contentRow.implicitWidth + horizontalPadding * 2)
     }
 
     readonly property color foregroundColor: {
@@ -110,7 +112,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: root.text
             font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontSizeSm
+            font.pixelSize: root.fontSize
             font.weight: (root.primary || root.active) ? Font.Medium : Font.Normal
             color: root.foregroundColor
         }

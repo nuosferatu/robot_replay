@@ -107,6 +107,9 @@ Window {
     property string debugPosition: "dock"
     property var logViewPositions: ({})
     property int customMenuRevision: 0
+    property bool syncingWorkspaceLayout: false
+    property bool shuttingDown: false
+    property int appliedLayoutRevision: -1
 
     // 仅在回放完全停止（stopped）时允许切换日志目录、切换工作区及打开参数配置窗口
     readonly property bool playbackStopped: AppViewModel.playbackStatus === "stopped"
@@ -127,6 +130,79 @@ Window {
     readonly property var colorPresets: ["gray", "cyan", "green", "amber", "red", "blue", "white"]
     readonly property var colormapPresets: ["jet", "turbo", "viridis", "plasma", "rainbow", "grayscale"]
     readonly property string customSentinel: "__custom_topic__"
+
+    // 与 gl_viewport_item.cc::ResolvePresetColor 严格一致的预设色板
+    function resolvePresetSwatchColor(colorName) {
+        const light = Theme.isLight
+        if (colorName === "gray") {
+            return light ? "#949CA8" : "#575E6B"
+        }
+        if (colorName === "green") {
+            return light ? "#1A9447" : "#47DB7A"
+        }
+        if (colorName === "amber") {
+            return light ? "#D17A0D" : "#F5B838"
+        }
+        if (colorName === "red") {
+            return light ? "#D12E2E" : "#F05C57"
+        }
+        if (colorName === "blue") {
+            return light ? "#1F6BD9" : "#47A3F5"
+        }
+        if (colorName === "white") {
+            return light ? "#2E3847" : "#EBF0F7"
+        }
+        // 默认 cyan
+        return light ? "#0F75C2" : "#42D1F5"
+    }
+
+    function resolveColormapGradient(name) {
+        if (name === "grayscale") {
+            return ["#1F1F1F", "#6B6B6B", "#B5B5B5", "#FAFAFA"]
+        }
+        if (name === "viridis") {
+            return ["#440154", "#3B528B", "#21918C", "#FDE725"]
+        }
+        if (name === "plasma") {
+            return ["#0D0887", "#7E03A8", "#CC4778", "#F0F921"]
+        }
+        if (name === "turbo") {
+            return ["#30123B", "#28BCEB", "#A4FC3C", "#7A0403"]
+        }
+        if (name === "rainbow") {
+            return ["#7A1FEB", "#1A73FA", "#38E042", "#FA2E24"]
+        }
+        // 默认 jet
+        return ["#00008F", "#00BFFF", "#FFE600", "#8F0000"]
+    }
+
+    function buildColorCheckItems(currentVal) {
+        let list = []
+        for (let i = 0; i < colorPresets.length; ++i) {
+            const v = colorPresets[i]
+            list.push({
+                id: v,
+                label: v,
+                swatchColor: resolvePresetSwatchColor(v),
+                checked: v === currentVal
+            })
+        }
+        return list
+    }
+
+    function buildColormapCheckItems(currentVal) {
+        let list = []
+        for (let i = 0; i < colormapPresets.length; ++i) {
+            const v = colormapPresets[i]
+            list.push({
+                id: v,
+                label: v,
+                swatchGradient: resolveColormapGradient(v),
+                checked: v === currentVal
+            })
+        }
+        return list
+    }
 
     function fmtNum(val) {
         const n = Number(val)
@@ -177,26 +253,130 @@ Window {
         return (logViewPositions && logViewPositions[rendererId] === "float") ? "float" : "dock"
     }
 
+    function cloneMap(src) {
+        let out = {}
+        if (!src) {
+            return out
+        }
+        for (let k in src) {
+            out[k] = src[k]
+        }
+        return out
+    }
+
+    function commitPanelDockMode(panelKey, mode) {
+        if (syncingWorkspaceLayout || shuttingDown) {
+            return
+        }
+        AppViewModel.setPanelDockMode(panelKey, mode)
+    }
+
+    function commitPanelStatusBarVisible(panelKey, visible) {
+        if (syncingWorkspaceLayout || shuttingDown) {
+            return
+        }
+        AppViewModel.setPanelStatusBarVisible(panelKey, Boolean(visible))
+    }
+
+    function syncPanelDetachedState(panelObj, isVisible, desiredPos) {
+        if (!panelObj) {
+            return
+        }
+        if (isVisible && desiredPos === "float") {
+            if (!panelObj.detached) {
+                panelObj.floatToWindow()
+            }
+        } else if (panelObj.detached) {
+            panelObj.dockToSidebar()
+        }
+    }
+
+    function applyPersistedWindowLayout() {
+        if (shuttingDown) {
+            return
+        }
+        syncingWorkspaceLayout = true
+        try {
+            if (!leftResizeMouse.pressed) {
+                leftPanelWidth = AppViewModel.leftPanelWidth
+            }
+            if (!rightResizeMouse.pressed) {
+                rightPanelWidth = AppViewModel.rightPanelWidth
+            }
+
+            displaysPosition = AppViewModel.panelDockMode("displays")
+            selectionPosition = AppViewModel.panelDockMode("selection")
+            detailsPosition = AppViewModel.panelDockMode("details")
+            imagesPosition = AppViewModel.panelDockMode("images")
+            debugPosition = AppViewModel.panelDockMode("debug")
+
+            leftPanel.statusBarVisible = AppViewModel.panelStatusBarVisible("displays")
+            selectionPanel.statusBarVisible = AppViewModel.panelStatusBarVisible("selection")
+            detailsPanel.statusBarVisible = AppViewModel.panelStatusBarVisible("details")
+            imagesPanel.statusBarVisible = AppViewModel.panelStatusBarVisible("images")
+            probeDrawer.statusBarVisible = AppViewModel.panelStatusBarVisible("debug")
+
+            syncPanelDetachedState(leftPanel, AppViewModel.leftPanelVisible, displaysPosition)
+            syncPanelDetachedState(selectionPanel, AppViewModel.selectionPanelVisible, selectionPosition)
+            syncPanelDetachedState(detailsPanel, AppViewModel.detailsPanelVisible, detailsPosition)
+            syncPanelDetachedState(imagesPanel, AppViewModel.imagesPanelVisible, imagesPosition)
+            syncPanelDetachedState(probeDrawer, AppViewModel.debugPanelVisible, debugPosition)
+
+            let nextLogPos = {}
+            for (let i = 0; i < logViewsListModel.count; ++i) {
+                const entry = logViewsListModel.get(i)
+                const pos = (entry.panelMode === "float") ? "float" : "dock"
+                nextLogPos[entry.rendererId] = pos
+                const view = findLogPanelView(entry.rendererId)
+                if (view) {
+                    view.statusBarVisible = Boolean(entry.statusBarVisible)
+                    syncPanelDetachedState(view, Boolean(entry.logEnabled), pos)
+                }
+            }
+            logViewPositions = nextLogPos
+
+            if (!leftDockResizeMouse.pressed) {
+                leftDockArea.panelOrder = AppViewModel.leftSidebarPanels
+                leftDockArea.panelWeights = cloneMap(AppViewModel.leftSidebarWeights)
+                leftDockArea.splitRevision++
+            }
+            if (!rightDockArea.anySplitterPressed) {
+                rightDockArea.panelOrder = AppViewModel.rightSidebarPanels
+                rightDockArea.panelWeights = cloneMap(AppViewModel.rightSidebarWeights)
+                rightDockArea.refreshDockedLayout()
+                rightDockArea.splitRevision++
+            }
+
+            appliedLayoutRevision = AppViewModel.layoutRevision
+        } finally {
+            syncingWorkspaceLayout = false
+        }
+        logPanelLayoutRevision++
+        syncOpenDetachedWindowsModel()
+        customMenuRevision++
+    }
+
     function updateLogViewPositionStore(rendererId, pos) {
         if (!rendererId || rendererId.length === 0) {
             return
         }
         const normalized = (pos === "float") ? "float" : "dock"
-        if (getLogViewPosition(rendererId) === normalized) {
-            return
+        if (getLogViewPosition(rendererId) !== normalized) {
+            let next = {}
+            for (let k in logViewPositions) {
+                next[k] = logViewPositions[k]
+            }
+            next[rendererId] = normalized
+            logViewPositions = next
+            customMenuRevision++
         }
-        let next = {}
-        for (let k in logViewPositions) {
-            next[k] = logViewPositions[k]
-        }
-        next[rendererId] = normalized
-        logViewPositions = next
-        customMenuRevision++
+        commitPanelDockMode("log:" + rendererId, normalized)
     }
 
     function setDisplaysPosition(pos) {
         const normalized = (pos === "float") ? "float" : "dock"
         displaysPosition = normalized
+        commitPanelDockMode("displays", normalized)
         if (AppViewModel.leftPanelVisible) {
             if (normalized === "float") {
                 leftPanel.floatToWindow()
@@ -226,6 +406,7 @@ Window {
     function setSelectionPosition(pos) {
         const normalized = (pos === "float") ? "float" : "dock"
         selectionPosition = normalized
+        commitPanelDockMode("selection", normalized)
         if (AppViewModel.selectionPanelVisible) {
             if (normalized === "float") {
                 selectionPanel.floatToWindow()
@@ -255,6 +436,7 @@ Window {
     function setDebugPosition(pos) {
         const normalized = (pos === "float") ? "float" : "dock"
         debugPosition = normalized
+        commitPanelDockMode("debug", normalized)
         if (AppViewModel.debugPanelVisible) {
             if (normalized === "float") {
                 probeDrawer.floatToWindow()
@@ -269,6 +451,7 @@ Window {
     function setDetailsPosition(pos) {
         const normalized = (pos === "float") ? "float" : "dock"
         detailsPosition = normalized
+        commitPanelDockMode("details", normalized)
         if (AppViewModel.detailsPanelVisible) {
             if (normalized === "float") {
                 detailsPanel.floatToWindow()
@@ -298,6 +481,7 @@ Window {
     function setImagesPosition(pos) {
         const normalized = (pos === "float") ? "float" : "dock"
         imagesPosition = normalized
+        commitPanelDockMode("images", normalized)
         if (AppViewModel.imagesPanelVisible) {
             if (normalized === "float") {
                 imagesPanel.floatToWindow()
@@ -376,7 +560,7 @@ Window {
         customMenuRevision++
     }
 
-    function buildCustomMenuBarModel(rev, wsModified, leftVis, selVis, detailsVis, imagesVis, debugVis, statusVis, dispPos, selPos, detPos, imgPos, dbgPos, dispStatusVis, selStatusVis, detStatusVis, imgStatusVis, dbgStatusVis, actWin, isStopped) {
+    function buildCustomMenuBarModel(rev, wsModified, leftVis, selVis, detailsVis, imagesVis, debugVis, tracksVis, statusVis, dispPos, selPos, detPos, imgPos, dbgPos, dispStatusVis, selStatusVis, detStatusVis, imgStatusVis, dbgStatusVis, actWin, isStopped) {
         void rev
         void actWin
 
@@ -423,6 +607,12 @@ Window {
                 label: "Debug Panel",
                 checkable: true,
                 checked: Boolean(debugVis)
+            },
+            {
+                id: "view_toggle_tracks",
+                label: "Tracks Window",
+                checkable: true,
+                checked: Boolean(tracksVis)
             },
             {
                 id: "view_toggle_main_status_bar",
@@ -676,6 +866,8 @@ Window {
             toggleImagesVisibility()
         } else if (itemId === "view_toggle_debug") {
             toggleDebugVisibility()
+        } else if (itemId === "view_toggle_tracks") {
+            AppViewModel.setTracksWindowOpen(!AppViewModel.tracksWindowOpen)
         } else if (itemId === "view_toggle_main_status_bar") {
             AppViewModel.setStatusBarVisible(!AppViewModel.statusBarVisible)
         } else if (itemId === "view_pos_displays_dock") {
@@ -799,13 +991,17 @@ Window {
                     tagFilter: entry.tagFilter,
                     rainbowColors: Boolean(entry.rainbowColors),
                     showTag: Boolean(entry.showTag),
-                    follow: Boolean(entry.follow)
+                    follow: Boolean(entry.follow),
+                    panelMode: entry.panelMode === "float" ? "float" : "dock",
+                    statusBarVisible: entry.statusBarVisible !== false
                 })
             } else {
                 if (foundIdx !== i) {
                     logViewsListModel.move(foundIdx, i, 1)
                 }
                 const cur = logViewsListModel.get(i)
+                const nextMode = entry.panelMode === "float" ? "float" : "dock"
+                const nextStatusBar = entry.statusBarVisible !== false
                 if (cur.logName !== entry.name) logViewsListModel.setProperty(i, "logName", entry.name)
                 if (cur.windowTitle !== entry.windowTitle) logViewsListModel.setProperty(i, "windowTitle", entry.windowTitle)
                 if (cur.logEnabled !== Boolean(entry.enabled)) logViewsListModel.setProperty(i, "logEnabled", Boolean(entry.enabled))
@@ -813,6 +1009,8 @@ Window {
                 if (cur.rainbowColors !== Boolean(entry.rainbowColors)) logViewsListModel.setProperty(i, "rainbowColors", Boolean(entry.rainbowColors))
                 if (cur.showTag !== Boolean(entry.showTag)) logViewsListModel.setProperty(i, "showTag", Boolean(entry.showTag))
                 if (cur.follow !== Boolean(entry.follow)) logViewsListModel.setProperty(i, "follow", Boolean(entry.follow))
+                if (cur.panelMode !== nextMode) logViewsListModel.setProperty(i, "panelMode", nextMode)
+                if (cur.statusBarVisible !== nextStatusBar) logViewsListModel.setProperty(i, "statusBarVisible", nextStatusBar)
             }
         }
 
@@ -902,6 +1100,12 @@ Window {
         rightPanelWidth = AppViewModel.rightPanelWidth
         AppViewModel.registerMainWindowTitlebarMenu(mainWindow)
         syncLogViewsModel()
+        applyPersistedWindowLayout()
+        Qt.callLater(function() {
+            if (!mainWindow.shuttingDown) {
+                mainWindow.applyPersistedWindowLayout()
+            }
+        })
         refreshUiDebugFrames()
     }
 
@@ -910,11 +1114,14 @@ Window {
     }
 
     function closeOwnedChildWindows() {
+        shuttingDown = true
         aboutWindowOpen = false
         unsavedModalOpen = false
         AppViewModel.setSettingsWindowOpen(false)
         AppViewModel.setConfigWindowOpen(false)
-        AppViewModel.setTracksWindowOpen(false)
+        if (tracksWindow && tracksWindow.visible) {
+            tracksWindow.hide()
+        }
         leftPanel.detached = false
         selectionPanel.detached = false
         detailsPanel.detached = false
@@ -1033,7 +1240,7 @@ Window {
             { id: "leftPanel", label: "Displays Panel", item: leftPanel },
             { id: "selectionPanel", label: "Selection Panel", item: selectionPanel.panelItem },
             { id: "frameRow", label: "Frame Row", item: frameRow },
-            { id: "frameDropdown", label: "Frame Dropdown", item: frameDropdown },
+            { id: "frameRadioGroup", label: "Frame Radio Group", item: frameRadioGroup },
             { id: "cameraCard", label: "Camera Card", item: cameraCard },
             { id: "renderersHeader", label: "Renderers Header", item: renderersHeader },
             { id: "addRendererBtn", label: "Add Renderer Button", item: addRendererBtn },
@@ -1056,8 +1263,7 @@ Window {
             { id: "viewportContainer", label: "Viewport Container", item: viewportContainer },
             { id: "timestampHud", label: "Timestamp HUD", item: timestampHud },
             { id: "viewButtonsRow", label: "View Mode Buttons", item: viewButtonsColumn },
-            { id: "playModeButton", label: "Viewport Play Button", item: playModeButton },
-            { id: "selectToolButton", label: "Viewport Select Button", item: selectToolButton },
+            { id: "viewportModeColumn", label: "Viewport Mode Buttons", item: viewportModeColumn },
             { id: "resetViewButton", label: "Reset View Button", item: resetViewButton }
         )
 
@@ -1305,6 +1511,10 @@ Window {
                 mainWindow.rightPanelWidth = AppViewModel.rightPanelWidth
             }
             mainWindow.syncLogViewsModel()
+            if (!mainWindow.syncingWorkspaceLayout && !mainWindow.shuttingDown &&
+                mainWindow.appliedLayoutRevision !== AppViewModel.layoutRevision) {
+                mainWindow.applyPersistedWindowLayout()
+            }
         }
         function onActiveAppWindowChanged() {
             mainWindow.customMenuRevision++
@@ -1469,6 +1679,46 @@ Window {
         }
         if (includeCustomAdd) {
             list.push({ id: customSentinel, label: "Custom...", checked: false })
+        }
+        return list
+    }
+
+    // 构建单步过滤下拉条目：Any 首字母大写，各 Topic 左侧展示灰色圆角数据类型标签
+    function buildStepFilterPopupItems(options, currentFilter) {
+        let list = []
+        const opts = options || []
+        const normCur = (!currentFilter || currentFilter === "Any") ? "any" : currentFilter
+        for (let i = 0; i < opts.length; ++i) {
+            const opt = opts[i]
+            const optId = opt.id || ""
+            list.push({
+                id: optId,
+                label: opt.label || optId,
+                badge: opt.badge || "",
+                checked: optId === normCur
+            })
+        }
+        return list
+    }
+
+    // 构建统一位姿同步下拉条目：按数据模型允许的位姿类型聚合全部候选 Topic，并携带左侧类型标签 badge
+    function buildSyncPosePopupItems(options, curType, curTopic) {
+        let list = []
+        const opts = options || []
+        const isNone = !curType || curType === "None" || !curTopic || curTopic === "None"
+        for (let i = 0; i < opts.length; ++i) {
+            const opt = opts[i]
+            const optType = opt.type || ""
+            const optTopic = opt.topic || "None"
+            const isChecked = isNone
+                                  ? (optType.length === 0)
+                                  : (optType === curType && optTopic === curTopic)
+            list.push({
+                id: opt.id || (optType + "|" + optTopic),
+                label: opt.label || optTopic,
+                badge: opt.badge || "",
+                checked: isChecked
+            })
         }
         return list
     }
@@ -1847,6 +2097,7 @@ Window {
                    AppViewModel.detailsPanelVisible,
                    AppViewModel.imagesPanelVisible,
                    AppViewModel.debugPanelVisible,
+                   AppViewModel.tracksWindowOpen,
                    AppViewModel.statusBarVisible,
                    mainWindow.displaysPosition,
                    mainWindow.selectionPosition,
@@ -1924,8 +2175,9 @@ Window {
                 id: browseButton
                 objectName: "browseButton"
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Browse..."
-                implicitWidth: 74
+                iconSource: ":/ui_icons/browse.png"
+                iconSize: 16
+                borderless: true
                 enabledState: mainWindow.playbackStopped
                 tooltipText: TooltipBus.text("topbar.browse_button")
                 statusHint: TooltipBus.text("status.browse_button")
@@ -2163,7 +2415,7 @@ Window {
         anchors.left: parent.left
         anchors.right: parent.right
 
-        // 左侧多停靠容器（Displays Panel 与 Selection Panel 并列停靠于左侧边栏，均支持独立停靠或浮动，同时停靠时上下等分）
+        // 左侧多停靠容器（Displays Panel 与 Selection Panel 支持按工作区记忆的顺序与高度比例停靠，均支持独立停靠或浮动）
         Item {
             id: leftDockArea
             anchors.top: parent.top
@@ -2171,8 +2423,135 @@ Window {
             anchors.left: parent.left
             width: mainWindow.leftPanelWidth
 
+            property var panelOrder: ["displays", "selection"]
+            property var panelWeights: ({ "displays": 0.5, "selection": 0.5 })
+            property int splitRevision: 0
+            readonly property int minPaneHeight: 80
+
+            function isPanelKeyDockedVisible(key) {
+                if (key === "displays") {
+                    return leftPanel.isDockedVisible
+                }
+                if (key === "selection") {
+                    return selectionPanel.isDockedVisible
+                }
+                return false
+            }
+
+            function dockedPanelKeys() {
+                void splitRevision
+                void panelOrder
+                let keys = []
+                const order = panelOrder || ["displays", "selection"]
+                for (let i = 0; i < order.length; ++i) {
+                    const k = order[i]
+                    if (isPanelKeyDockedVisible(k) && keys.indexOf(k) < 0) {
+                        keys.push(k)
+                    }
+                }
+                if (leftPanel.isDockedVisible && keys.indexOf("displays") < 0) {
+                    keys.push("displays")
+                }
+                if (selectionPanel.isDockedVisible && keys.indexOf("selection") < 0) {
+                    keys.push("selection")
+                }
+                return keys
+            }
+
+            function slotForKey(key) {
+                return dockedPanelKeys().indexOf(key)
+            }
+
+            function computeSlotBounds(total) {
+                void splitRevision
+                void panelWeights
+                const h = Math.max(0, leftDockArea.height)
+                if (total <= 0) {
+                    return [0]
+                }
+                if (total === 1 || h <= 0) {
+                    let simple = [0]
+                    for (let s = 1; s <= total; ++s) {
+                        simple.push(h)
+                    }
+                    return simple
+                }
+                const keys = dockedPanelKeys()
+                let weights = []
+                let sumW = 0
+                for (let i = 0; i < total; ++i) {
+                    const k = i < keys.length ? keys[i] : ("slot_" + i)
+                    const raw = panelWeights[k]
+                    const w = (raw !== undefined && raw > 0) ? raw : 0.5
+                    weights.push(w)
+                    sumW += w
+                }
+                if (sumW <= 0) {
+                    sumW = total
+                }
+                const effectiveMin = Math.min(minPaneHeight, Math.floor((h - 1) / total))
+                let heights = []
+                for (let i = 0; i < total; ++i) {
+                    heights.push(h * (weights[i] / sumW))
+                }
+                for (let pass = 0; pass < total; ++pass) {
+                    let deficit = 0
+                    let flexTotal = 0
+                    for (let i = 0; i < total; ++i) {
+                        if (heights[i] < effectiveMin) {
+                            deficit += (effectiveMin - heights[i])
+                            heights[i] = effectiveMin
+                        } else {
+                            flexTotal += (heights[i] - effectiveMin)
+                        }
+                    }
+                    if (deficit <= 0.001 || flexTotal <= 0.001) {
+                        break
+                    }
+                    const shrink = Math.min(1.0, deficit / flexTotal)
+                    for (let i = 0; i < total; ++i) {
+                        if (heights[i] > effectiveMin) {
+                            heights[i] -= (heights[i] - effectiveMin) * shrink
+                        }
+                    }
+                }
+                let bounds = [0]
+                let acc = 0
+                for (let i = 0; i < total - 1; ++i) {
+                    acc += heights[i]
+                    bounds.push(Math.round(acc))
+                }
+                bounds.push(h)
+                return bounds
+            }
+
+            function slotY(slot, total) {
+                void splitRevision
+                if (total <= 1 || slot <= 0) {
+                    return 0
+                }
+                const bounds = computeSlotBounds(total)
+                const idx = Math.max(0, Math.min(bounds.length - 1, slot))
+                return bounds[idx]
+            }
+
+            function slotHeight(slot, total) {
+                void splitRevision
+                if (total <= 1) {
+                    return leftDockArea.height
+                }
+                const bounds = computeSlotBounds(total)
+                if (slot < 0 || slot + 1 >= bounds.length) {
+                    return 0
+                }
+                return Math.max(0, bounds[slot + 1] - bounds[slot])
+            }
+
             readonly property int dockedCount: (leftPanel.isDockedVisible ? 1 : 0) +
                                                (selectionPanel.isDockedVisible ? 1 : 0)
+            readonly property int displaysSlot: slotForKey("displays")
+            readonly property int selectionSlot: slotForKey("selection")
+            readonly property int dividerY: dockedCount > 1 ? slotY(1, dockedCount) : Math.max(0, height)
             visible: dockedCount > 0
 
             // 左侧可调宽显示边栏（DISPLAYS）
@@ -2181,12 +2560,18 @@ Window {
                 objectName: "leftPanel"
                 panelVisible: AppViewModel.leftPanelVisible
                 x: 0
-                y: 0
+                y: leftPanel.isDockedVisible
+                       ? (leftDockArea.displaysSlot > 0
+                              ? (leftDockArea.slotY(leftDockArea.displaysSlot, leftDockArea.dockedCount) + 1)
+                              : 0)
+                       : 0
                 width: leftDockArea.width
                 height: leftPanel.isDockedVisible
-                            ? (leftDockArea.dockedCount > 1
-                                   ? Math.floor(leftDockArea.height * 0.5)
-                                   : leftDockArea.height)
+                            ? Math.max(
+                                  0,
+                                  leftDockArea.slotHeight(leftDockArea.displaysSlot, leftDockArea.dockedCount) -
+                                  (leftDockArea.displaysSlot > 0 ? 1 : 0)
+                              )
                             : 0
                 title: "Displays Panel"
                 windowTitle: "Displays Panel"
@@ -2219,15 +2604,20 @@ Window {
             onDetachedChanged: {
                 if (leftPanel.detached) {
                     mainWindow.displaysPosition = "float"
+                    mainWindow.commitPanelDockMode("displays", "float")
                 }
                 mainWindow.syncOpenDetachedWindowsModel()
                 mainWindow.customMenuRevision++
             }
             onDocked: {
                 mainWindow.displaysPosition = "dock"
+                mainWindow.commitPanelDockMode("displays", "dock")
                 mainWindow.customMenuRevision++
             }
-            onStatusBarVisibleChanged: mainWindow.customMenuRevision++
+            onStatusBarVisibleChanged: {
+                mainWindow.commitPanelStatusBarVisible("displays", leftPanel.statusBarVisible)
+                mainWindow.customMenuRevision++
+            }
             onPanelVisibleChanged: mainWindow.syncOpenDetachedWindowsModel()
             onCloseRequested: AppViewModel.setLeftPanelVisible(false)
 
@@ -2264,28 +2654,23 @@ Window {
                             }
                         }
 
-                        AppDropdown {
-                            id: frameDropdown
-                            objectName: "frameDropdown"
+                        AppRadioGroup {
+                            id: frameRadioGroup
+                            objectName: "frameRadioGroup"
                             anchors.left: frameLabel.right
                             anchors.leftMargin: Theme.spacingSm
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
-                            options: ["map", "base_link"]
+                            equalWidth: true
+                            fontSize: Theme.fontSizeXs
+                            horizontalPadding: 4
                             currentValue: AppViewModel.coordFrame
                             statusHint: TooltipBus.text("status.frame_dropdown")
-                            externalPopup: true
-                            expanded: mainWindow.isPopupActive("frame")
-                            onToggleRequested: {
-                                mainWindow.openPopup(
-                                    "frame",
-                                    frameDropdown,
-                                    mainWindow.buildCheckItems(["map", "base_link"], AppViewModel.coordFrame, false),
-                                    function(val) { AppViewModel.setCoordFrame(val) },
-                                    false,
-                                    frameDropdown.width
-                                )
-                            }
+                            options: [
+                                { value: "map", label: "map", objectName: "frameOptionMap" },
+                                { value: "base_link", label: "base_link", objectName: "frameOptionBaseLink" }
+                            ]
+                            onSelected: function(val) { AppViewModel.setCoordFrame(val) }
                         }
                     }
 
@@ -2442,12 +2827,14 @@ Window {
                         spacing: Theme.spacingXs
 
                         Repeater {
-                            model: AppViewModel.renderersModel
+                            // 使用长度作为 model 保持卡片委托在属性实时更新（如滑条连续拖拽）期间稳定存活不被重建
+                            model: AppViewModel.renderersModel.length
 
                             Rectangle {
                                 id: rendererCard
                                 objectName: "rendererCardItem"
-                                required property var modelData
+                                required property int index
+                                readonly property var modelData: AppViewModel.renderersModel[index] || ({})
                                 width: sidebarColumn.width
                                 height: cardColumn.implicitHeight + 2
                                 color: Theme.bgElevated
@@ -2588,18 +2975,45 @@ Window {
                                             }
                                         }
 
-                                        // 中间：渲染器显示名称
+                                        // 中间：渲染器显示名称（宽度不足时优先缩略名称，确保右侧类型标签完整显示）
                                         Text {
+                                            id: rendererNameTitle
                                             anchors.left: enableCheck.right
                                             anchors.leftMargin: Theme.spacingXs
-                                            anchors.right: foldIndicator.left
+                                            anchors.right: rendererTypeBadge.visible ? rendererTypeBadge.left : foldIndicator.left
                                             anchors.rightMargin: Theme.spacingXs
                                             anchors.verticalCenter: parent.verticalCenter
                                             elide: Text.ElideRight
-                                            text: modelData.name
+                                            text: modelData.name || ""
                                             font.family: Theme.fontFamily
                                             font.pixelSize: Theme.fontSizeSm
                                             color: modelData.enabled ? Theme.textPrimary : Theme.textMuted
+                                        }
+
+                                        // 折叠图标左侧：仅在卡片折叠时显示渲染器类型灰色圆角标签（始终完整显示不被截断）；展开后隐藏并由卡片首行 Renderer 展示
+                                        Rectangle {
+                                            id: rendererTypeBadge
+                                            objectName: "rendererTypeBadge"
+                                            visible: !Boolean(modelData.expanded) && (modelData.typeName || "").length > 0
+                                            anchors.right: foldIndicator.left
+                                            anchors.rightMargin: Theme.spacingXs
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: visible ? (rendererTypeBadgeText.implicitWidth + 8) : 0
+                                            height: 16
+                                            radius: 3
+                                            color: Theme.isLight ? "#D2D7E0" : "#3A3F49"
+                                            border.width: 1
+                                            border.color: Theme.borderSubtle
+
+                                            Text {
+                                                id: rendererTypeBadgeText
+                                                anchors.centerIn: parent
+                                                text: modelData.typeName || ""
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: 10
+                                                font.weight: Font.Medium
+                                                color: Theme.textSecondary
+                                            }
                                         }
 
                                         // 最右侧：纯状态指示图标（无悬浮高亮与按下态，与 Camera 条目完全一致）
@@ -2625,9 +3039,9 @@ Window {
                                         spacing: Theme.spacingXs
 
                                         readonly property int propRowWidth: parent.width - Theme.spacingSm * 2
-                                        readonly property int labelColWidth: 78
+                                        readonly property int labelColWidth: 84
 
-                                        // 通用只读属性：Renderer 类型（改名后仍可直观辨识该卡片所属渲染器类型）
+                                        // 通用只读属性：Renderer 类型（展开卡片后在首行展示，同时标题栏左侧类型标签自动隐藏）
                                         Item {
                                             width: parent.propRowWidth
                                             height: Theme.controlHeight
@@ -2654,7 +3068,7 @@ Window {
                                                 showFrame: false
                                                 fontSize: Theme.fontSizeXs
                                                 textColor: Theme.textMuted
-                                                text: modelData.typeName
+                                                text: modelData.typeName || ""
                                             }
                                         }
 
@@ -2722,7 +3136,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Resolution"
+                                                text: "Resolution (m)"
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -2732,27 +3146,18 @@ Window {
                                                 }
                                             }
 
-                                            AppDropdown {
-                                                id: gridResDrop
+                                            AppTextField {
+                                                objectName: "rendererGridResolutionField_" + modelData.id
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
-                                                currentValue: modelData.gridResolution.toString() + " m"
-                                                externalPopup: true
-                                                expanded: mainWindow.isPopupActive("gres_" + modelData.id)
-                                                onToggleRequested: {
-                                                    const rid = modelData.id
-                                                    const opts = ["0.25 m", "0.5 m", "1 m", "2 m"]
-                                                    mainWindow.openPopup(
-                                                        "gres_" + rid,
-                                                        gridResDrop,
-                                                        mainWindow.buildCheckItems(opts, gridResDrop.currentValue, false),
-                                                        function(val) {
-                                                            AppViewModel.setRendererGridResolution(rid, parseFloat(val))
-                                                        },
-                                                        false,
-                                                        gridResDrop.width
-                                                    )
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.gridResolution)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val.trim())
+                                                    if (!isNaN(num) && isFinite(num)) {
+                                                        AppViewModel.setRendererGridResolution(modelData.id, num)
+                                                    }
                                                 }
                                             }
                                         }
@@ -2775,27 +3180,21 @@ Window {
                                                 }
                                             }
 
-                                            AppDropdown {
-                                                id: gridSubDrop
+                                            AppTextField {
+                                                objectName: "rendererGridSubdivisionsField_" + modelData.id
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
-                                                currentValue: modelData.gridSubdivisions.toString()
-                                                externalPopup: true
-                                                expanded: mainWindow.isPopupActive("gsub_" + modelData.id)
-                                                onToggleRequested: {
-                                                    const rid = modelData.id
-                                                    const opts = ["2", "4", "5", "10"]
-                                                    mainWindow.openPopup(
-                                                        "gsub_" + rid,
-                                                        gridSubDrop,
-                                                        mainWindow.buildCheckItems(opts, gridSubDrop.currentValue, false),
-                                                        function(val) {
-                                                            AppViewModel.setRendererGridSubdivisions(rid, parseInt(val))
-                                                        },
-                                                        false,
-                                                        gridSubDrop.width
-                                                    )
+                                                fontSize: Theme.fontSizeXs
+                                                text: String(modelData.gridSubdivisions || 0)
+                                                onEditingCommitted: function(val) {
+                                                    const num = Number(val.trim())
+                                                    if (val.trim().length > 0 && isFinite(num)) {
+                                                        AppViewModel.setRendererGridSubdivisions(
+                                                            modelData.id,
+                                                            Math.round(num)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -2818,27 +3217,21 @@ Window {
                                                 }
                                             }
 
-                                            AppDropdown {
-                                                id: gridMajorDrop
+                                            AppTextField {
+                                                objectName: "rendererGridMajorCellsField_" + modelData.id
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
-                                                currentValue: modelData.gridMajorCells.toString()
-                                                externalPopup: true
-                                                expanded: mainWindow.isPopupActive("gmaj_" + modelData.id)
-                                                onToggleRequested: {
-                                                    const rid = modelData.id
-                                                    const opts = ["4", "8", "12", "20"]
-                                                    mainWindow.openPopup(
-                                                        "gmaj_" + rid,
-                                                        gridMajorDrop,
-                                                        mainWindow.buildCheckItems(opts, gridMajorDrop.currentValue, false),
-                                                        function(val) {
-                                                            AppViewModel.setRendererGridMajorCells(rid, parseInt(val))
-                                                        },
-                                                        false,
-                                                        gridMajorDrop.width
-                                                    )
+                                                fontSize: Theme.fontSizeXs
+                                                text: String(modelData.gridMajorCells || 0)
+                                                onEditingCommitted: function(val) {
+                                                    const num = Number(val.trim())
+                                                    if (val.trim().length > 0 && isFinite(num)) {
+                                                        AppViewModel.setRendererGridMajorCells(
+                                                            modelData.id,
+                                                            Math.round(num)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -2862,25 +3255,18 @@ Window {
                                                 }
                                             }
 
-                                            AppDropdown {
-                                                id: axesShapeDrop
+                                            AppRadioGroup {
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
+                                                equalWidth: true
+                                                spacing: 3
+                                                fontSize: Theme.fontSizeXs
+                                                horizontalPadding: 4
                                                 currentValue: modelData.shapeStyle
-                                                externalPopup: true
-                                                expanded: mainWindow.isPopupActive("ashape_" + modelData.id)
-                                                onToggleRequested: {
-                                                    const rid = modelData.id
-                                                    const opts = ["flat", "arrow"]
-                                                    mainWindow.openPopup(
-                                                        "ashape_" + rid,
-                                                        axesShapeDrop,
-                                                        mainWindow.buildCheckItems(opts, modelData.shapeStyle, false),
-                                                        function(val) { AppViewModel.setRendererAxesShapeStyle(rid, val) },
-                                                        false,
-                                                        axesShapeDrop.width
-                                                    )
+                                                options: ["flat", "arrow"]
+                                                onSelected: function(val) {
+                                                    AppViewModel.setRendererAxesShapeStyle(modelData.id, val)
                                                 }
                                             }
                                         }
@@ -2903,25 +3289,18 @@ Window {
                                                 }
                                             }
 
-                                            AppDropdown {
-                                                id: axesStyleDrop
+                                            AppRadioGroup {
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
+                                                equalWidth: true
+                                                spacing: 3
+                                                fontSize: Theme.fontSizeXs
+                                                horizontalPadding: 4
                                                 currentValue: modelData.axesStyle
-                                                externalPopup: true
-                                                expanded: mainWindow.isPopupActive("astyle_" + modelData.id)
-                                                onToggleRequested: {
-                                                    const rid = modelData.id
-                                                    const opts = ["rgb", "solid", "custom"]
-                                                    mainWindow.openPopup(
-                                                        "astyle_" + rid,
-                                                        axesStyleDrop,
-                                                        mainWindow.buildCheckItems(opts, modelData.axesStyle, false),
-                                                        function(val) { AppViewModel.setRendererAxesStyle(rid, val) },
-                                                        false,
-                                                        axesStyleDrop.width
-                                                    )
+                                                options: ["rgb", "solid", "custom"]
+                                                onSelected: function(val) {
+                                                    AppViewModel.setRendererAxesStyle(modelData.id, val)
                                                 }
                                             }
                                         }
@@ -2951,6 +3330,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.axisXColor
+                                                currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.axisXColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("ax_" + modelData.id)
                                                 onToggleRequested: {
@@ -2958,7 +3338,7 @@ Window {
                                                     mainWindow.openPopup(
                                                         "ax_" + rid,
                                                         axisXDrop,
-                                                        mainWindow.buildCheckItems(mainWindow.colorPresets, modelData.axisXColor, false),
+                                                        mainWindow.buildColorCheckItems(modelData.axisXColor),
                                                         function(val) { AppViewModel.setRendererAxisColor(rid, "x", val) },
                                                         false,
                                                         axisXDrop.width
@@ -2991,6 +3371,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.axisYColor
+                                                currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.axisYColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("ay_" + modelData.id)
                                                 onToggleRequested: {
@@ -2998,7 +3379,7 @@ Window {
                                                     mainWindow.openPopup(
                                                         "ay_" + rid,
                                                         axisYDrop,
-                                                        mainWindow.buildCheckItems(mainWindow.colorPresets, modelData.axisYColor, false),
+                                                        mainWindow.buildColorCheckItems(modelData.axisYColor),
                                                         function(val) { AppViewModel.setRendererAxisColor(rid, "y", val) },
                                                         false,
                                                         axisYDrop.width
@@ -3031,6 +3412,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.axisZColor
+                                                currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.axisZColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("az_" + modelData.id)
                                                 onToggleRequested: {
@@ -3038,7 +3420,7 @@ Window {
                                                     mainWindow.openPopup(
                                                         "az_" + rid,
                                                         axisZDrop,
-                                                        mainWindow.buildCheckItems(mainWindow.colorPresets, modelData.axisZColor, false),
+                                                        mainWindow.buildColorCheckItems(modelData.axisZColor),
                                                         function(val) { AppViewModel.setRendererAxisColor(rid, "z", val) },
                                                         false,
                                                         axisZDrop.width
@@ -3154,62 +3536,13 @@ Window {
                                             }
                                         }
 
-                                        // ---------- 两级位姿同步配置（PointCloud / MultiTofPoints / MultiLaser / Path / MarkerArray 共用） ----------
+                                        // ---------- 统一位姿同步配置（直接选择允许的 Pose Topic，条目左侧带灰色数据类型圆角标签） ----------
                                         Item {
                                             visible: modelData.kind === "point_cloud" ||
                                                      modelData.kind === "multi_tof_points" ||
                                                      modelData.kind === "multi_laser" ||
                                                      modelData.kind === "path" ||
                                                      modelData.kind === "marker_array"
-                                            width: parent.propRowWidth
-                                            height: Theme.controlHeight
-
-                                            Text {
-                                                anchors.left: parent.left
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                text: "Pose Type"
-                                                font.family: Theme.fontFamily
-                                                font.pixelSize: Theme.fontSizeXs
-                                                color: Theme.textSecondary
-
-                                                AppTooltipArea {
-                                                    tooltipText: TooltipBus.text("layers.sync_pose_type_label")
-                                                }
-                                            }
-
-                                            AppDropdown {
-                                                id: syncTypeDrop
-                                                anchors.right: parent.right
-                                                anchors.verticalCenter: parent.verticalCenter
-                                                width: parent.width - parent.parent.labelColWidth
-                                                currentValue: modelData.syncPoseType
-                                                externalPopup: true
-                                                expanded: mainWindow.isPopupActive("stype_" + modelData.id)
-                                                onToggleRequested: {
-                                                    const rid = modelData.id
-                                                    mainWindow.openPopup(
-                                                        "stype_" + rid,
-                                                        syncTypeDrop,
-                                                        mainWindow.buildCheckItems(
-                                                            modelData.supportedSyncPoseTypes,
-                                                            modelData.syncPoseType,
-                                                            false
-                                                        ),
-                                                        function(val) { AppViewModel.setRendererSyncPoseType(rid, val) },
-                                                        false,
-                                                        syncTypeDrop.width
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        Item {
-                                            visible: (modelData.kind === "point_cloud" ||
-                                                      modelData.kind === "multi_tof_points" ||
-                                                      modelData.kind === "multi_laser" ||
-                                                      modelData.kind === "path" ||
-                                                      modelData.kind === "marker_array") &&
-                                                     modelData.syncPoseType !== "None"
                                             width: parent.propRowWidth
                                             height: Theme.controlHeight
 
@@ -3228,38 +3561,36 @@ Window {
 
                                             AppDropdown {
                                                 id: syncTopicDrop
+                                                objectName: "rendererSyncPoseDropdown_" + modelData.id
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.syncPoseTopic
+                                                currentBadge: modelData.syncPoseBadge || ""
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("stopic_" + modelData.id)
                                                 onToggleRequested: {
                                                     const rid = modelData.id
-                                                    const curPoseTopic = modelData.syncPoseTopic
                                                     mainWindow.openPopup(
                                                         "stopic_" + rid,
                                                         syncTopicDrop,
-                                                        mainWindow.buildCheckItems(
-                                                            modelData.availableSyncPoseTopics,
-                                                            curPoseTopic,
-                                                            true
+                                                        mainWindow.buildSyncPosePopupItems(
+                                                            modelData.availableSyncPoseOptions,
+                                                            modelData.syncPoseType,
+                                                            modelData.syncPoseTopic
                                                         ),
                                                         function(val) {
-                                                            if (val === mainWindow.customSentinel) {
-                                                                mainWindow.openCustomTopicPrompt(
-                                                                    "Custom Sync Pose Topic",
-                                                                    curPoseTopic === "None" ? "" : curPoseTopic,
-                                                                    function(customVal) {
-                                                                        AppViewModel.setRendererSyncPoseTopic(rid, customVal)
-                                                                    }
-                                                                )
+                                                            const sepIdx = val.indexOf("|")
+                                                            const selType = sepIdx >= 0 ? val.slice(0, sepIdx) : ""
+                                                            const selTopic = sepIdx >= 0 ? val.slice(sepIdx + 1) : val
+                                                            if (selType === "none" || selType.length === 0 || selTopic.length === 0) {
+                                                                AppViewModel.setRendererSyncPose(rid, "None", "None")
                                                             } else {
-                                                                AppViewModel.setRendererSyncPoseTopic(rid, val)
+                                                                AppViewModel.setRendererSyncPose(rid, selType, selTopic)
                                                             }
                                                         },
                                                         false,
-                                                        syncTopicDrop.width
+                                                        Math.max(syncTopicDrop.width, 200)
                                                     )
                                                 }
                                             }
@@ -3283,25 +3614,18 @@ Window {
                                                 }
                                             }
 
-                                            AppDropdown {
-                                                id: pcColorModeDrop
+                                            AppRadioGroup {
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
+                                                equalWidth: true
+                                                spacing: 3
+                                                fontSize: Theme.fontSizeXs
+                                                horizontalPadding: 4
                                                 currentValue: modelData.colorMode
-                                                externalPopup: true
-                                                expanded: mainWindow.isPopupActive("pcmode_" + modelData.id)
-                                                onToggleRequested: {
-                                                    const rid = modelData.id
-                                                    const opts = ["solid", "colormap"]
-                                                    mainWindow.openPopup(
-                                                        "pcmode_" + rid,
-                                                        pcColorModeDrop,
-                                                        mainWindow.buildCheckItems(opts, modelData.colorMode, false),
-                                                        function(val) { AppViewModel.setRendererColorMode(rid, val) },
-                                                        false,
-                                                        pcColorModeDrop.width
-                                                    )
+                                                options: ["solid", "colormap"]
+                                                onSelected: function(val) {
+                                                    AppViewModel.setRendererColorMode(modelData.id, val)
                                                 }
                                             }
                                         }
@@ -3373,6 +3697,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.colormap
+                                                currentSwatchGradient: mainWindow.resolveColormapGradient(modelData.colormap)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("pccmap_" + modelData.id)
                                                 onToggleRequested: {
@@ -3380,7 +3705,7 @@ Window {
                                                     mainWindow.openPopup(
                                                         "pccmap_" + rid,
                                                         pcColormapDrop,
-                                                        mainWindow.buildCheckItems(mainWindow.colormapPresets, modelData.colormap, false),
+                                                        mainWindow.buildColormapCheckItems(modelData.colormap),
                                                         function(val) { AppViewModel.setRendererColormap(rid, val) },
                                                         false,
                                                         pcColormapDrop.width
@@ -3477,25 +3802,18 @@ Window {
                                                 }
                                             }
 
-                                            AppDropdown {
-                                                id: poseStyleDrop
+                                            AppRadioGroup {
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
+                                                equalWidth: true
+                                                spacing: 3
+                                                fontSize: Theme.fontSizeXs
+                                                horizontalPadding: 4
                                                 currentValue: modelData.poseStyle
-                                                externalPopup: true
-                                                expanded: mainWindow.isPopupActive("pstyle_" + modelData.id)
-                                                onToggleRequested: {
-                                                    const rid = modelData.id
-                                                    const opts = ["arrow", "ray", "robot"]
-                                                    mainWindow.openPopup(
-                                                        "pstyle_" + rid,
-                                                        poseStyleDrop,
-                                                        mainWindow.buildCheckItems(opts, modelData.poseStyle, false),
-                                                        function(val) { AppViewModel.setRendererPoseStyle(rid, val) },
-                                                        false,
-                                                        poseStyleDrop.width
-                                                    )
+                                                options: ["arrow", "ray", "robot"]
+                                                onSelected: function(val) {
+                                                    AppViewModel.setRendererPoseStyle(modelData.id, val)
                                                 }
                                             }
                                         }
@@ -3528,6 +3846,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.robotColor
+                                                currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.robotColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("rcolor_" + modelData.id)
                                                 onToggleRequested: {
@@ -3535,7 +3854,7 @@ Window {
                                                     mainWindow.openPopup(
                                                         "rcolor_" + rid,
                                                         robotColorDrop,
-                                                        mainWindow.buildCheckItems(mainWindow.colorPresets, modelData.robotColor, false),
+                                                        mainWindow.buildColorCheckItems(modelData.robotColor),
                                                         function(val) { AppViewModel.setRendererRobotColor(rid, val) },
                                                         false,
                                                         robotColorDrop.width
@@ -3633,25 +3952,18 @@ Window {
                                                 }
                                             }
 
-                                            AppDropdown {
-                                                id: mlColorModeDrop
+                                            AppRadioGroup {
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
+                                                equalWidth: true
+                                                spacing: 3
+                                                fontSize: Theme.fontSizeXs
+                                                horizontalPadding: 4
                                                 currentValue: modelData.colorMode
-                                                externalPopup: true
-                                                expanded: mainWindow.isPopupActive("mlmode_" + modelData.id)
-                                                onToggleRequested: {
-                                                    const rid = modelData.id
-                                                    const opts = ["per_layer", "uniform"]
-                                                    mainWindow.openPopup(
-                                                        "mlmode_" + rid,
-                                                        mlColorModeDrop,
-                                                        mainWindow.buildCheckItems(opts, modelData.colorMode, false),
-                                                        function(val) { AppViewModel.setRendererColorMode(rid, val) },
-                                                        false,
-                                                        mlColorModeDrop.width
-                                                    )
+                                                options: ["per_layer", "uniform"]
+                                                onSelected: function(val) {
+                                                    AppViewModel.setRendererColorMode(modelData.id, val)
                                                 }
                                             }
                                         }
@@ -3729,6 +4041,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.colorName
+                                                currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.colorName)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("color_" + modelData.id)
                                                 onToggleRequested: {
@@ -3736,7 +4049,7 @@ Window {
                                                     mainWindow.openPopup(
                                                         "color_" + rid,
                                                         colorDrop,
-                                                        mainWindow.buildCheckItems(mainWindow.colorPresets, modelData.colorName, false),
+                                                        mainWindow.buildColorCheckItems(modelData.colorName),
                                                         function(val) { AppViewModel.setRendererColor(rid, val) },
                                                         false,
                                                         colorDrop.width
@@ -3770,6 +4083,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.topColor
+                                                currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.topColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("tof_top_" + modelData.id)
                                                 onToggleRequested: {
@@ -3777,7 +4091,7 @@ Window {
                                                     mainWindow.openPopup(
                                                         "tof_top_" + rid,
                                                         tofTopColorDrop,
-                                                        mainWindow.buildCheckItems(mainWindow.colorPresets, modelData.topColor, false),
+                                                        mainWindow.buildColorCheckItems(modelData.topColor),
                                                         function(val) { AppViewModel.setRendererTofColor(rid, "top", val) },
                                                         false,
                                                         tofTopColorDrop.width
@@ -3810,6 +4124,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.rearColor
+                                                currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.rearColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("tof_rear_" + modelData.id)
                                                 onToggleRequested: {
@@ -3817,7 +4132,7 @@ Window {
                                                     mainWindow.openPopup(
                                                         "tof_rear_" + rid,
                                                         tofRearColorDrop,
-                                                        mainWindow.buildCheckItems(mainWindow.colorPresets, modelData.rearColor, false),
+                                                        mainWindow.buildColorCheckItems(modelData.rearColor),
                                                         function(val) { AppViewModel.setRendererTofColor(rid, "rear", val) },
                                                         false,
                                                         tofRearColorDrop.width
@@ -3850,6 +4165,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.bottomColor
+                                                currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.bottomColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("tof_bottom_" + modelData.id)
                                                 onToggleRequested: {
@@ -3857,7 +4173,7 @@ Window {
                                                     mainWindow.openPopup(
                                                         "tof_bottom_" + rid,
                                                         tofBottomColorDrop,
-                                                        mainWindow.buildCheckItems(mainWindow.colorPresets, modelData.bottomColor, false),
+                                                        mainWindow.buildColorCheckItems(modelData.bottomColor),
                                                         function(val) { AppViewModel.setRendererTofColor(rid, "bottom", val) },
                                                         false,
                                                         tofBottomColorDrop.width
@@ -3887,27 +4203,18 @@ Window {
                                                 }
                                             }
 
-                                            AppDropdown {
-                                                id: sizeDrop
+                                            AppTextField {
+                                                objectName: "rendererPointSizeField_" + modelData.id
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
-                                                currentValue: Math.round(modelData.pointSize).toString()
-                                                externalPopup: true
-                                                expanded: mainWindow.isPopupActive("size_" + modelData.id)
-                                                onToggleRequested: {
-                                                    const rid = modelData.id
-                                                    const opts = ["2", "3", "4", "6"]
-                                                    mainWindow.openPopup(
-                                                        "size_" + rid,
-                                                        sizeDrop,
-                                                        mainWindow.buildCheckItems(opts, sizeDrop.currentValue, false),
-                                                        function(val) {
-                                                            AppViewModel.setRendererPointSize(rid, parseFloat(val))
-                                                        },
-                                                        false,
-                                                        sizeDrop.width
-                                                    )
+                                                fontSize: Theme.fontSizeXs
+                                                text: mainWindow.fmtNum(modelData.pointSize)
+                                                onEditingCommitted: function(val) {
+                                                    const num = parseFloat(val.trim())
+                                                    if (!isNaN(num) && isFinite(num)) {
+                                                        AppViewModel.setRendererPointSize(modelData.id, num)
+                                                    }
                                                 }
                                             }
                                         }
@@ -4009,17 +4316,17 @@ Window {
                                                 }
                                             }
 
-                                            AppTextField {
+                                            AppSliderInput {
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
-                                                fontSize: Theme.fontSizeXs
-                                                text: mainWindow.fmtNum(modelData.headRatio)
-                                                onEditingCommitted: function(val) {
-                                                    const num = parseFloat(val)
-                                                    if (!isNaN(num)) {
-                                                        AppViewModel.setRendererHeadRatio(modelData.id, num)
-                                                    }
+                                                value: modelData.headRatio
+                                                minValue: 0.0
+                                                maxValue: 1.0
+                                                step: 0.01
+                                                decimals: 2
+                                                onValueCommitted: function(val) {
+                                                    AppViewModel.setRendererHeadRatio(modelData.id, val)
                                                 }
                                             }
                                         }
@@ -4114,25 +4421,18 @@ Window {
                                                 }
                                             }
 
-                                            AppDropdown {
-                                                id: markerRenderModeDrop
+                                            AppRadioGroup {
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
+                                                equalWidth: true
+                                                spacing: 3
+                                                fontSize: Theme.fontSizeXs
+                                                horizontalPadding: 4
                                                 currentValue: modelData.renderMode
-                                                externalPopup: true
-                                                expanded: mainWindow.isPopupActive("mrmode_" + modelData.id)
-                                                onToggleRequested: {
-                                                    const rid = modelData.id
-                                                    const opts = ["fill", "wireframe"]
-                                                    mainWindow.openPopup(
-                                                        "mrmode_" + rid,
-                                                        markerRenderModeDrop,
-                                                        mainWindow.buildCheckItems(opts, modelData.renderMode, false),
-                                                        function(val) { AppViewModel.setRendererRenderMode(rid, val) },
-                                                        false,
-                                                        markerRenderModeDrop.width
-                                                    )
+                                                options: ["fill", "wireframe"]
+                                                onSelected: function(val) {
+                                                    AppViewModel.setRendererRenderMode(modelData.id, val)
                                                 }
                                             }
                                         }
@@ -4155,17 +4455,17 @@ Window {
                                                 }
                                             }
 
-                                            AppTextField {
+                                            AppSliderInput {
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
-                                                fontSize: Theme.fontSizeXs
-                                                text: mainWindow.fmtNum(modelData.alpha)
-                                                onEditingCommitted: function(val) {
-                                                    const num = parseFloat(val)
-                                                    if (!isNaN(num)) {
-                                                        AppViewModel.setRendererAlpha(modelData.id, num)
-                                                    }
+                                                value: modelData.alpha
+                                                minValue: 0.05
+                                                maxValue: 1.0
+                                                step: 0.01
+                                                decimals: 2
+                                                onValueCommitted: function(val) {
+                                                    AppViewModel.setRendererAlpha(modelData.id, val)
                                                 }
                                             }
                                         }
@@ -4322,17 +4622,17 @@ Window {
                                                 }
                                             }
 
-                                            AppTextField {
+                                            AppSliderInput {
                                                 anchors.right: parent.right
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
-                                                fontSize: Theme.fontSizeXs
-                                                text: mainWindow.fmtNum(modelData.arrowHeadRatio)
-                                                onEditingCommitted: function(val) {
-                                                    const num = parseFloat(val)
-                                                    if (!isNaN(num)) {
-                                                        AppViewModel.setRendererArrowHeadRatio(modelData.id, num)
-                                                    }
+                                                value: modelData.arrowHeadRatio
+                                                minValue: 0.0
+                                                maxValue: 1.0
+                                                step: 0.01
+                                                decimals: 2
+                                                onValueCommitted: function(val) {
+                                                    AppViewModel.setRendererArrowHeadRatio(modelData.id, val)
                                                 }
                                             }
                                         }
@@ -4380,14 +4680,67 @@ Window {
             }
         }
 
+            // 左侧边栏相邻面板可拖拽调高分隔线（视觉 1px 硬线 + 6px 拖拽热区，对齐左右侧边栏调宽风格）
             Rectangle {
                 id: selectionTopDivider
+                objectName: "leftDockSplitter"
                 visible: leftPanel.isDockedVisible && selectionPanel.isDockedVisible
                 x: 0
-                y: Math.floor(leftDockArea.height * 0.5)
+                y: leftDockArea.dividerY
                 width: leftDockArea.width
                 height: 1
-                color: Theme.borderSubtle
+                z: 30
+                color: leftDockResizeMouse.containsMouse || leftDockResizeMouse.pressed
+                           ? Theme.borderAccent
+                           : Theme.borderSubtle
+
+                MouseArea {
+                    id: leftDockResizeMouse
+                    objectName: "leftDockSplitterMouse"
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    height: 6
+                    hoverEnabled: true
+                    cursorShape: Qt.SplitVCursor
+
+                    property real pressGlobalY: 0
+                    property int startDividerY: 0
+                    property var startKeys: []
+
+                    onContainsMouseChanged: TooltipBus.setStatusHint(selectionTopDivider, containsMouse, TooltipBus.text("status.panel_resize"))
+
+                    onPressed: function(mouse) {
+                        pressGlobalY = mapToItem(leftDockArea, 0, mouse.y).y
+                        startDividerY = leftDockArea.dividerY
+                        startKeys = leftDockArea.dockedPanelKeys()
+                    }
+
+                    onPositionChanged: function(mouse) {
+                        if (!pressed || leftDockArea.height <= 2 || startKeys.length < 2) {
+                            return
+                        }
+                        const curY = mapToItem(leftDockArea, 0, mouse.y).y
+                        const effectiveMin = Math.min(leftDockArea.minPaneHeight, Math.floor((leftDockArea.height - 1) * 0.5))
+                        const nextY = Math.max(
+                            effectiveMin,
+                            Math.min(leftDockArea.height - effectiveMin - 1, Math.round(startDividerY + (curY - pressGlobalY)))
+                        )
+                        const topRatio = Math.max(0.01, Math.min(0.99, nextY / leftDockArea.height))
+                        const botRatio = Math.max(0.01, 1.0 - topRatio)
+                        let nextWeights = mainWindow.cloneMap(leftDockArea.panelWeights)
+                        nextWeights[startKeys[0]] = topRatio
+                        nextWeights[startKeys[1]] = botRatio
+                        leftDockArea.panelWeights = nextWeights
+                        leftDockArea.splitRevision++
+                    }
+
+                    onReleased: {
+                        if (!mainWindow.syncingWorkspaceLayout && !mainWindow.shuttingDown) {
+                            AppViewModel.setSidebarLayout("left", leftDockArea.panelOrder, leftDockArea.panelWeights)
+                        }
+                    }
+                }
             }
 
             // 左侧可停靠/可弹出 Selection 面板（默认停靠在 Displays 旁边）
@@ -4395,12 +4748,18 @@ Window {
                 id: selectionPanel
                 panelVisible: AppViewModel.selectionPanelVisible
                 x: 0
-                y: selectionTopDivider.visible ? (selectionTopDivider.y + 1) : 0
+                y: selectionPanel.isDockedVisible
+                       ? (leftDockArea.selectionSlot > 0
+                              ? (leftDockArea.slotY(leftDockArea.selectionSlot, leftDockArea.dockedCount) + 1)
+                              : 0)
+                       : 0
                 width: leftDockArea.width
                 height: selectionPanel.isDockedVisible
-                            ? (selectionTopDivider.visible
-                                   ? Math.max(0, leftDockArea.height - selectionTopDivider.y - 1)
-                                   : leftDockArea.height)
+                            ? Math.max(
+                                  0,
+                                  leftDockArea.slotHeight(leftDockArea.selectionSlot, leftDockArea.dockedCount) -
+                                  (leftDockArea.selectionSlot > 0 ? 1 : 0)
+                              )
                             : 0
                 defaultDetachedWidth: Math.max(300, mainWindow.leftPanelWidth)
                 uiDebugActive: mainWindow.uiDebugSecondaryActive
@@ -4410,15 +4769,20 @@ Window {
                 onDetachedChanged: {
                     if (selectionPanel.detached) {
                         mainWindow.selectionPosition = "float"
+                        mainWindow.commitPanelDockMode("selection", "float")
                     }
                     mainWindow.syncOpenDetachedWindowsModel()
                     mainWindow.customMenuRevision++
                 }
                 onDocked: {
                     mainWindow.selectionPosition = "dock"
+                    mainWindow.commitPanelDockMode("selection", "dock")
                     mainWindow.customMenuRevision++
                 }
-                onStatusBarVisibleChanged: mainWindow.customMenuRevision++
+                onStatusBarVisibleChanged: {
+                    mainWindow.commitPanelStatusBarVisible("selection", selectionPanel.statusBarVisible)
+                    mainWindow.customMenuRevision++
+                }
                 onPanelVisibleChanged: mainWindow.syncOpenDetachedWindowsModel()
                 onCloseRequested: AppViewModel.setSelectionPanelVisible(false)
             }
@@ -4568,107 +4932,86 @@ Window {
                 color: Theme.isLight ? "#0E8F4B" : "#39E58C"
             }
 
-            // 右上角：透视 / 俯视正交 / 侧视正交三个等宽视角浏览按钮贴右边纵向排列
-            Column {
+            // 右上角：透视 / 俯视正交 / 侧视正交三个等宽视角浏览按钮贴右边纵向排列（AppRadioGroup vertical）
+            AppRadioGroup {
                 id: viewButtonsColumn
                 objectName: "viewButtonsColumn"
                 anchors.top: parent.top
                 anchors.right: parent.right
                 anchors.margins: Theme.spacingSm
-                spacing: Theme.spacingXs
-
-                readonly property int modeButtonWidth: 56
-
-                AppButton {
-                    id: perspViewButton
-                    objectName: "perspViewButton"
-                    text: "Persp"
-                    horizontalPadding: 6
-                    width: viewButtonsColumn.modeButtonWidth
-                    implicitWidth: viewButtonsColumn.modeButtonWidth
-                    active: AppViewModel.cameraViewMode === "perspective"
-                    tooltipText: TooltipBus.text("viewport.persp_view_button")
-                    statusHint: TooltipBus.text("status.persp_view_button")
-                    onClicked: AppViewModel.setCameraViewMode("perspective")
-                }
-
-                AppButton {
-                    id: topViewButton
-                    objectName: "topViewButton"
-                    text: "Top"
-                    horizontalPadding: 6
-                    width: viewButtonsColumn.modeButtonWidth
-                    implicitWidth: viewButtonsColumn.modeButtonWidth
-                    active: AppViewModel.cameraViewMode === "top_ortho"
-                    tooltipText: TooltipBus.text("viewport.top_view_button")
-                    statusHint: TooltipBus.text("status.top_view_button")
-                    onClicked: AppViewModel.setCameraViewMode("top_ortho")
-                }
-
-                AppButton {
-                    id: sideViewButton
-                    objectName: "sideViewButton"
-                    text: "Side"
-                    horizontalPadding: 6
-                    width: viewButtonsColumn.modeButtonWidth
-                    implicitWidth: viewButtonsColumn.modeButtonWidth
-                    active: AppViewModel.cameraViewMode === "side_ortho"
-                    tooltipText: TooltipBus.text("viewport.side_view_button")
-                    statusHint: TooltipBus.text("status.side_view_button")
-                    onClicked: AppViewModel.setCameraViewMode("side_ortho")
-                }
+                orientation: "vertical"
+                itemWidth: 56
+                horizontalPadding: 6
+                currentValue: AppViewModel.cameraViewMode
+                options: [
+                    {
+                        value: "perspective",
+                        label: "Persp",
+                        objectName: "perspViewButton",
+                        tooltip: TooltipBus.text("viewport.persp_view_button"),
+                        statusHint: TooltipBus.text("status.persp_view_button")
+                    },
+                    {
+                        value: "top_ortho",
+                        label: "Top",
+                        objectName: "topViewButton",
+                        tooltip: TooltipBus.text("viewport.top_view_button"),
+                        statusHint: TooltipBus.text("status.top_view_button")
+                    },
+                    {
+                        value: "side_ortho",
+                        label: "Side",
+                        objectName: "sideViewButton",
+                        tooltip: TooltipBus.text("viewport.side_view_button"),
+                        statusHint: TooltipBus.text("status.side_view_button")
+                    }
+                ]
+                onSelected: function(val) { AppViewModel.setCameraViewMode(val) }
             }
 
-            // 右下角：Play / Select 两个视口模式按钮纵向排列（默认 Play 模式）
+            // 右下角：Play / Select 两个视口模式按钮纵向排列（AppRadioGroup vertical，默认 Play 模式）
             // - 点击 Select：进入选择模式（若正在播放则自动暂停，若 Selection Panel 未打开则自动打开）；
             // - 点击 Play：回到播放模式（保持暂停状态与 Selection Panel 显隐现状不变，仅关闭视口选择）。
-            Column {
+            AppRadioGroup {
                 id: viewportModeColumn
                 objectName: "viewportModeColumn"
                 anchors.bottom: parent.bottom
                 anchors.right: parent.right
                 anchors.margins: Theme.spacingSm
-                spacing: Theme.spacingXs
-
-                readonly property int modeButtonWidth: 56
-
-                AppButton {
-                    id: playModeButton
-                    objectName: "viewportPlayButton"
-                    text: "Play"
-                    horizontalPadding: 6
-                    width: viewportModeColumn.modeButtonWidth
-                    implicitWidth: viewportModeColumn.modeButtonWidth
-                    active: !AppViewModel.selectionToolActive
-                    tooltipText: TooltipBus.text("viewport.play_mode_button")
-                    statusHint: TooltipBus.text("status.viewport_play_mode")
-                    onClicked: AppViewModel.setSelectionToolActive(false)
-                }
-
-                AppButton {
-                    id: selectToolButton
-                    objectName: "viewportSelectButton"
-                    text: "Select"
-                    horizontalPadding: 6
-                    width: viewportModeColumn.modeButtonWidth
-                    implicitWidth: viewportModeColumn.modeButtonWidth
-                    active: AppViewModel.selectionToolActive
-                    tooltipText: TooltipBus.text("viewport.select_tool_button")
-                    statusHint: TooltipBus.text("status.viewport_select_tool")
-                    onClicked: AppViewModel.setSelectionToolActive(true)
-                }
+                orientation: "vertical"
+                itemWidth: 56
+                horizontalPadding: 6
+                currentValue: AppViewModel.selectionToolActive ? "select" : "play"
+                options: [
+                    {
+                        value: "play",
+                        label: "Play",
+                        objectName: "viewportPlayButton",
+                        tooltip: TooltipBus.text("viewport.play_mode_button"),
+                        statusHint: TooltipBus.text("status.viewport_play_mode")
+                    },
+                    {
+                        value: "select",
+                        label: "Select",
+                        objectName: "viewportSelectButton",
+                        tooltip: TooltipBus.text("viewport.select_tool_button"),
+                        statusHint: TooltipBus.text("status.viewport_select_tool")
+                    }
+                ]
+                onSelected: function(val) { AppViewModel.setSelectionToolActive(val === "select") }
             }
 
-            // 右下角（位于 Play / Select 模式列左侧）：仅当偏离已保存视角时显示 Reset View
+            // 左下角：仅当偏离已保存视角时显示 Reset View（使用 undo.png 图标）
             AppButton {
                 id: resetViewButton
                 objectName: "resetViewButton"
                 visible: AppViewModel.isCameraModified
                 anchors.bottom: parent.bottom
-                anchors.right: viewportModeColumn.left
+                anchors.left: parent.left
                 anchors.bottomMargin: Theme.spacingSm
-                anchors.rightMargin: Theme.spacingSm
-                text: "Reset View"
+                anchors.leftMargin: Theme.spacingSm
+                iconSource: ":/ui_icons/undo.png"
+                iconSize: 15
                 tooltipText: TooltipBus.text("viewport.reset_view_button")
                 statusHint: TooltipBus.text("status.reset_view_button")
                 onClicked: AppViewModel.resetCamera()
@@ -4721,7 +5064,7 @@ Window {
             }
         }
 
-        // 右侧多停靠容器（Details / Images / 任意多个 Logs / Debug 均支持独立停靠或弹出，所有停靠态面板按数量上下等分）
+        // 右侧多停靠容器（Details / Images / 任意多个 Logs / Debug 均支持按工作区记忆的顺序与高度比例停靠或弹出）
         Item {
             id: rightDockArea
             anchors.top: parent.top
@@ -4731,30 +5074,153 @@ Window {
 
             property int dockedLogsCount: 0
             property var dockedSlotMap: ({})
-            readonly property int detailsSlot: 0
-            readonly property int imagesSlot: detailsPanel.isDockedVisible ? 1 : 0
-            readonly property int logSlotOffset: (detailsPanel.isDockedVisible ? 1 : 0) +
-                                                 (imagesPanel.isDockedVisible ? 1 : 0)
-            readonly property int debugSlot: logSlotOffset + dockedLogsCount
-            readonly property int totalDockedCount: logSlotOffset +
-                                                    dockedLogsCount +
-                                                    (probeDrawer.isDockedVisible ? 1 : 0)
+            property var dockedKeyList: []
+            property var panelOrder: ["details", "images", "debug"]
+            property var panelWeights: ({})
+            property int splitRevision: 0
+            property bool anySplitterPressed: false
+            readonly property int minPaneHeight: 72
+            readonly property int detailsSlot: dockedSlotMap["details"] !== undefined ? dockedSlotMap["details"] : 0
+            readonly property int imagesSlot: dockedSlotMap["images"] !== undefined ? dockedSlotMap["images"] : 0
+            readonly property int debugSlot: dockedSlotMap["debug"] !== undefined ? dockedSlotMap["debug"] : 0
+            readonly property int totalDockedCount: dockedKeyList.length
             visible: totalDockedCount > 0
 
+            function isPanelKeyDockedVisible(key) {
+                if (key === "details") {
+                    return detailsPanel.isDockedVisible
+                }
+                if (key === "images") {
+                    return imagesPanel.isDockedVisible
+                }
+                if (key === "debug") {
+                    return probeDrawer.isDockedVisible
+                }
+                if (key && key.indexOf("log:") === 0) {
+                    const rid = key.slice(4)
+                    const lv = mainWindow.findLogPanelView(rid)
+                    return Boolean(lv && lv.isDockedVisible)
+                }
+                return false
+            }
+
             function refreshDockedLayout() {
-                let count = 0
-                let slots = {}
+                let keys = []
+                const order = panelOrder || []
+                for (let i = 0; i < order.length; ++i) {
+                    const k = order[i]
+                    if (isPanelKeyDockedVisible(k) && keys.indexOf(k) < 0) {
+                        keys.push(k)
+                    }
+                }
+                if (detailsPanel.isDockedVisible && keys.indexOf("details") < 0) {
+                    keys.push("details")
+                }
+                if (imagesPanel.isDockedVisible && keys.indexOf("images") < 0) {
+                    keys.push("images")
+                }
+                let logCount = 0
                 for (let i = 0; i < logPanelsRepeater.count; ++i) {
                     const lv = logPanelsRepeater.itemAt(i)
                     if (lv && lv.isDockedVisible) {
-                        slots[i] = count
-                        count++
+                        logCount++
+                        const lk = "log:" + lv.rendererId
+                        if (keys.indexOf(lk) < 0) {
+                            keys.push(lk)
+                        }
                     }
                 }
-                dockedSlotMap = slots
-                if (dockedLogsCount !== count) {
-                    dockedLogsCount = count
+                if (probeDrawer.isDockedVisible && keys.indexOf("debug") < 0) {
+                    keys.push("debug")
                 }
+
+                let slots = {}
+                for (let i = 0; i < keys.length; ++i) {
+                    slots[keys[i]] = i
+                }
+                dockedKeyList = keys
+                dockedSlotMap = slots
+                if (dockedLogsCount !== logCount) {
+                    dockedLogsCount = logCount
+                }
+                splitRevision++
+            }
+
+            function dockedPanelKeys() {
+                return dockedKeyList
+            }
+
+            function slotForKey(key) {
+                return dockedSlotMap[key] !== undefined ? dockedSlotMap[key] : 0
+            }
+
+            function computeSlotBounds(total) {
+                void splitRevision
+                void panelWeights
+                void dockedSlotMap
+                const h = Math.max(0, rightDockArea.height)
+                if (total <= 0) {
+                    return [0]
+                }
+                if (total === 1 || h <= 0) {
+                    let simple = [0]
+                    for (let s = 1; s <= total; ++s) {
+                        simple.push(h)
+                    }
+                    return simple
+                }
+
+                const keys = dockedPanelKeys()
+                let weights = []
+                let sumW = 0
+                for (let i = 0; i < total; ++i) {
+                    const k = i < keys.length ? keys[i] : ("slot_" + i)
+                    const raw = panelWeights[k]
+                    const w = (raw !== undefined && raw > 0) ? raw : 1.0
+                    weights.push(w)
+                    sumW += w
+                }
+                if (sumW <= 0) {
+                    sumW = total
+                }
+
+                const effectiveMin = Math.min(minPaneHeight, Math.floor(h / total))
+                let heights = []
+                for (let i = 0; i < total; ++i) {
+                    heights.push(h * (weights[i] / sumW))
+                }
+
+                // 保证每个停靠面板不小于最小高度且总和严格等于容器高度
+                for (let pass = 0; pass < total; ++pass) {
+                    let deficit = 0
+                    let flexTotal = 0
+                    for (let i = 0; i < total; ++i) {
+                        if (heights[i] < effectiveMin) {
+                            deficit += (effectiveMin - heights[i])
+                            heights[i] = effectiveMin
+                        } else {
+                            flexTotal += (heights[i] - effectiveMin)
+                        }
+                    }
+                    if (deficit <= 0.001 || flexTotal <= 0.001) {
+                        break
+                    }
+                    const shrink = Math.min(1.0, deficit / flexTotal)
+                    for (let i = 0; i < total; ++i) {
+                        if (heights[i] > effectiveMin) {
+                            heights[i] -= (heights[i] - effectiveMin) * shrink
+                        }
+                    }
+                }
+
+                let bounds = [0]
+                let acc = 0
+                for (let i = 0; i < total - 1; ++i) {
+                    acc += heights[i]
+                    bounds.push(Math.round(acc))
+                }
+                bounds.push(h)
+                return bounds
             }
 
             function firstEnabledLogIndex() {
@@ -4768,19 +5234,25 @@ Window {
             }
 
             function slotY(slot, total) {
+                void splitRevision
                 if (total <= 1 || slot <= 0) {
                     return 0
                 }
-                return Math.floor(rightDockArea.height * slot / total)
+                const bounds = computeSlotBounds(total)
+                const idx = Math.max(0, Math.min(bounds.length - 1, slot))
+                return bounds[idx]
             }
 
             function slotHeight(slot, total) {
+                void splitRevision
                 if (total <= 1) {
                     return rightDockArea.height
                 }
-                const topY = Math.floor(rightDockArea.height * slot / total)
-                const botY = Math.floor(rightDockArea.height * (slot + 1) / total)
-                return Math.max(0, botY - topY)
+                const bounds = computeSlotBounds(total)
+                if (slot < 0 || slot + 1 >= bounds.length) {
+                    return 0
+                }
+                return Math.max(0, bounds[slot + 1] - bounds[slot])
             }
 
             Component.onCompleted: refreshDockedLayout()
@@ -4789,7 +5261,7 @@ Window {
             DetailsPanelView {
                 id: detailsPanel
                 panelVisible: AppViewModel.detailsPanelVisible
-                showTopDivider: false
+                showTopDivider: rightDockArea.detailsSlot > 0
                 uiDebugActive: mainWindow.uiDebugSecondaryActive
                 uiDebugShowLabels: mainWindow.uiDebugShowLabels
                 defaultDetachedWidth: Math.max(360, mainWindow.rightPanelWidth)
@@ -4800,21 +5272,30 @@ Window {
                 y: isDockedVisible ? rightDockArea.slotY(rightDockArea.detailsSlot, rightDockArea.totalDockedCount) : 0
                 height: isDockedVisible ? rightDockArea.slotHeight(rightDockArea.detailsSlot, rightDockArea.totalDockedCount) : 0
 
+                onIsDockedVisibleChanged: rightDockArea.refreshDockedLayout()
                 onDetachRequested: mainWindow.closePopup()
                 onDetachedChanged: {
                     if (detailsPanel.detached) {
                         mainWindow.detailsPosition = "float"
+                        mainWindow.commitPanelDockMode("details", "float")
                     }
+                    rightDockArea.refreshDockedLayout()
                     mainWindow.logPanelLayoutRevision++
                     mainWindow.syncOpenDetachedWindowsModel()
                     mainWindow.customMenuRevision++
                 }
                 onDocked: {
                     mainWindow.detailsPosition = "dock"
+                    mainWindow.commitPanelDockMode("details", "dock")
+                    rightDockArea.refreshDockedLayout()
                     mainWindow.customMenuRevision++
                 }
-                onStatusBarVisibleChanged: mainWindow.customMenuRevision++
+                onStatusBarVisibleChanged: {
+                    mainWindow.commitPanelStatusBarVisible("details", detailsPanel.statusBarVisible)
+                    mainWindow.customMenuRevision++
+                }
                 onPanelVisibleChanged: {
+                    rightDockArea.refreshDockedLayout()
                     mainWindow.logPanelLayoutRevision++
                     mainWindow.syncOpenDetachedWindowsModel()
                     mainWindow.customMenuRevision++
@@ -4837,21 +5318,30 @@ Window {
                 y: isDockedVisible ? rightDockArea.slotY(rightDockArea.imagesSlot, rightDockArea.totalDockedCount) : 0
                 height: isDockedVisible ? rightDockArea.slotHeight(rightDockArea.imagesSlot, rightDockArea.totalDockedCount) : 0
 
+                onIsDockedVisibleChanged: rightDockArea.refreshDockedLayout()
                 onDetachRequested: mainWindow.closePopup()
                 onDetachedChanged: {
                     if (imagesPanel.detached) {
                         mainWindow.imagesPosition = "float"
+                        mainWindow.commitPanelDockMode("images", "float")
                     }
+                    rightDockArea.refreshDockedLayout()
                     mainWindow.logPanelLayoutRevision++
                     mainWindow.syncOpenDetachedWindowsModel()
                     mainWindow.customMenuRevision++
                 }
                 onDocked: {
                     mainWindow.imagesPosition = "dock"
+                    mainWindow.commitPanelDockMode("images", "dock")
+                    rightDockArea.refreshDockedLayout()
                     mainWindow.customMenuRevision++
                 }
-                onStatusBarVisibleChanged: mainWindow.customMenuRevision++
+                onStatusBarVisibleChanged: {
+                    mainWindow.commitPanelStatusBarVisible("images", imagesPanel.statusBarVisible)
+                    mainWindow.customMenuRevision++
+                }
                 onPanelVisibleChanged: {
+                    rightDockArea.refreshDockedLayout()
                     mainWindow.logPanelLayoutRevision++
                     mainWindow.syncOpenDetachedWindowsModel()
                     mainWindow.customMenuRevision++
@@ -4870,9 +5360,7 @@ Window {
                     required property int index
                     required property var model
 
-                    readonly property int dockedSlot: (rightDockArea.dockedSlotMap[index] !== undefined)
-                                                          ? (rightDockArea.logSlotOffset + rightDockArea.dockedSlotMap[index])
-                                                          : rightDockArea.logSlotOffset
+                    readonly property int dockedSlot: rightDockArea.slotForKey("log:" + model.rendererId)
 
                     rendererId: model.rendererId
                     rendererName: model.logName
@@ -4894,6 +5382,16 @@ Window {
                     y: isDockedVisible ? rightDockArea.slotY(dockedSlot, rightDockArea.totalDockedCount) : 0
                     height: isDockedVisible ? rightDockArea.slotHeight(dockedSlot, rightDockArea.totalDockedCount) : 0
 
+                    Component.onCompleted: {
+                        const prevSync = mainWindow.syncingWorkspaceLayout
+                        mainWindow.syncingWorkspaceLayout = true
+                        statusBarVisible = Boolean(model.statusBarVisible)
+                        if (panelEnabled && model.panelMode === "float" && !detached) {
+                            floatToWindow()
+                        }
+                        mainWindow.syncingWorkspaceLayout = prevSync
+                    }
+
                     onIsDockedVisibleChanged: {
                         rightDockArea.refreshDockedLayout()
                         mainWindow.logPanelLayoutRevision++
@@ -4903,16 +5401,22 @@ Window {
                         if (detached) {
                             mainWindow.updateLogViewPositionStore(rendererId, "float")
                         }
+                        rightDockArea.refreshDockedLayout()
                         mainWindow.logPanelLayoutRevision++
                         mainWindow.syncOpenDetachedWindowsModel()
                         mainWindow.customMenuRevision++
                     }
-                    onDocked: mainWindow.updateLogViewPositionStore(rendererId, "dock")
+                    onDocked: {
+                        mainWindow.updateLogViewPositionStore(rendererId, "dock")
+                        rightDockArea.refreshDockedLayout()
+                    }
                     onStatusBarVisibleChanged: {
+                        mainWindow.commitPanelStatusBarVisible("log:" + rendererId, statusBarVisible)
                         mainWindow.logPanelLayoutRevision++
                         mainWindow.customMenuRevision++
                     }
                     onPanelEnabledChanged: {
+                        rightDockArea.refreshDockedLayout()
                         mainWindow.logPanelLayoutRevision++
                         mainWindow.syncOpenDetachedWindowsModel()
                         mainWindow.customMenuRevision++
@@ -4970,21 +5474,30 @@ Window {
                         140
                     )
                 }
+                onIsDockedVisibleChanged: rightDockArea.refreshDockedLayout()
                 onDetachRequested: mainWindow.closePopup()
                 onDetachedChanged: {
                     if (probeDrawer.detached) {
                         mainWindow.debugPosition = "float"
+                        mainWindow.commitPanelDockMode("debug", "float")
                     }
+                    rightDockArea.refreshDockedLayout()
                     mainWindow.logPanelLayoutRevision++
                     mainWindow.syncOpenDetachedWindowsModel()
                     mainWindow.customMenuRevision++
                 }
                 onDocked: {
                     mainWindow.debugPosition = "dock"
+                    mainWindow.commitPanelDockMode("debug", "dock")
+                    rightDockArea.refreshDockedLayout()
                     mainWindow.customMenuRevision++
                 }
-                onStatusBarVisibleChanged: mainWindow.customMenuRevision++
+                onStatusBarVisibleChanged: {
+                    mainWindow.commitPanelStatusBarVisible("debug", probeDrawer.statusBarVisible)
+                    mainWindow.customMenuRevision++
+                }
                 onPanelVisibleChanged: {
+                    rightDockArea.refreshDockedLayout()
                     mainWindow.logPanelLayoutRevision++
                     mainWindow.syncOpenDetachedWindowsModel()
                 }
@@ -4995,75 +5508,26 @@ Window {
                     anchors.margins: Theme.spacingSm
                     spacing: Theme.spacingSm
 
-                    Flow {
+                    AppRadioGroup {
                         id: debugTabsHeader
                         width: parent.width
+                        wrap: true
                         spacing: 3
-
-                        AppButton {
-                            text: "State"
-                            implicitWidth: 42
-                            horizontalPadding: 5
-                            active: mainWindow.activeInspectorTab === "state"
-                            tooltipText: TooltipBus.text("debug.tab_state")
-                            onClicked: mainWindow.activeInspectorTab = "state"
-                        }
-
-                        AppButton {
-                            text: "Snap"
-                            implicitWidth: 40
-                            horizontalPadding: 5
-                            active: mainWindow.activeInspectorTab === "snapshot"
-                            tooltipText: TooltipBus.text("debug.tab_snap")
-                            onClicked: mainWindow.activeInspectorTab = "snapshot"
-                        }
-
-                        AppButton {
-                            text: "Buf"
-                            implicitWidth: 34
-                            horizontalPadding: 5
-                            active: mainWindow.activeInspectorTab === "buffer"
-                            tooltipText: TooltipBus.text("debug.tab_buf")
-                            onClicked: mainWindow.activeInspectorTab = "buffer"
-                        }
-
-                        AppButton {
-                            objectName: "debugTabMemory"
-                            text: "Mem"
-                            implicitWidth: 38
-                            horizontalPadding: 5
-                            active: mainWindow.activeInspectorTab === "memory"
-                            tooltipText: TooltipBus.text("debug.tab_mem")
-                            onClicked: mainWindow.activeInspectorTab = "memory"
-                        }
-
-                        AppButton {
-                            text: "Trace"
-                            implicitWidth: 42
-                            horizontalPadding: 5
-                            active: mainWindow.activeInspectorTab === "trace"
-                            tooltipText: TooltipBus.text("debug.tab_trace")
-                            onClicked: mainWindow.activeInspectorTab = "trace"
-                        }
-
-                        AppButton {
-                            text: "API"
-                            implicitWidth: 32
-                            horizontalPadding: 5
-                            active: mainWindow.activeInspectorTab === "api"
-                            tooltipText: TooltipBus.text("debug.tab_api")
-                            onClicked: mainWindow.activeInspectorTab = "api"
-                        }
-
-                        AppButton {
-                            objectName: "debugTabUi"
-                            text: "UI"
-                            implicitWidth: 30
-                            horizontalPadding: 5
-                            active: mainWindow.activeInspectorTab === "ui"
-                            tooltipText: TooltipBus.text("debug.tab_ui")
-                            onClicked: {
-                                mainWindow.activeInspectorTab = "ui"
+                        horizontalPadding: 5
+                        minItemWidth: 30
+                        currentValue: mainWindow.activeInspectorTab
+                        options: [
+                            { value: "state",    label: "State", width: 42, tooltip: TooltipBus.text("debug.tab_state") },
+                            { value: "snapshot", label: "Snap",  width: 40, tooltip: TooltipBus.text("debug.tab_snap") },
+                            { value: "buffer",   label: "Buf",   width: 34, tooltip: TooltipBus.text("debug.tab_buf") },
+                            { value: "memory",   label: "Mem",   width: 38, objectName: "debugTabMemory", tooltip: TooltipBus.text("debug.tab_mem") },
+                            { value: "trace",    label: "Trace", width: 42, tooltip: TooltipBus.text("debug.tab_trace") },
+                            { value: "api",      label: "API",   width: 32, tooltip: TooltipBus.text("debug.tab_api") },
+                            { value: "ui",       label: "UI",    width: 30, objectName: "debugTabUi", tooltip: TooltipBus.text("debug.tab_ui") }
+                        ]
+                        onSelected: function(val) {
+                            mainWindow.activeInspectorTab = val
+                            if (val === "ui") {
                                 mainWindow.refreshUiDebugFrames()
                             }
                         }
@@ -5555,6 +6019,94 @@ Window {
                     }
                 }
             }
+
+            // 右侧边栏相邻停靠面板之间的可拖拽调高分隔线（视觉 1px 硬线 + 6px 拖拽热区，对齐左右侧边栏调宽风格）
+            Repeater {
+                id: rightDockSplitters
+                model: Math.max(0, rightDockArea.totalDockedCount - 1)
+
+                delegate: Rectangle {
+                    id: rightPaneDivider
+                    required property int index
+                    objectName: "rightDockSplitter_" + index
+                    x: 0
+                    y: rightDockArea.slotY(index + 1, rightDockArea.totalDockedCount)
+                    width: rightDockArea.width
+                    height: 1
+                    z: 30
+                    color: rightPaneResizeMouse.containsMouse || rightPaneResizeMouse.pressed
+                               ? Theme.borderAccent
+                               : Theme.borderSubtle
+
+                    MouseArea {
+                        id: rightPaneResizeMouse
+                        objectName: "rightDockSplitterMouse_" + index
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        height: 6
+                        hoverEnabled: true
+                        cursorShape: Qt.SplitVCursor
+
+                        property real pressGlobalY: 0
+                        property var startHeights: []
+                        property var startKeys: []
+
+                        onContainsMouseChanged: TooltipBus.setStatusHint(rightPaneDivider, containsMouse, TooltipBus.text("status.panel_resize"))
+
+                        onPressed: function(mouse) {
+                            rightDockArea.anySplitterPressed = true
+                            pressGlobalY = mapToItem(rightDockArea, 0, mouse.y).y
+                            startKeys = rightDockArea.dockedPanelKeys()
+                            const bounds = rightDockArea.computeSlotBounds(rightDockArea.totalDockedCount)
+                            let heights = []
+                            for (let k = 0; k + 1 < bounds.length; ++k) {
+                                heights.push(Math.max(1, bounds[k + 1] - bounds[k]))
+                            }
+                            startHeights = heights
+                        }
+
+                        onPositionChanged: function(mouse) {
+                            if (!pressed || startHeights.length <= index + 1 || rightDockArea.height <= 2) {
+                                return
+                            }
+                            const curY = mapToItem(rightDockArea, 0, mouse.y).y
+                            const dy = curY - pressGlobalY
+                            const pairTotal = startHeights[index] + startHeights[index + 1]
+                            const effectiveMin = Math.min(rightDockArea.minPaneHeight, Math.floor(pairTotal * 0.5))
+                            const nextTopH = Math.max(
+                                effectiveMin,
+                                Math.min(pairTotal - effectiveMin, Math.round(startHeights[index] + dy))
+                            )
+                            const nextBotH = Math.max(1, pairTotal - nextTopH)
+
+                            let nextWeights = {}
+                            for (let k in rightDockArea.panelWeights) {
+                                nextWeights[k] = rightDockArea.panelWeights[k]
+                            }
+                            const totalH = Math.max(1, rightDockArea.height)
+                            for (let i = 0; i < startKeys.length && i < startHeights.length; ++i) {
+                                let h = startHeights[i]
+                                if (i === index) {
+                                    h = nextTopH
+                                } else if (i === index + 1) {
+                                    h = nextBotH
+                                }
+                                nextWeights[startKeys[i]] = Math.max(0.01, h / totalH)
+                            }
+                            rightDockArea.panelWeights = nextWeights
+                            rightDockArea.splitRevision++
+                        }
+
+                        onReleased: {
+                            rightDockArea.anySplitterPressed = false
+                            if (!mainWindow.syncingWorkspaceLayout && !mainWindow.shuttingDown) {
+                                AppViewModel.setSidebarLayout("right", rightDockArea.panelOrder, rightDockArea.panelWeights)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -5675,9 +6227,11 @@ Window {
 
                     AppDropdown {
                         id: stepFilterDropdown
+                        objectName: "stepFilterDropdown"
                         anchors.verticalCenter: parent.verticalCenter
                         implicitWidth: 164
-                        currentValue: AppViewModel.stepFilter
+                        currentValue: AppViewModel.stepFilterDisplay
+                        currentBadge: AppViewModel.stepFilterBadge
                         tooltipText: TooltipBus.text("playback.step_filter_dropdown")
                         externalPopup: true
                         expanded: mainWindow.popupOpen && mainWindow.activePopupTag === "step_filter"
@@ -5685,10 +6239,13 @@ Window {
                             mainWindow.openPopup(
                                 "step_filter",
                                 stepFilterDropdown,
-                                mainWindow.buildCheckItems(AppViewModel.stepOptions, AppViewModel.stepFilter, false),
+                                mainWindow.buildStepFilterPopupItems(
+                                    AppViewModel.stepOptionItems,
+                                    AppViewModel.stepFilter
+                                ),
                                 function(val) { AppViewModel.setStepFilter(val) },
                                 false,
-                                stepFilterDropdown.width
+                                Math.max(stepFilterDropdown.width, 220)
                             )
                         }
                     }
@@ -5697,7 +6254,9 @@ Window {
                         id: tracksBtn
                         objectName: "tracksButton"
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Tracks"
+                        iconSource: ":/ui_icons/tracks.png"
+                        iconSize: 24
+                        borderless: true
                         active: AppViewModel.tracksWindowOpen
                         tooltipText: TooltipBus.text("playback.tracks_button")
                         statusHint: TooltipBus.text("status.tracks_button")

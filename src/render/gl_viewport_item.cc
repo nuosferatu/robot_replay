@@ -2545,6 +2545,26 @@ private:
                 hl_mesh_shader_.release();
             }
 
+            if (hl_mesh_shader_.isLinked() && !hl_line_vertices_.empty()) {
+                const QVector4D line_tint(hl_color.x(), hl_color.y(), hl_color.z(), 0.85f);
+                hl_mesh_shader_.bind();
+                hl_mesh_shader_.setUniformValue("u_mvp", mvp);
+                hl_mesh_shader_.setUniformValue("u_clip_offset", QVector2D(0.0f, 0.0f));
+                hl_mesh_shader_.setUniformValue("u_depth_bias", 0.0006f);
+                hl_mesh_shader_.setUniformValue("u_color", line_tint);
+
+                hl_pos_vao_.bind();
+                hl_pos_vbo_.bind();
+                hl_pos_vbo_.allocate(
+                    hl_line_vertices_.data(),
+                    static_cast<int>(hl_line_vertices_.size() * sizeof(HighlightPosVertex))
+                );
+                glDrawArrays(GL_LINES, 0, static_cast<GLsizei>(hl_line_vertices_.size()));
+                hl_pos_vbo_.release();
+                hl_pos_vao_.release();
+                hl_mesh_shader_.release();
+            }
+
             if (hl_point_shader_.isLinked() && !hl_point_vertices_.empty()) {
                 const QVector4D pt_tint(hl_color.x(), hl_color.y(), hl_color.z(), 0.72f);
                 hl_point_shader_.bind();

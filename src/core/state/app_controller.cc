@@ -53,16 +53,13 @@ void AppController::InitializeFromConfigStore() {
     state_.recent_log_directories = prefs.recent_log_directories;
     state_.confirm_unsaved_workspace = prefs.confirm_unsaved_workspace;
 
-    if (!prefs.last_normal_speed.empty()) {
-        playback_.SetLastNormalSpeed(prefs.last_normal_speed);
+    if (!prefs.normal_speed.empty()) {
+        playback_.SetLastNormalSpeed(prefs.normal_speed);
     }
-    if (!prefs.last_speed.empty()) {
-        playback_.SetTargetSpeed(prefs.last_speed);
-    }
-    if (!prefs.last_log_directory.empty()) {
-        // 仅恢复路径显示，严守“点击 Play 前不预加载”原则
-        playback_.SetDirectory(prefs.last_log_directory);
-        TouchRecentDirectory(prefs.last_log_directory);
+    playback_.SetTargetSpeed(prefs.max_speed_mode ? "MAX" : prefs.normal_speed);
+    if (!state_.recent_log_directories.empty()) {
+        // 历史列表第 0 条即当前选中的日志目录；仅恢复路径显示，严守“点击 Play 前不预加载”原则
+        playback_.SetDirectory(state_.recent_log_directories.front());
     }
 
     WorkspaceConfig ws;
@@ -86,10 +83,15 @@ void AppController::LoadActiveWorkspaceParams() {
 
     JsonValue persisted = JsonValue::MakeObject();
     const bool loaded = config_store_.LoadWorkspaceParams(state_.active_workspace, persisted);
-    state_.workspace_config = MergeWorkspaceConfig(defaults, persisted);
-
-    if (config_store_.IsEnabled() && !loaded) {
-        PersistActiveWorkspaceParams();
+    if (loaded && persisted.IsObject()) {
+        // 以工作区 config.json 的实际内容为准：允许用户直接通过编辑 config.json 增删参数项，
+        // 不再强制将已删除的默认项重新合并回来
+        state_.workspace_config = std::move(persisted);
+    } else {
+        state_.workspace_config = defaults;
+        if (config_store_.IsEnabled()) {
+            PersistActiveWorkspaceParams();
+        }
     }
 }
 
@@ -110,7 +112,9 @@ void AppController::ApplyWorkspaceConfig(const WorkspaceConfig& ws) {
     state_.active_workspace = ws.name.empty() ? "default" : ws.name;
     state_.viewport.coord_frame = ws.coord_frame;
     state_.default_camera = ws.default_camera;
-    state_.camera = ws.default_camera;
+    state_.default_camera.view_mode = CameraViewMode::Perspective;
+    state_.camera = state_.default_camera;
+    state_.camera.view_mode = CameraViewMode::Perspective;
     state_.camera_expanded = ws.camera_expanded;
     state_.left_panel_visible = ws.left_panel_visible;
     state_.left_panel_width = ws.left_panel_width;
@@ -118,6 +122,22 @@ void AppController::ApplyWorkspaceConfig(const WorkspaceConfig& ws) {
     state_.status_bar_visible = ws.status_bar_visible;
     state_.debug_panel_visible = ws.debug_panel_visible;
     state_.selection_panel_visible = ws.selection_panel_visible;
+    state_.tracks_window_open = ws.tracks_window_open;
+    state_.tracks_group_by = (ws.tracks_group_by == "data_type" || ws.tracks_group_by == "none")
+                                 ? ws.tracks_group_by
+                                 : "renderer";
+    state_.details_decay_ms = ws.details_decay_ms;
+    state_.images_decay_ms = ws.images_decay_ms;
+    state_.selection.options = ws.selection_options;
+    // 视口 Play/Select 模式不记忆：加载或切换工作区时始终恢复为默认 Play 模式
+    state_.selection.tool_active = false;
+    state_.displays_panel = ws.displays_panel;
+    state_.selection_panel = ws.selection_panel;
+    state_.details_panel = ws.details_panel;
+    state_.images_panel = ws.images_panel;
+    state_.debug_panel = ws.debug_panel;
+    state_.left_sidebar = ws.left_sidebar;
+    state_.right_sidebar = ws.right_sidebar;
     state_.renderers = CloneRendererList(ws.renderers);
 
     // 同步递增渲染器 ID 序列号，避免后续新增/复制渲染器产生重名 ID
@@ -137,6 +157,23 @@ void AppController::ApplyWorkspaceConfig(const WorkspaceConfig& ws) {
             r->id = "renderer_" + std::to_string(next_renderer_seq_++);
         }
     }
+
+    NormalizeStateSidebars();
+    ++state_.layout_revision;
+}
+
+void AppController::NormalizeStateSidebars() {
+    WorkspaceConfig tmp;
+    tmp.left_panel_width = state_.left_panel_width;
+    tmp.right_panel_width = state_.right_panel_width;
+    tmp.left_sidebar = state_.left_sidebar;
+    tmp.right_sidebar = state_.right_sidebar;
+    tmp.renderers = state_.renderers;
+    NormalizeWorkspaceSidebarLayouts(tmp);
+    state_.left_panel_width = tmp.left_panel_width;
+    state_.right_panel_width = tmp.right_panel_width;
+    state_.left_sidebar = std::move(tmp.left_sidebar);
+    state_.right_sidebar = std::move(tmp.right_sidebar);
 }
 
 WorkspaceConfig AppController::CaptureWorkspaceConfig() const {
@@ -153,7 +190,20 @@ WorkspaceConfig AppController::CaptureWorkspaceConfig() const {
     ws.status_bar_visible = state_.status_bar_visible;
     ws.debug_panel_visible = state_.debug_panel_visible;
     ws.selection_panel_visible = state_.selection_panel_visible;
+    ws.tracks_window_open = state_.tracks_window_open;
+    ws.tracks_group_by = state_.tracks_group_by;
+    ws.details_decay_ms = state_.details_decay_ms;
+    ws.images_decay_ms = state_.images_decay_ms;
+    ws.selection_options = state_.selection.options;
+    ws.displays_panel = state_.displays_panel;
+    ws.selection_panel = state_.selection_panel;
+    ws.details_panel = state_.details_panel;
+    ws.images_panel = state_.images_panel;
+    ws.debug_panel = state_.debug_panel;
+    ws.left_sidebar = state_.left_sidebar;
+    ws.right_sidebar = state_.right_sidebar;
     ws.renderers = CloneRendererList(state_.renderers);
+    NormalizeWorkspaceSidebarLayouts(ws);
     return ws;
 }
 
@@ -162,10 +212,18 @@ AppPreferences AppController::CapturePreferences() const {
     prefs.theme = state_.theme;
     prefs.icon_style = state_.icon_style;
     prefs.async_load_mode = state_.async_load_mode;
-    prefs.last_speed = playback_.GetState().target_speed;
-    prefs.last_normal_speed = playback_.GetState().last_normal_speed;
-    prefs.last_log_directory = playback_.GetState().log_directory;
+    prefs.normal_speed = playback_.GetState().last_normal_speed;
+    prefs.max_speed_mode = (playback_.GetState().target_speed == "MAX");
     prefs.recent_log_directories = state_.recent_log_directories;
+    const std::string& cur_dir = playback_.GetState().log_directory;
+    if (!cur_dir.empty()) {
+        prefs.recent_log_directories.erase(
+            std::remove(prefs.recent_log_directories.begin(),
+                        prefs.recent_log_directories.end(),
+                        cur_dir),
+            prefs.recent_log_directories.end());
+        prefs.recent_log_directories.insert(prefs.recent_log_directories.begin(), cur_dir);
+    }
     prefs.last_workspace = state_.active_workspace;
     prefs.confirm_unsaved_workspace = state_.confirm_unsaved_workspace;
     return prefs;
@@ -250,7 +308,7 @@ CommandResult AppController::ExecuteCommand(const std::string& name, const JsonV
             name == "data.remove_recent_directory" || name == "workspace.select") {
             PersistPreferences();
         }
-        // 工作区布局（layout.json，含相机视角）与参数（config.json）变更不再自动覆盖磁盘，
+        // 工作区布局（layout.json，含相机视角、面板与边栏布局）与参数（config.json）变更不自动覆盖磁盘，
         // 仅在内存更新未保存脏标记，由用户显式执行 Save Layout 或 Revert Layout Changes。
         if (name == "viewport.set_grid_visible" || name == "viewport.set_axes_visible" ||
             name == "viewport.set_coord_frame" || name == "viewport.set_camera" ||
@@ -258,9 +316,14 @@ CommandResult AppController::ExecuteCommand(const std::string& name, const JsonV
             name.rfind("renderer.", 0) == 0 ||
             name == "ui.set_left_panel_visible" || name == "ui.set_status_bar_visible" ||
             name == "ui.set_debug_panel_visible" || name == "ui.set_selection_panel_visible" ||
+            name == "ui.set_tracks_window_open" || name == "ui.set_tracks_group_by" ||
+            name == "ui.set_panel_dock_mode" || name == "ui.set_panel_status_bar_visible" ||
+            name == "ui.set_sidebar_layout" ||
             name == "ui.set_panel_widths" ||
-            name == "ui.set_camera_expanded" || name == "workspace.set_config_bool" ||
-            name == "workspace.set_config_value") {
+            name == "ui.set_camera_expanded" ||
+            name == "details.set_decay_ms" || name == "images.set_decay_ms" ||
+            name == "selection.set_options" || name == "selection.set_tool_active" ||
+            name == "workspace.set_config_bool" || name == "workspace.set_config_value") {
             RefreshWorkspaceModifiedFlag();
         }
     }
@@ -684,6 +747,213 @@ void AppController::RegisterBuiltinCommands() {
         }
     );
 
+    // 设置 Tracks 窗口分组模式（renderer / data_type / none，随工作区布局持久化）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_tracks_group_by",
+            "Set grouping mode of the Tracks timeline window ('renderer', 'data_type', or 'none').",
+            {{"group_by", "string", "Target grouping mode: 'renderer', 'data_type', or 'none'.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("group_by");
+            if (field == nullptr || !field->AsString().has_value()) {
+                return CommandResult::Failure("Missing string parameter: group_by");
+            }
+            std::string mode = *field->AsString();
+            if (mode == "data type" || mode == "Data Type") {
+                mode = "data_type";
+            } else if (mode == "Renderer") {
+                mode = "renderer";
+            } else if (mode == "None") {
+                mode = "none";
+            }
+            if (mode != "renderer" && mode != "data_type" && mode != "none") {
+                return CommandResult::Failure("Invalid tracks group_by: " + *field->AsString());
+            }
+            state_.tracks_group_by = mode;
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("tracks_group_by", state_.tracks_group_by);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // 设置指定面板的停靠/独立浮动窗口模式（支持固定面板与按渲染器 ID 命名的 log:<renderer_id>）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_panel_dock_mode",
+            "Set dock or float window mode for a workspace panel (displays, selection, details, images, debug, or log:<renderer_id>).",
+            {
+                {"panel", "string", "Panel identifier: displays, selection, details, images, debug, or log:<renderer_id>.", true},
+                {"mode", "string", "Target window mode: 'dock' or 'float'.", true}
+            }
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* panel_field = args.FindField("panel");
+            const JsonValue* mode_field = args.FindField("mode");
+            if (panel_field == nullptr || !panel_field->AsString().has_value() ||
+                mode_field == nullptr || !mode_field->AsString().has_value()) {
+                return CommandResult::Failure("Missing string parameters: panel, mode");
+            }
+            const std::string panel = *panel_field->AsString();
+            PanelDockMode mode = PanelDockMode::Dock;
+            if (!TryParsePanelDockMode(*mode_field->AsString(), mode)) {
+                return CommandResult::Failure("Invalid panel dock mode: " + *mode_field->AsString());
+            }
+
+            if (panel == "displays") {
+                state_.displays_panel.mode = mode;
+            } else if (panel == "selection") {
+                state_.selection_panel.mode = mode;
+            } else if (panel == "details") {
+                state_.details_panel.mode = mode;
+            } else if (panel == "images") {
+                state_.images_panel.mode = mode;
+            } else if (panel == "debug") {
+                state_.debug_panel.mode = mode;
+            } else if (panel.rfind("log:", 0) == 0) {
+                const std::string rid = panel.substr(4);
+                bool found = false;
+                for (auto& r : state_.renderers) {
+                    if (auto* lv = dynamic_cast<LogViewRendererConfig*>(r.get());
+                        lv && lv->id == rid) {
+                        lv->panel_mode = PanelDockModeToString(mode);
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    return CommandResult::Failure("Unknown log view renderer id: " + rid);
+                }
+            } else {
+                return CommandResult::Failure("Unknown panel identifier: " + panel);
+            }
+
+            ++state_.layout_revision;
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("panel", panel);
+            payload.SetField("mode", PanelDockModeToString(mode));
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // 设置指定面板独立浮动窗口底部的状态栏显隐（支持固定面板与 log:<renderer_id>）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_panel_status_bar_visible",
+            "Show or hide the status bar of a floating panel window (displays, selection, details, images, debug, or log:<renderer_id>).",
+            {
+                {"panel", "string", "Panel identifier: displays, selection, details, images, debug, or log:<renderer_id>.", true},
+                {"visible", "bool", "Whether the panel's floating status bar is visible.", true}
+            }
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* panel_field = args.FindField("panel");
+            const JsonValue* vis_field = args.FindField("visible");
+            if (panel_field == nullptr || !panel_field->AsString().has_value() ||
+                vis_field == nullptr || !vis_field->AsBool().has_value()) {
+                return CommandResult::Failure("Missing required parameters: panel, visible");
+            }
+            const std::string panel = *panel_field->AsString();
+            const bool visible = *vis_field->AsBool();
+
+            if (panel == "displays") {
+                state_.displays_panel.status_bar_visible = visible;
+            } else if (panel == "selection") {
+                state_.selection_panel.status_bar_visible = visible;
+            } else if (panel == "details") {
+                state_.details_panel.status_bar_visible = visible;
+            } else if (panel == "images") {
+                state_.images_panel.status_bar_visible = visible;
+            } else if (panel == "debug") {
+                state_.debug_panel.status_bar_visible = visible;
+            } else if (panel.rfind("log:", 0) == 0) {
+                const std::string rid = panel.substr(4);
+                bool found = false;
+                for (auto& r : state_.renderers) {
+                    if (auto* lv = dynamic_cast<LogViewRendererConfig*>(r.get());
+                        lv && lv->id == rid) {
+                        lv->status_bar_visible = visible;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    return CommandResult::Failure("Unknown log view renderer id: " + rid);
+                }
+            } else {
+                return CommandResult::Failure("Unknown panel identifier: " + panel);
+            }
+
+            ++state_.layout_revision;
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("panel", panel);
+            payload.SetField("visible", visible);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // 更新左右边栏的面板顺序与高度分配比例（权重）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_sidebar_layout",
+            "Update panel order and/or height allocation weights for the left or right dockable sidebar.",
+            {
+                {"side", "string", "Target sidebar: 'left' or 'right'.", true},
+                {"panels", "array", "Optional ordered list of panel ids in this sidebar.", false},
+                {"weights", "object", "Optional map from panel id to positive height allocation weight.", false}
+            }
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* side_field = args.FindField("side");
+            if (side_field == nullptr || !side_field->AsString().has_value()) {
+                return CommandResult::Failure("Missing string parameter: side");
+            }
+            const std::string side = *side_field->AsString();
+            if (side != "left" && side != "right") {
+                return CommandResult::Failure("Invalid sidebar side: " + side);
+            }
+
+            SidebarLayoutState& target =
+                (side == "left") ? state_.left_sidebar : state_.right_sidebar;
+
+            // 保留旧权重映射，防止局部重排时丢失未提及面板的权重
+            std::map<std::string, double> weight_map;
+            for (const auto& slot : target.panels) {
+                weight_map[slot.id] = slot.weight;
+            }
+            if (const auto* w_obj = args.FindField("weights"); w_obj && w_obj->AsObject()) {
+                for (const auto& [k, v] : *w_obj->AsObject()) {
+                    if (const auto dv = v.AsDouble(); dv.has_value() && std::isfinite(*dv) && *dv > 0.0) {
+                        weight_map[k] = SidebarPanelSlot::NormalizeWeight(*dv);
+                    }
+                }
+            }
+
+            if (const auto* p_arr = args.FindField("panels"); p_arr && p_arr->AsArray()) {
+                std::vector<SidebarPanelSlot> next_panels;
+                for (const auto& item : *p_arr->AsArray()) {
+                    if (item.AsString() && !item.AsString()->empty()) {
+                        const std::string id = *item.AsString();
+                        const auto it = weight_map.find(id);
+                        const double w = (it != weight_map.end()) ? it->second : 1.0;
+                        next_panels.push_back(SidebarPanelSlot{id, SidebarPanelSlot::NormalizeWeight(w)});
+                    }
+                }
+                target.panels = std::move(next_panels);
+            } else {
+                for (auto& slot : target.panels) {
+                    if (const auto it = weight_map.find(slot.id); it != weight_map.end()) {
+                        slot.weight = SidebarPanelSlot::NormalizeWeight(it->second);
+                    }
+                }
+            }
+
+            NormalizeStateSidebars();
+            ++state_.layout_revision;
+            return CommandResult::Success(target.ToJson());
+        }
+    );
+
     commands_.RegisterCommand(
         CommandDescriptor{
             "ui.set_status",
@@ -784,13 +1054,18 @@ void AppController::RegisterBuiltinCommands() {
             const size_t removed_idx = static_cast<size_t>(std::distance(list.begin(), it));
             list.erase(it);
 
-            // 若删除的是当前选中的日志目录，自动切换到它下方的条目；全部删空后清空当前目录
+            // 若删除的是当前选中的日志目录，自动切换到下方条目并将其置为历史列表第 0 条；全部删空后清空当前目录
             if (playback_.GetState().log_directory == target) {
                 if (list.empty()) {
                     playback_.ClearDirectory();
                 } else {
                     const size_t next_idx = std::min(removed_idx, list.size() - 1);
-                    playback_.SetDirectory(list[next_idx]);
+                    const std::string next_dir = list[next_idx];
+                    if (next_idx != 0) {
+                        list.erase(list.begin() + static_cast<std::ptrdiff_t>(next_idx));
+                        list.insert(list.begin(), next_dir);
+                    }
+                    playback_.SetDirectory(next_dir);
                 }
             }
 
@@ -945,11 +1220,42 @@ void AppController::RegisterBuiltinCommands() {
             const std::string group = *group_field->AsString();
             const std::string key = *key_field->AsString();
 
+            JsonValue effective_value = *val_field;
             const WorkspaceConfigSchema schema = ActiveWorkspaceSchema();
             if (const ConfigFieldSpec* spec = schema.FindField(group, key)) {
                 std::string validation_err;
-                if (!spec->ValidateValue(*val_field, validation_err)) {
+                if (!spec->ValidateValue(effective_value, validation_err)) {
                     return CommandResult::Failure(validation_err);
+                }
+            } else if (const auto* existing_grp = state_.workspace_config.FindField(group);
+                       existing_grp != nullptr && existing_grp->IsObject()) {
+                // 对用户直接写入 config.json 的自定义数值参数，从文本框提交字符串时保留原数值类型
+                if (const auto* cur_val = existing_grp->FindField(key);
+                    cur_val != nullptr && effective_value.AsString().has_value()) {
+                    const std::string text = *effective_value.AsString();
+                    if (cur_val->IsInt()) {
+                        try {
+                            size_t parsed_len = 0;
+                            const int64_t iv = std::stoll(text, &parsed_len);
+                            if (parsed_len != text.size()) {
+                                return CommandResult::Failure("Expected integer value for field '" + key + "'");
+                            }
+                            effective_value = JsonValue(iv);
+                        } catch (...) {
+                            return CommandResult::Failure("Expected integer value for field '" + key + "'");
+                        }
+                    } else if (cur_val->IsDouble()) {
+                        try {
+                            size_t parsed_len = 0;
+                            const double dv = std::stod(text, &parsed_len);
+                            if (parsed_len != text.size() || !std::isfinite(dv)) {
+                                return CommandResult::Failure("Expected numeric value for field '" + key + "'");
+                            }
+                            effective_value = JsonValue(dv);
+                        } catch (...) {
+                            return CommandResult::Failure("Expected numeric value for field '" + key + "'");
+                        }
+                    }
                 }
             }
 
@@ -962,14 +1268,14 @@ void AppController::RegisterBuiltinCommands() {
                 existing != nullptr && existing->IsObject()) {
                 updated_group = *existing;
             }
-            updated_group.SetField(key, *val_field);
+            updated_group.SetField(key, effective_value);
             state_.workspace_config.SetField(group, std::move(updated_group));
 
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("workspace", state_.active_workspace);
             payload.SetField("group", group);
             payload.SetField("key", key);
-            payload.SetField("value", *val_field);
+            payload.SetField("value", effective_value);
             payload.SetField("config", state_.workspace_config);
             return CommandResult::Success(std::move(payload));
         }
@@ -1000,6 +1306,9 @@ void AppController::RegisterBuiltinCommands() {
                     static_cast<double>(MAX_RIGHT_PANEL_WIDTH)
                 ));
             }
+
+            state_.left_sidebar.width = state_.left_panel_width;
+            state_.right_sidebar.width = state_.right_panel_width;
 
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("left_panel_width", state_.left_panel_width);
@@ -1235,6 +1544,8 @@ void AppController::RegisterBuiltinCommands() {
 
             JsonValue created_json = cfg->ToJson();
             state_.renderers.push_back(std::move(cfg));
+            NormalizeStateSidebars();
+            ++state_.layout_revision;
             return CommandResult::Success(std::move(created_json));
         }
     );
@@ -1262,6 +1573,8 @@ void AppController::RegisterBuiltinCommands() {
             }
 
             state_.renderers.erase(it);
+            NormalizeStateSidebars();
+            ++state_.layout_revision;
             return CommandResult::Success();
         }
     );
@@ -1295,6 +1608,8 @@ void AppController::RegisterBuiltinCommands() {
 
             JsonValue created_json = copy->ToJson();
             state_.renderers.push_back(std::move(copy));
+            NormalizeStateSidebars();
+            ++state_.layout_revision;
             return CommandResult::Success(std::move(created_json));
         }
     );
@@ -1403,7 +1718,9 @@ void AppController::RegisterBuiltinCommands() {
                 {"tag_filter", "string", "Tag filter: 'All', 'Tagged', or specific original-case tag (LogView).", false},
                 {"rainbow_colors", "bool", "Colorize different tags when Tag Filter is All or Tagged (LogView).", false},
                 {"show_tag", "bool", "Show inline capsule tag badge at start of log line (LogView).", false},
-                {"follow", "bool", "Continuously follow current snapshot log slice (LogView).", false}
+                {"follow", "bool", "Continuously follow current snapshot log slice (LogView).", false},
+                {"panel_mode", "string", "Logs panel window mode: 'dock' or 'float' (LogView).", false},
+                {"status_bar_visible", "bool", "Show status bar in floating Logs panel window (LogView).", false}
             }
         },
         [this](const JsonValue& args) -> CommandResult {
@@ -1427,6 +1744,10 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure(patch_err);
             }
 
+            if (args.FindField("panel_mode") != nullptr ||
+                args.FindField("status_bar_visible") != nullptr) {
+                ++state_.layout_revision;
+            }
             return CommandResult::Success((*it)->ToJson());
         }
     );
@@ -1506,9 +1827,15 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure("Missing boolean parameter: visible");
             }
 
-            state_.selection_panel_visible = *field->AsBool();
+            const bool next_visible = *field->AsBool();
+            state_.selection_panel_visible = next_visible;
+            if (!next_visible && state_.selection.tool_active) {
+                // 关闭 Selection 窗口时，若视口处于选择模式则切回 Play 模式
+                state_.selection.tool_active = false;
+            }
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("selection_panel_visible", state_.selection_panel_visible);
+            payload.SetField("selection_tool_active", state_.selection.tool_active);
             return CommandResult::Success(std::move(payload));
         }
     );

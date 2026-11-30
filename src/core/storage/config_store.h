@@ -9,20 +9,21 @@
 
 namespace robot_replay {
 
-// 软件全局记忆数据结构（独立于具体 Workspace，保存至 preferences.json）
+// 软件全局记忆数据结构（独立于具体 Workspace，保存至 config/preferences.json）
+// - recent_log_directories 的第 0 条即为当前选中的日志目录（空数组表示未选择）；
+// - normal_speed 记录常规回放速度档位，max_speed_mode 记录当前是否处于极速模式。
 struct AppPreferences {
     ThemeMode theme = ThemeMode::Dark;
     IconStyle icon_style = IconStyle::Rounded;
     AsyncLoadMode async_load_mode = AsyncLoadMode::FullSpeed;
-    std::string last_speed = "1x";
-    std::string last_normal_speed = "1x";
-    std::string last_log_directory;
+    std::string normal_speed = "1x";
+    bool max_speed_mode = false;
     std::vector<std::string> recent_log_directories;
     std::string last_workspace = "default";
     bool confirm_unsaved_workspace = false;
 };
 
-// 单个 Workspace 可视化状态文件结构（类似 .rviz，保存至 workspaces/<name>.json）
+// 单个 Workspace 可视化与布局状态文件结构（类似 .rviz，保存至 config/workspaces/<name>/layout.json）
 struct WorkspaceConfig {
     std::string name = "default";
     CoordFrame coord_frame = CoordFrame::Map;
@@ -34,8 +35,23 @@ struct WorkspaceConfig {
     bool status_bar_visible = true;
     bool debug_panel_visible = false;
     bool selection_panel_visible = false;
+    bool tracks_window_open = false;
+    std::string tracks_group_by = "renderer";
+    int64_t details_decay_ms = RendererConfig::DEFAULT_DECAY_MS;
+    int64_t images_decay_ms = RendererConfig::DEFAULT_DECAY_MS;
+    SelectionOptions selection_options;
+    PanelWindowState displays_panel;
+    PanelWindowState selection_panel;
+    PanelWindowState details_panel;
+    PanelWindowState images_panel;
+    PanelWindowState debug_panel;
+    SidebarLayoutState left_sidebar;
+    SidebarLayoutState right_sidebar;
     std::vector<RendererConfigPtr> renderers;
 };
+
+// 规范化左右边栏的宽度、面板列表顺序与权重，确保与当前 LogView 渲染器列表保持严格同步
+void NormalizeWorkspaceSidebarLayouts(WorkspaceConfig& ws);
 
 // 配置文件持久化读写器：
 // - <root_dir>/preferences.json 保存全局偏好与历史记忆；

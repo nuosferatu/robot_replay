@@ -621,7 +621,7 @@ std::vector<std::string> TimelineStore::ListLogTagsUpTo(const std::string& topic
 }
 
 bool TimelineStore::MatchesFilter(const TopicBucket& bucket, const std::string& filter) const {
-    if (filter.empty() || filter == "any") {
+    if (filter.empty() || filter == "any" || filter == "Any") {
         return true;
     }
     const std::string type_str = DataTypeToString(bucket.desc.data_type);
@@ -778,17 +778,28 @@ void TimelineStore::MarkOccupiedPixels(DataType data_type,
     }
 
     const auto& ts_list = it->second.unique_timestamps;
-    if (end_ts_ms <= start_ts_ms || pixel_bins == 1) {
+    if (end_ts_ms < start_ts_ms) {
+        return;
+    }
+
+    const auto range_begin = std::lower_bound(ts_list.begin(), ts_list.end(), start_ts_ms);
+    const auto range_end = std::upper_bound(range_begin, ts_list.end(), end_ts_ms);
+    if (range_begin == range_end) {
+        return;
+    }
+
+    if (end_ts_ms == start_ts_ms || pixel_bins == 1) {
         occupied[0] = 1;
         return;
     }
 
     const double span = static_cast<double>(end_ts_ms - start_ts_ms);
     const double usable_span = static_cast<double>(pixel_bins - 1);
+    const size_t visible_count = static_cast<size_t>(std::distance(range_begin, range_end));
 
-    if (ts_list.size() <= static_cast<size_t>(pixel_bins) * 2U) {
-        for (int64_t ts : ts_list) {
-            const double ratio = std::clamp(static_cast<double>(ts - start_ts_ms) / span, 0.0, 1.0);
+    if (visible_count <= static_cast<size_t>(pixel_bins) * 2U) {
+        for (auto cur = range_begin; cur != range_end; ++cur) {
+            const double ratio = std::clamp(static_cast<double>(*cur - start_ts_ms) / span, 0.0, 1.0);
             const int px = static_cast<int>(std::llround(ratio * usable_span));
             occupied[static_cast<size_t>(std::clamp(px, 0, pixel_bins - 1))] = 1;
         }
@@ -804,8 +815,8 @@ void TimelineStore::MarkOccupiedPixels(DataType data_type,
         const int64_t lo_ts = start_ts_ms + static_cast<int64_t>(std::floor(lo_ratio * span));
         const int64_t hi_ts = start_ts_ms + static_cast<int64_t>(std::ceil(hi_ratio * span));
 
-        auto cur = std::lower_bound(ts_list.begin(), ts_list.end(), lo_ts);
-        while (cur != ts_list.end() && *cur <= hi_ts) {
+        auto cur = std::lower_bound(range_begin, range_end, lo_ts);
+        while (cur != range_end && *cur <= hi_ts) {
             const double ratio =
                 std::clamp(static_cast<double>(*cur - start_ts_ms) / span, 0.0, 1.0);
             const int mapped =
@@ -820,6 +831,82 @@ void TimelineStore::MarkOccupiedPixels(DataType data_type,
             ++cur;
         }
     }
+}
+
+std::optional<int64_t> TimelineStore::FindNearestTimestamp(DataType data_type,
+                                                           const std::string& topic,
+                                                           int64_t target_ts_ms,
+                                                           int64_t min_ts_ms,
+                                                           int64_t max_ts_ms) const {
+    if (max_ts_ms < min_ts_ms || topic.empty()) {
+        return std::nullopt;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = buckets_.find(TopicKey{data_type, topic});
+    if (it == buckets_.end() || it->second.unique_timestamps.empty()) {
+        return std::nullopt;
+    }
+
+    const auto& ts_list = it->second.unique_timestamps;
+    auto pos = std::lower_bound(ts_list.begin(), ts_list.end(), target_ts_ms);
+
+    std::optional<int64_t> best;
+    int64_t best_dist = 0;
+
+    auto consider = [&](int64_t candidate) {
+        if (candidate < min_ts_ms || candidate > max_ts_ms) {
+            return;
+        }
+        const int64_t dist = std::llabs(candidate - target_ts_ms);
+        if (!best.has_value() || dist < best_dist) {
+            best = candidate;
+            best_dist = dist;
+        }
+    };
+
+    if (pos != ts_list.end()) {
+        consider(*pos);
+    }
+    if (pos != ts_list.begin()) {
+        consider(*std::prev(pos));
+    }
+    return best;
+}
+
+std::vector<DataRecord> TimelineStore::QueryRecordsAtTimestamp(DataType data_type,
+                                                               const std::string& topic,
+                                                               int64_t ts_ms) const {
+    std::vector<DataRecord> out;
+    if (topic.empty()) {
+        return out;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = buckets_.find(TopicKey{data_type, topic});
+    if (it == buckets_.end() || it->second.records.empty()) {
+        return out;
+    }
+
+    const auto& records = it->second.records;
+    auto begin_it = std::lower_bound(
+        records.begin(),
+        records.end(),
+        ts_ms,
+        [](const DataRecord& rec, int64_t value) { return rec.data_ts_ms < value; }
+    );
+    auto end_it = std::upper_bound(
+        begin_it,
+        records.end(),
+        ts_ms,
+        [](int64_t value, const DataRecord& rec) { return value < rec.data_ts_ms; }
+    );
+
+    out.reserve(static_cast<size_t>(std::distance(begin_it, end_it)));
+    for (auto cur = begin_it; cur != end_it; ++cur) {
+        out.push_back(*cur);
+    }
+    return out;
 }
 
 JsonValue TimelineStore::SummaryToJson() const {

@@ -1,0 +1,173 @@
+{
+    "camera": {
+        "distance": 14,
+        "fov_deg": 45,
+        "is_default": true,
+        "pitch_deg": 32,
+        "target": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+        },
+        "view_mode": "perspective",
+        "yaw_deg": -45
+    },
+    "camera_expanded": false,
+    "coord_frame": "map",
+    "debug_panel_visible": false,
+    "details_decay_ms": 100,
+    "images_decay_ms": 100,
+    "left_panel_visible": true,
+    "left_panel_width": 272,
+    "name": "default",
+    "panels": {
+        "debug": {
+            "mode": "dock",
+            "status_bar_visible": true
+        },
+        "details": {
+            "mode": "dock",
+            "status_bar_visible": true
+        },
+        "displays": {
+            "mode": "dock",
+            "status_bar_visible": true
+        },
+        "images": {
+            "mode": "dock",
+            "status_bar_visible": true
+        },
+        "selection": {
+            "mode": "dock",
+            "status_bar_visible": true
+        }
+    },
+    "renderers": [
+        {
+            "color_name": "gray",
+            "enabled": true,
+            "expanded": false,
+            "grid_major_cells": 8,
+            "grid_resolution": 1,
+            "grid_subdivisions": 5,
+            "id": "renderer_1",
+            "kind": "grid",
+            "name": "Grid"
+        },
+        {
+            "axes_style": "rgb",
+            "axis_length": 2.5,
+            "axis_x_color": "red",
+            "axis_y_color": "green",
+            "axis_z_color": "blue",
+            "color_name": "cyan",
+            "enabled": true,
+            "expanded": false,
+            "head_radius": 0.07999999821,
+            "head_ratio": 0.200000003,
+            "id": "renderer_2",
+            "kind": "axes",
+            "line_radius": 0.02999999933,
+            "name": "Axes",
+            "shape_style": "flat"
+        },
+        {
+            "color_channel": "intensity",
+            "color_mode": "solid",
+            "color_name": "cyan",
+            "colormap": "jet",
+            "decay_ms": 100,
+            "enabled": true,
+            "expanded": false,
+            "id": "renderer_3",
+            "kind": "point_cloud",
+            "max_value": 1,
+            "min_value": 0,
+            "name": "Point Cloud",
+            "point_size": 3,
+            "sync_pose_topic": "/input/localization/pose",
+            "sync_pose_type": "pose_3d",
+            "topic": "/input/lidar/front_ground"
+        },
+        {
+            "color_name": "amber",
+            "decay_ms": 100,
+            "enabled": true,
+            "expanded": false,
+            "head_radius": 0.1199999973,
+            "head_ratio": 0.25,
+            "id": "renderer_4",
+            "kind": "pose_3d",
+            "length": 1.200000048,
+            "line_radius": 0.03999999911,
+            "name": "Pose 3D",
+            "origin_radius": 0.1199999973,
+            "pose_style": "arrow",
+            "robot_color": "blue",
+            "robot_height": 0.5,
+            "robot_radius": 0.349999994,
+            "topic": "/input/localization/pose"
+        },
+        {
+            "enabled": true,
+            "expanded": false,
+            "follow": true,
+            "id": "renderer_5",
+            "kind": "log_view",
+            "name": "Runtime Log",
+            "panel_mode": "dock",
+            "rainbow_colors": true,
+            "show_tag": true,
+            "status_bar_visible": true,
+            "tag_filter": "All",
+            "topic": "/input/system/log"
+        }
+    ],
+    "right_panel_width": 360,
+    "selection_options": {
+        "containment": "intersect",
+        "granularity": "element",
+        "highlight_style": "outline",
+        "occlusion": "pass_through"
+    },
+    "selection_panel_visible": false,
+    "sidebars": {
+        "left": {
+            "panels": [
+                {
+                    "id": "displays",
+                    "weight": 0.5
+                },
+                {
+                    "id": "selection",
+                    "weight": 0.5
+                }
+            ],
+            "width": 272
+        },
+        "right": {
+            "panels": [
+                {
+                    "id": "details",
+                    "weight": 1
+                },
+                {
+                    "id": "images",
+                    "weight": 1
+                },
+                {
+                    "id": "log:renderer_5",
+                    "weight": 1
+                },
+                {
+                    "id": "debug",
+                    "weight": 1
+                }
+            ],
+            "width": 360
+        }
+    },
+    "status_bar_visible": true,
+    "tracks_group_by": "renderer",
+    "tracks_window_open": false
+}

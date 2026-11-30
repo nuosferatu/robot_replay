@@ -91,6 +91,12 @@ Item {
             }
             return
         }
+        if (typeStr.indexOf("AppSliderInput") >= 0) {
+            if (hasArea) {
+                outList.push({ item: item, label: item.objectName || "SliderInput" })
+            }
+            return
+        }
         if (typeStr.indexOf("AppPopupMenu") >= 0) {
             if (hasArea) {
                 outList.push({ item: item, label: "Popup Menu" })

@@ -332,9 +332,9 @@ Window {
 
                 AppButton {
                     objectName: "dirPickerBackButton"
-                    text: "<"
-                    implicitWidth: 26
-                    horizontalPadding: 4
+                    iconSource: ":/ui_icons/backward.png"
+                    iconSize: 15
+                    borderless: true
                     enabledState: pickerWindow.canGoBack
                     tooltipText: TooltipBus.text("dir_picker.back")
                     onClicked: pickerWindow.goBack()
@@ -342,9 +342,9 @@ Window {
 
                 AppButton {
                     objectName: "dirPickerForwardButton"
-                    text: ">"
-                    implicitWidth: 26
-                    horizontalPadding: 4
+                    iconSource: ":/ui_icons/forward.png"
+                    iconSize: 15
+                    borderless: true
                     enabledState: pickerWindow.canGoForward
                     tooltipText: TooltipBus.text("dir_picker.forward")
                     onClicked: pickerWindow.goForward()
@@ -352,9 +352,9 @@ Window {
 
                 AppButton {
                     objectName: "dirPickerUpButton"
-                    text: "Up"
-                    implicitWidth: 34
-                    horizontalPadding: 6
+                    iconSource: ":/ui_icons/up.png"
+                    iconSize: 15
+                    borderless: true
                     enabledState: pickerWindow.canGoUp
                     tooltipText: TooltipBus.text("dir_picker.up")
                     onClicked: pickerWindow.goUp()
@@ -370,9 +370,9 @@ Window {
 
                 AppButton {
                     objectName: "dirPickerGoButton"
-                    text: "Go"
-                    implicitWidth: 42
-                    horizontalPadding: 8
+                    iconSource: ":/ui_icons/go.png"
+                    iconSize: 17
+                    borderless: true
                     tooltipText: TooltipBus.text("dir_picker.go")
                     onClicked: pickerWindow.goToInputPath()
                 }
@@ -386,18 +386,18 @@ Window {
 
                 AppButton {
                     objectName: "dirPickerWorkdirButton"
-                    text: "Work Dir"
-                    implicitWidth: 72
-                    horizontalPadding: 8
+                    iconSource: ":/ui_icons/workdir.png"
+                    iconSize: 16
+                    borderless: true
                     tooltipText: TooltipBus.text("dir_picker.workdir")
                     onClicked: pickerWindow.goToWorkingDirectory()
                 }
 
                 AppButton {
                     objectName: "dirPickerSharedDirButton"
-                    text: "COPY_LOG_HERE"
-                    implicitWidth: 112
-                    horizontalPadding: 8
+                    iconSource: ":/ui_icons/favorites.png"
+                    iconSize: 16
+                    borderless: true
                     tooltipText: TooltipBus.text("dir_picker.shared_dir")
                     onClicked: pickerWindow.goToSharedLogDirectory()
                 }
@@ -867,18 +867,6 @@ Window {
                             }
                         }
                     }
-                }
-
-                // 空目录提示
-                Text {
-                    visible: entriesModel.count === 0
-                    anchors.centerIn: parent
-                    text: (!pickerWindow.showFiles && pickerWindow.totalFileCount > 0)
-                              ? "No subdirectories (enable 'Show Files' to view " + pickerWindow.totalFileCount + " files)"
-                              : "Empty directory"
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontSizeSm
-                    color: Theme.textMuted
                 }
 
                 // 轻量自绘右侧滚动条指示器

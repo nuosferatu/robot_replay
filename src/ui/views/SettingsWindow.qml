@@ -101,26 +101,24 @@ Window {
                 color: Theme.textPrimary
             }
 
-            Row {
+            AppRadioGroup {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.spacingXs
-
-                AppButton {
-                    text: "Dark"
-                    implicitWidth: settingsWindow.themeOptionWidth
-                    active: AppViewModel.themeMode === "dark"
-                    statusHint: TooltipBus.text("preferences.theme_dark")
-                    onClicked: AppViewModel.setTheme("dark")
-                }
-
-                AppButton {
-                    text: "Light"
-                    implicitWidth: settingsWindow.themeOptionWidth
-                    active: AppViewModel.themeMode === "light"
-                    statusHint: TooltipBus.text("preferences.theme_light")
-                    onClicked: AppViewModel.setTheme("light")
-                }
+                itemWidth: settingsWindow.themeOptionWidth
+                currentValue: AppViewModel.themeMode
+                options: [
+                    {
+                        value: "dark",
+                        label: "Dark",
+                        statusHint: TooltipBus.text("preferences.theme_dark")
+                    },
+                    {
+                        value: "light",
+                        label: "Light",
+                        statusHint: TooltipBus.text("preferences.theme_light")
+                    }
+                ]
+                onSelected: function(val) { AppViewModel.setTheme(val) }
             }
         }
 
@@ -143,26 +141,24 @@ Window {
                 color: Theme.textPrimary
             }
 
-            Row {
+            AppRadioGroup {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.spacingXs
-
-                AppButton {
-                    text: "Rounded"
-                    implicitWidth: settingsWindow.iconOptionWidth
-                    active: AppViewModel.iconStyle === "rounded"
-                    statusHint: TooltipBus.text("preferences.app_icon_rounded")
-                    onClicked: AppViewModel.setIconStyle("rounded")
-                }
-
-                AppButton {
-                    text: "Borderless"
-                    implicitWidth: settingsWindow.iconOptionWidth
-                    active: AppViewModel.iconStyle === "borderless"
-                    statusHint: TooltipBus.text("preferences.app_icon_borderless")
-                    onClicked: AppViewModel.setIconStyle("borderless")
-                }
+                itemWidth: settingsWindow.iconOptionWidth
+                currentValue: AppViewModel.iconStyle
+                options: [
+                    {
+                        value: "rounded",
+                        label: "Rounded",
+                        statusHint: TooltipBus.text("preferences.app_icon_rounded")
+                    },
+                    {
+                        value: "borderless",
+                        label: "Borderless",
+                        statusHint: TooltipBus.text("preferences.app_icon_borderless")
+                    }
+                ]
+                onSelected: function(val) { AppViewModel.setIconStyle(val) }
             }
         }
 
@@ -185,28 +181,26 @@ Window {
                 color: Theme.textPrimary
             }
 
-            Row {
+            AppRadioGroup {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.spacingXs
-
-                AppButton {
-                    objectName: "prefUnsavedPromptOff"
-                    text: "Off"
-                    implicitWidth: settingsWindow.iconOptionWidth
-                    active: !AppViewModel.confirmUnsavedWorkspace
-                    statusHint: TooltipBus.text("preferences.unsaved_prompt_off")
-                    onClicked: AppViewModel.setConfirmUnsavedWorkspace(false)
-                }
-
-                AppButton {
-                    objectName: "prefUnsavedPromptOn"
-                    text: "On"
-                    implicitWidth: settingsWindow.iconOptionWidth
-                    active: AppViewModel.confirmUnsavedWorkspace
-                    statusHint: TooltipBus.text("preferences.unsaved_prompt_on")
-                    onClicked: AppViewModel.setConfirmUnsavedWorkspace(true)
-                }
+                itemWidth: settingsWindow.iconOptionWidth
+                currentValue: AppViewModel.confirmUnsavedWorkspace ? "on" : "off"
+                options: [
+                    {
+                        value: "off",
+                        label: "Off",
+                        objectName: "prefUnsavedPromptOff",
+                        statusHint: TooltipBus.text("preferences.unsaved_prompt_off")
+                    },
+                    {
+                        value: "on",
+                        label: "On",
+                        objectName: "prefUnsavedPromptOn",
+                        statusHint: TooltipBus.text("preferences.unsaved_prompt_on")
+                    }
+                ]
+                onSelected: function(val) { AppViewModel.setConfirmUnsavedWorkspace(val === "on") }
             }
         }
 
@@ -229,28 +223,26 @@ Window {
                 color: Theme.textPrimary
             }
 
-            Row {
+            AppRadioGroup {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: Theme.spacingXs
-
-                AppButton {
-                    objectName: "prefAsyncLoadFullSpeed"
-                    text: "Full Speed"
-                    implicitWidth: settingsWindow.iconOptionWidth
-                    active: AppViewModel.asyncLoadMode === "full_speed"
-                    statusHint: TooltipBus.text("preferences.async_load_full_speed")
-                    onClicked: AppViewModel.setAsyncLoadMode("full_speed")
-                }
-
-                AppButton {
-                    objectName: "prefAsyncLoadAdaptive"
-                    text: "Adaptive"
-                    implicitWidth: settingsWindow.iconOptionWidth
-                    active: AppViewModel.asyncLoadMode === "adaptive"
-                    statusHint: TooltipBus.text("preferences.async_load_adaptive")
-                    onClicked: AppViewModel.setAsyncLoadMode("adaptive")
-                }
+                itemWidth: settingsWindow.iconOptionWidth
+                currentValue: AppViewModel.asyncLoadMode
+                options: [
+                    {
+                        value: "full_speed",
+                        label: "Full Speed",
+                        objectName: "prefAsyncLoadFullSpeed",
+                        statusHint: TooltipBus.text("preferences.async_load_full_speed")
+                    },
+                    {
+                        value: "adaptive",
+                        label: "Adaptive",
+                        objectName: "prefAsyncLoadAdaptive",
+                        statusHint: TooltipBus.text("preferences.async_load_adaptive")
+                    }
+                ]
+                onSelected: function(val) { AppViewModel.setAsyncLoadMode(val) }
             }
         }
     }

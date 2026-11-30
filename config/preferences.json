@@ -1,0 +1,13 @@
+{
+    "async_load_mode": "full_speed",
+    "confirm_unsaved_workspace": false,
+    "icon_style": "borderless",
+    "last_workspace": "default",
+    "max_speed_mode": false,
+    "normal_speed": "8x",
+    "recent_log_directories": [
+        "/Users/wyh/code/robot_replay/sample_data/demo_run",
+        "/Users/wyh/code/robot_replay/sample_data/new_data"
+    ],
+    "theme": "dark"
+}

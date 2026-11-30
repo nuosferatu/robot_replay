@@ -810,13 +810,15 @@ struct Pose3DRendererConfig : public RendererConfig {
     }
 };
 
-// 6. 文本日志视图渲染器专属配置
+// 6. 文本日志视图渲染器专属配置（含独立 Logs 面板的过滤/显示选项、停靠/浮动模式与独立窗口状态栏开关）
 struct LogViewRendererConfig : public RendererConfig {
     std::string topic;
-    std::string tag_filter = "All";  // 日志标签过滤（"All" / "Tagged" / 具体原始大小写 tag）
-    bool rainbow_colors = true;      // 彩虹色模式（在 All 或 Tagged 模式下按不同 tag 着色）
-    bool show_tag = true;            // 是否在日志首行开头显示胶囊形状 tag 徽章
-    bool follow = true;              // 是否锁定并按最小滚动规则持续跟踪当前回放日志行
+    std::string tag_filter = "All";   // 日志标签过滤（"All" / "Tagged" / 具体原始大小写 tag）
+    bool rainbow_colors = true;       // 彩虹色模式（在 All 或 Tagged 模式下按不同 tag 着色）
+    bool show_tag = true;             // 是否在日志首行开头显示胶囊形状 tag 徽章
+    bool follow = true;               // 是否锁定并按最小滚动规则持续跟踪当前回放日志行
+    std::string panel_mode = "dock";  // Logs 面板模式："dock"（停靠边栏） / "float"（独立浮动窗口）
+    bool status_bar_visible = true;   // Logs 独立浮动窗口底部状态栏是否显示
 
     RendererKind Kind() const override { return RendererKind::LogView; }
 
@@ -832,19 +834,15 @@ struct LogViewRendererConfig : public RendererConfig {
         root.SetField("rainbow_colors", rainbow_colors);
         root.SetField("show_tag", show_tag);
         root.SetField("follow", follow);
+        root.SetField("panel_mode", panel_mode);
+        root.SetField("status_bar_visible", status_bar_visible);
         return root;
     }
 
-    // Logs 面板内部的 tag_filter / rainbow_colors / show_tag / follow 属于运行期视图操作，
-    // 不计入工作区 layout.json，也不触发未保存布局脏标记。
-    JsonValue ToLayoutJson() const override {
-        JsonValue root = JsonValue::MakeObject();
-        FillBaseJson(root);
-        root.SetField("topic", topic);
-        return root;
-    }
+    // Logs 面板属于该 LogView 渲染器的专属属性，全量随渲染器一起写入工作区 layout.json。
+    JsonValue ToLayoutJson() const override { return ToJson(); }
 
-    bool ApplyPatch(const JsonValue& args, std::string& /*out_error*/) override {
+    bool ApplyPatch(const JsonValue& args, std::string& out_error) override {
         ApplyBasePatch(args);
         if (const auto* v = args.FindField("topic"); v && v->AsString()) {
             const std::string raw = *v->AsString();
@@ -871,6 +869,17 @@ struct LogViewRendererConfig : public RendererConfig {
         }
         if (const auto* v = args.FindField("follow"); v && v->AsBool()) {
             follow = *v->AsBool();
+        }
+        if (const auto* v = args.FindField("panel_mode"); v && v->AsString()) {
+            const std::string mode = *v->AsString();
+            if (mode != "dock" && mode != "float") {
+                out_error = "Invalid log_view panel_mode: " + mode;
+                return false;
+            }
+            panel_mode = mode;
+        }
+        if (const auto* v = args.FindField("status_bar_visible"); v && v->AsBool()) {
+            status_bar_visible = *v->AsBool();
         }
         return true;
     }

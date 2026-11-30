@@ -41,7 +41,131 @@ int ClampInt(int val, int low, int high) {
     return std::max(low, std::min(val, high));
 }
 
+std::string NormalizeTracksGroupBy(const std::string& raw) {
+    if (raw == "data_type" || raw == "none" || raw == "renderer") {
+        return raw;
+    }
+    return "renderer";
+}
+
+SidebarLayoutState ParseSidebarLayout(const JsonValue* obj, int default_width, int min_w, int max_w) {
+    SidebarLayoutState layout;
+    layout.width = ClampInt(default_width, min_w, max_w);
+    if (obj == nullptr || !obj->IsObject()) {
+        return layout;
+    }
+    if (const auto* w = obj->FindField("width"); w && w->AsInt()) {
+        layout.width = ClampInt(static_cast<int>(*w->AsInt()), min_w, max_w);
+    }
+    if (const auto* arr = obj->FindField("panels"); arr && arr->AsArray()) {
+        for (const auto& entry : *arr->AsArray()) {
+            if (entry.AsString() && !entry.AsString()->empty()) {
+                layout.panels.push_back(SidebarPanelSlot{*entry.AsString(), 1.0});
+            } else if (entry.IsObject()) {
+                const auto* id_f = entry.FindField("id");
+                if (id_f == nullptr || !id_f->AsString().has_value() || id_f->AsString()->empty()) {
+                    continue;
+                }
+                double w_val = 1.0;
+                if (const auto* wf = entry.FindField("weight"); wf && wf->AsDouble()) {
+                    w_val = *wf->AsDouble();
+                } else if (const auto* rf = entry.FindField("ratio"); rf && rf->AsDouble()) {
+                    w_val = *rf->AsDouble();
+                }
+                layout.panels.push_back(
+                    SidebarPanelSlot{*id_f->AsString(), SidebarPanelSlot::NormalizeWeight(w_val)});
+            }
+        }
+    }
+    return layout;
+}
+
 }  // namespace
+
+void NormalizeWorkspaceSidebarLayouts(WorkspaceConfig& ws) {
+    ws.left_panel_width = ClampInt(ws.left_panel_width, MIN_LEFT_PANEL_WIDTH, MAX_LEFT_PANEL_WIDTH);
+    ws.right_panel_width =
+        ClampInt(ws.right_panel_width, MIN_RIGHT_PANEL_WIDTH, MAX_RIGHT_PANEL_WIDTH);
+    ws.left_sidebar.width = ws.left_panel_width;
+    ws.right_sidebar.width = ws.right_panel_width;
+
+    // 1. 规范化左侧边栏（固定包含 displays 与 selection，保留既有排序与高度权重）
+    {
+        std::vector<SidebarPanelSlot> normalized;
+        auto has_id = [&normalized](const std::string& id) {
+            return std::any_of(normalized.begin(), normalized.end(), [&](const SidebarPanelSlot& s) {
+                return s.id == id;
+            });
+        };
+        for (const auto& slot : ws.left_sidebar.panels) {
+            if ((slot.id == "displays" || slot.id == "selection") && !has_id(slot.id)) {
+                normalized.push_back(
+                    SidebarPanelSlot{slot.id, SidebarPanelSlot::NormalizeWeight(slot.weight)});
+            }
+        }
+        if (!has_id("displays")) {
+            normalized.push_back(SidebarPanelSlot{"displays", 0.5});
+        }
+        if (!has_id("selection")) {
+            normalized.push_back(SidebarPanelSlot{"selection", 0.5});
+        }
+        ws.left_sidebar.panels = std::move(normalized);
+    }
+
+    // 2. 规范化右侧边栏（details / images / 当前所有 log:<renderer_id> / debug，保留既有顺序与权重）
+    {
+        std::vector<std::string> active_log_ids;
+        for (const auto& r : ws.renderers) {
+            if (r && r->Kind() == RendererKind::LogView && !r->id.empty()) {
+                active_log_ids.push_back("log:" + r->id);
+            }
+        }
+        auto is_valid_right = [&active_log_ids](const std::string& id) {
+            if (id == "details" || id == "images" || id == "debug") {
+                return true;
+            }
+            return std::find(active_log_ids.begin(), active_log_ids.end(), id) !=
+                   active_log_ids.end();
+        };
+
+        std::vector<SidebarPanelSlot> normalized;
+        auto has_id = [&normalized](const std::string& id) {
+            return std::any_of(normalized.begin(), normalized.end(), [&](const SidebarPanelSlot& s) {
+                return s.id == id;
+            });
+        };
+
+        for (const auto& slot : ws.right_sidebar.panels) {
+            if (is_valid_right(slot.id) && !has_id(slot.id)) {
+                normalized.push_back(
+                    SidebarPanelSlot{slot.id, SidebarPanelSlot::NormalizeWeight(slot.weight)});
+            }
+        }
+
+        auto insert_before_debug = [&normalized](const std::string& id, double weight) {
+            auto it = std::find_if(normalized.begin(), normalized.end(), [](const SidebarPanelSlot& s) {
+                return s.id == "debug";
+            });
+            normalized.insert(it, SidebarPanelSlot{id, weight});
+        };
+
+        if (!has_id("details")) {
+            insert_before_debug("details", 1.0);
+        }
+        if (!has_id("images")) {
+            insert_before_debug("images", 1.0);
+        }
+        for (const auto& log_key : active_log_ids) {
+            if (!has_id(log_key)) {
+                insert_before_debug(log_key, 1.0);
+            }
+        }
+        if (!has_id("debug")) {
+            normalized.push_back(SidebarPanelSlot{"debug", 1.0});
+        }
+        ws.right_sidebar.panels = std::move(normalized);
+    }
+}
 
 ConfigStore::ConfigStore(std::filesystem::path root_dir) : root_dir_(std::move(root_dir)) {}
 
@@ -102,17 +226,26 @@ bool ConfigStore::LoadPreferences(AppPreferences& out_prefs) const {
             out_prefs.async_load_mode = load_mode;
         }
     }
+    // 播放速度记忆：优先读取 normal_speed + max_speed_mode，兼容读取旧版 last_speed / last_normal_speed
+    std::string legacy_last_speed;
     if (const auto* v = parsed->FindField("last_speed"); v && v->AsString()) {
-        out_prefs.last_speed = *v->AsString();
+        legacy_last_speed = *v->AsString();
     }
-    if (const auto* v = parsed->FindField("last_normal_speed"); v && v->AsString()) {
-        out_prefs.last_normal_speed = *v->AsString();
-    } else if (out_prefs.last_speed != "MAX" && !out_prefs.last_speed.empty()) {
-        out_prefs.last_normal_speed = out_prefs.last_speed;
+    if (const auto* v = parsed->FindField("normal_speed"); v && v->AsString() &&
+        !v->AsString()->empty() && *v->AsString() != "MAX") {
+        out_prefs.normal_speed = *v->AsString();
+    } else if (const auto* v = parsed->FindField("last_normal_speed"); v && v->AsString() &&
+               !v->AsString()->empty() && *v->AsString() != "MAX") {
+        out_prefs.normal_speed = *v->AsString();
+    } else if (!legacy_last_speed.empty() && legacy_last_speed != "MAX") {
+        out_prefs.normal_speed = legacy_last_speed;
     }
-    if (const auto* v = parsed->FindField("last_log_directory"); v && v->AsString()) {
-        out_prefs.last_log_directory = *v->AsString();
+    if (const auto* v = parsed->FindField("max_speed_mode"); v && v->AsBool()) {
+        out_prefs.max_speed_mode = *v->AsBool();
+    } else if (!legacy_last_speed.empty()) {
+        out_prefs.max_speed_mode = (legacy_last_speed == "MAX");
     }
+
     if (const auto* v = parsed->FindField("last_workspace"); v && v->AsString() &&
         !v->AsString()->empty()) {
         out_prefs.last_workspace = *v->AsString();
@@ -121,12 +254,32 @@ bool ConfigStore::LoadPreferences(AppPreferences& out_prefs) const {
         out_prefs.confirm_unsaved_workspace = *v->AsBool();
     }
 
+    // 历史日志目录：首条即当前选中的日志目录（兼容读取旧版独立的 last_log_directory 并置顶去重）
     out_prefs.recent_log_directories.clear();
     if (const auto* arr = parsed->FindField("recent_log_directories"); arr && arr->AsArray()) {
         for (const auto& item : *arr->AsArray()) {
-            if (item.AsString() && !item.AsString()->empty()) {
-                out_prefs.recent_log_directories.push_back(*item.AsString());
+            if (const auto dir_opt = item.AsString(); dir_opt.has_value() && !dir_opt->empty()) {
+                const std::string& dir = *dir_opt;
+                if (std::find(out_prefs.recent_log_directories.begin(),
+                              out_prefs.recent_log_directories.end(),
+                              dir) == out_prefs.recent_log_directories.end()) {
+                    out_prefs.recent_log_directories.push_back(dir);
+                }
             }
+        }
+    }
+    if (const auto* v = parsed->FindField("last_log_directory");
+        v && v->AsString() && !v->AsString()->empty()) {
+        const std::string legacy_dir = *v->AsString();
+        if (out_prefs.recent_log_directories.empty() ||
+            out_prefs.recent_log_directories.front() != legacy_dir) {
+            out_prefs.recent_log_directories.erase(
+                std::remove(out_prefs.recent_log_directories.begin(),
+                            out_prefs.recent_log_directories.end(),
+                            legacy_dir),
+                out_prefs.recent_log_directories.end());
+            out_prefs.recent_log_directories.insert(out_prefs.recent_log_directories.begin(),
+                                                    legacy_dir);
         }
     }
 
@@ -142,15 +295,16 @@ bool ConfigStore::SavePreferences(const AppPreferences& prefs) const {
     root.SetField("theme", ThemeModeToString(prefs.theme));
     root.SetField("icon_style", IconStyleToString(prefs.icon_style));
     root.SetField("async_load_mode", AsyncLoadModeToString(prefs.async_load_mode));
-    root.SetField("last_speed", prefs.last_speed);
-    root.SetField("last_normal_speed", prefs.last_normal_speed);
-    root.SetField("last_log_directory", prefs.last_log_directory);
-    root.SetField("last_workspace", prefs.last_workspace);
     root.SetField("confirm_unsaved_workspace", prefs.confirm_unsaved_workspace);
+    root.SetField("last_workspace", prefs.last_workspace);
+    root.SetField("normal_speed", prefs.normal_speed.empty() ? "1x" : prefs.normal_speed);
+    root.SetField("max_speed_mode", prefs.max_speed_mode);
 
     JsonValue recent = JsonValue::MakeArray();
     for (const auto& dir : prefs.recent_log_directories) {
-        recent.PushBack(dir);
+        if (!dir.empty()) {
+            recent.PushBack(dir);
+        }
     }
     root.SetField("recent_log_directories", std::move(recent));
 
@@ -261,41 +415,119 @@ bool ConfigStore::LoadWorkspace(const std::string& name, WorkspaceConfig& out_ws
     if (const auto* v = parsed->FindField("selection_panel_visible"); v && v->AsBool()) {
         out_ws.selection_panel_visible = *v->AsBool();
     }
+    if (const auto* v = parsed->FindField("tracks_window_open"); v && v->AsBool()) {
+        out_ws.tracks_window_open = *v->AsBool();
+    }
+    if (const auto* v = parsed->FindField("tracks_group_by"); v && v->AsString()) {
+        out_ws.tracks_group_by = NormalizeTracksGroupBy(*v->AsString());
+    }
+    if (const auto* v = parsed->FindField("details_decay_ms"); v && v->AsInt()) {
+        out_ws.details_decay_ms = std::max<int64_t>(
+            0, std::min<int64_t>(*v->AsInt(), RendererConfig::MAX_DECAY_MS));
+    }
+    if (const auto* v = parsed->FindField("images_decay_ms"); v && v->AsInt()) {
+        out_ws.images_decay_ms = std::max<int64_t>(
+            0, std::min<int64_t>(*v->AsInt(), RendererConfig::MAX_DECAY_MS));
+    }
+
+    if (const auto* sel_opts = parsed->FindField("selection_options");
+        sel_opts && sel_opts->IsObject()) {
+        if (const auto* v = sel_opts->FindField("granularity"); v && v->AsString()) {
+            TryParseSelectionGranularity(*v->AsString(), out_ws.selection_options.granularity);
+        }
+        if (const auto* v = sel_opts->FindField("containment"); v && v->AsString()) {
+            TryParseSelectionContainment(*v->AsString(), out_ws.selection_options.containment);
+        }
+        if (const auto* v = sel_opts->FindField("occlusion"); v && v->AsString()) {
+            TryParseSelectionOcclusion(*v->AsString(), out_ws.selection_options.occlusion);
+        }
+        if (const auto* v = sel_opts->FindField("highlight_style"); v && v->AsString()) {
+            TryParseSelectionHighlightStyle(*v->AsString(), out_ws.selection_options.highlight_style);
+        }
+    }
+
+    if (const auto* panels = parsed->FindField("panels"); panels && panels->IsObject()) {
+        if (const auto* p = panels->FindField("displays"); p && p->IsObject()) {
+            out_ws.displays_panel = PanelWindowState::FromJson(*p);
+        }
+        if (const auto* p = panels->FindField("selection"); p && p->IsObject()) {
+            out_ws.selection_panel = PanelWindowState::FromJson(*p);
+        }
+        if (const auto* p = panels->FindField("details"); p && p->IsObject()) {
+            out_ws.details_panel = PanelWindowState::FromJson(*p);
+        }
+        if (const auto* p = panels->FindField("images"); p && p->IsObject()) {
+            out_ws.images_panel = PanelWindowState::FromJson(*p);
+        }
+        if (const auto* p = panels->FindField("debug"); p && p->IsObject()) {
+            out_ws.debug_panel = PanelWindowState::FromJson(*p);
+        }
+    }
+
+    if (const auto* sidebars = parsed->FindField("sidebars"); sidebars && sidebars->IsObject()) {
+        if (const auto* left_sb = sidebars->FindField("left"); left_sb && left_sb->IsObject()) {
+            out_ws.left_sidebar = ParseSidebarLayout(
+                left_sb, out_ws.left_panel_width, MIN_LEFT_PANEL_WIDTH, MAX_LEFT_PANEL_WIDTH);
+            out_ws.left_panel_width = out_ws.left_sidebar.width;
+        }
+        if (const auto* right_sb = sidebars->FindField("right"); right_sb && right_sb->IsObject()) {
+            out_ws.right_sidebar = ParseSidebarLayout(
+                right_sb, out_ws.right_panel_width, MIN_RIGHT_PANEL_WIDTH, MAX_RIGHT_PANEL_WIDTH);
+            out_ws.right_panel_width = out_ws.right_sidebar.width;
+        }
+    }
 
     out_ws.renderers.clear();
     if (const auto* arr = parsed->FindField("renderers"); arr && arr->AsArray()) {
         for (const auto& item : *arr->AsArray()) {
             if (RendererConfigPtr cfg = DeserializeRendererConfig(item)) {
-                // Logs 窗口内的过滤与显示开关不从 layout.json 恢复，始终使用运行期默认值
-                if (auto* log_cfg = dynamic_cast<LogViewRendererConfig*>(cfg.get())) {
-                    log_cfg->tag_filter = "All";
-                    log_cfg->rainbow_colors = true;
-                    log_cfg->show_tag = true;
-                    log_cfg->follow = true;
-                }
                 out_ws.renderers.push_back(std::move(cfg));
             }
         }
     }
 
+    NormalizeWorkspaceSidebarLayouts(out_ws);
     return true;
 }
 
 JsonValue ConfigStore::SerializeWorkspace(const WorkspaceConfig& ws) {
+    WorkspaceConfig normalized = ws;
+    normalized.default_camera.view_mode = CameraViewMode::Perspective;
+    normalized.tracks_group_by = NormalizeTracksGroupBy(normalized.tracks_group_by);
+    NormalizeWorkspaceSidebarLayouts(normalized);
+
     JsonValue root = JsonValue::MakeObject();
-    root.SetField("name", ws.name);
-    root.SetField("coord_frame", CoordFrameToString(ws.coord_frame));
-    root.SetField("camera", ws.default_camera.ToJson());
-    root.SetField("camera_expanded", ws.camera_expanded);
-    root.SetField("left_panel_visible", ws.left_panel_visible);
-    root.SetField("left_panel_width", ws.left_panel_width);
-    root.SetField("right_panel_width", ws.right_panel_width);
-    root.SetField("status_bar_visible", ws.status_bar_visible);
-    root.SetField("debug_panel_visible", ws.debug_panel_visible);
-    root.SetField("selection_panel_visible", ws.selection_panel_visible);
+    root.SetField("name", normalized.name);
+    root.SetField("coord_frame", CoordFrameToString(normalized.coord_frame));
+    root.SetField("camera", normalized.default_camera.ToJson());
+    root.SetField("camera_expanded", normalized.camera_expanded);
+    root.SetField("left_panel_visible", normalized.left_panel_visible);
+    root.SetField("left_panel_width", normalized.left_panel_width);
+    root.SetField("right_panel_width", normalized.right_panel_width);
+    root.SetField("status_bar_visible", normalized.status_bar_visible);
+    root.SetField("debug_panel_visible", normalized.debug_panel_visible);
+    root.SetField("selection_panel_visible", normalized.selection_panel_visible);
+    root.SetField("tracks_window_open", normalized.tracks_window_open);
+    root.SetField("tracks_group_by", normalized.tracks_group_by);
+    root.SetField("details_decay_ms", normalized.details_decay_ms);
+    root.SetField("images_decay_ms", normalized.images_decay_ms);
+    root.SetField("selection_options", normalized.selection_options.ToJson());
+
+    JsonValue panels_obj = JsonValue::MakeObject();
+    panels_obj.SetField("displays", normalized.displays_panel.ToJson());
+    panels_obj.SetField("selection", normalized.selection_panel.ToJson());
+    panels_obj.SetField("details", normalized.details_panel.ToJson());
+    panels_obj.SetField("images", normalized.images_panel.ToJson());
+    panels_obj.SetField("debug", normalized.debug_panel.ToJson());
+    root.SetField("panels", std::move(panels_obj));
+
+    JsonValue sidebars_obj = JsonValue::MakeObject();
+    sidebars_obj.SetField("left", normalized.left_sidebar.ToJson());
+    sidebars_obj.SetField("right", normalized.right_sidebar.ToJson());
+    root.SetField("sidebars", std::move(sidebars_obj));
 
     JsonValue arr = JsonValue::MakeArray();
-    for (const auto& r : ws.renderers) {
+    for (const auto& r : normalized.renderers) {
         if (r) {
             arr.PushBack(r->ToLayoutJson());
         }
@@ -415,6 +647,7 @@ WorkspaceConfig ConfigStore::CreateDefaultWorkspaceConfig() {
     log_view->topic = "/input/system/log";
     ws.renderers.push_back(std::move(log_view));
 
+    NormalizeWorkspaceSidebarLayouts(ws);
     return ws;
 }
 
@@ -518,6 +751,7 @@ WorkspaceConfig ConfigStore::CreateDefaultWorkspaceConfigFor(const std::string& 
     perceptor_log->topic = "/input/perceptor/log";
     ws.renderers.push_back(std::move(perceptor_log));
 
+    NormalizeWorkspaceSidebarLayouts(ws);
     return ws;
 }
 

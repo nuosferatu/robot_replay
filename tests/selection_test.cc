@@ -469,6 +469,23 @@ bool TestControllerPlaybackGatingFrozenGhostAndAiApi() {
                     "returning to Play mode must keep playback paused and Selection Panel open")) {
             return false;
         }
+
+        // 再次进入选择模式后关闭 Selection 窗口：视口必须自动切回 Play 模式
+        active_args.SetField("active", true);
+        if (!Expect(controller.ExecuteCommand("selection.set_tool_active", active_args).ok &&
+                        controller.GetState().selection.tool_active &&
+                        controller.GetState().selection_panel_visible,
+                    "re-entering Select mode must activate tool and keep panel visible")) {
+            return false;
+        }
+        JsonValue hide_panel = JsonValue::MakeObject();
+        hide_panel.SetField("visible", false);
+        if (!Expect(controller.ExecuteCommand("ui.set_selection_panel_visible", hide_panel).ok &&
+                        !controller.GetState().selection_panel_visible &&
+                        !controller.GetState().selection.tool_active,
+                    "closing Selection Panel while in Select mode must switch viewport back to Play mode")) {
+            return false;
+        }
     }
 
     // 3. 重新进入选择模式、修改选项、执行全屏框选并通过 selection.state 探针验证
@@ -637,6 +654,421 @@ bool TestSyncPoseRemainsBoundDuringDecayInBoxSelection() {
     return true;
 }
 
+bool TestPathSelectionWaypointsAndSegments() {
+    WorldSnapshot snap;
+    snap.valid = true;
+    snap.timestamp_ms = 5000;
+
+    auto path_payload = std::make_shared<PathPayload>();
+    SinglePath sp0;
+    sp0.points = {
+        {0.0, 0.0, 0.0, 1.0, 0.0, 0.0},
+        {4.0, 0.0, 0.0, 0.0, 1.0, 0.0},
+        {4.0, 4.0, 0.0, 0.0, 1.0, 0.0}
+    };
+    SinglePath sp1;
+    sp1.points = {
+        {-3.0, -2.0, 0.0, 0.0, 0.0, 0.0},
+        {-1.0, -2.0, 0.0, 0.0, 0.0, 0.0}
+    };
+    path_payload->paths = {sp0, sp1};
+
+    TopicSlice path_slice;
+    path_slice.topic = "/plan/path";
+    path_slice.data_type = DataType::Path;
+    path_slice.matched_ts_ms = 5000;
+    path_slice.records_at_ts.push_back({"/plan/path", DataType::Path, 5000, 5000, path_payload});
+    snap.topics[{DataType::Path, "/plan/path"}] = path_slice;
+
+    auto path_cfg = std::make_shared<PathRendererConfig>();
+    path_cfg->id = "renderer_path";
+    path_cfg->name = "Global Path";
+    path_cfg->topic = "/plan/path";
+    path_cfg->line_width = 0.08f;
+    path_cfg->show_orientation = false;
+    std::vector<RendererConfigPtr> renderers = {path_cfg};
+
+    CameraState cam;
+    cam.view_mode = CameraViewMode::TopOrtho;
+    cam.yaw_deg = 0.0;
+    cam.distance = 16.0;
+    cam.target_x = 1.0;
+    cam.target_y = 1.0;
+    cam.target_z = 0.0;
+
+    ScreenSelectionBox full_box;
+    full_box.use_ndc = true;
+    full_box.x0 = -1.0;
+    full_box.y0 = -1.0;
+    full_box.x1 = 1.0;
+    full_box.y1 = 1.0;
+    full_box.viewport_width = 1000.0;
+    full_box.viewport_height = 800.0;
+
+    // 1. Object 粒度：返回 1 个完整 PathObject
+    SelectionOptions obj_opts;
+    obj_opts.granularity = SelectionGranularity::Object;
+    obj_opts.containment = SelectionContainment::Intersect;
+    obj_opts.occlusion = SelectionOcclusion::PassThrough;
+    const auto obj_res = ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, full_box, obj_opts);
+    if (!Expect(obj_res.total_matched_count == 1 && obj_res.items.size() == 1 &&
+                    obj_res.items[0].id.entity_kind == PickableEntityKind::PathObject &&
+                    obj_res.items[0].id.renderer_kind == RendererKind::Path,
+                "Path object-level full box must select 1 PathObject")) {
+        return false;
+    }
+
+    // 2. Element 粒度全选：5 个路径航点 (PathPoint) + 3 条折线段 (PathSegment) = 8 个元素
+    SelectionOptions elem_opts = obj_opts;
+    elem_opts.granularity = SelectionGranularity::Element;
+    const auto elem_res = ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, full_box, elem_opts);
+    int pt_count = 0;
+    int seg_count = 0;
+    for (const auto& item : elem_res.items) {
+        if (item.id.entity_kind == PickableEntityKind::PathPoint) {
+            ++pt_count;
+        } else if (item.id.entity_kind == PickableEntityKind::PathSegment) {
+            ++seg_count;
+        }
+    }
+    if (!Expect(elem_res.total_matched_count == 8 && pt_count == 5 && seg_count == 3,
+                "Path element-level full box must select 5 PathPoints and 3 PathSegments")) {
+        return false;
+    }
+
+    // 3. 仅框选第一条折线段中点 (2.0, 0.0, 0.0)：应只命中 PathSegment，不命中任何 PathPoint
+    const CoreMat4f vp = ComputeCoreViewProjectionMatrix(cam, 1000.0f, 800.0f);
+    double mid_nx = 0.0;
+    double mid_ny = 0.0;
+    if (!Expect(ProjectToNdc(vp, {2.0f, 0.0f, 0.0f}, mid_nx, mid_ny), "Project path segment midpoint")) {
+        return false;
+    }
+    ScreenSelectionBox mid_box;
+    mid_box.use_ndc = true;
+    mid_box.x0 = mid_nx - 0.03;
+    mid_box.x1 = mid_nx + 0.03;
+    mid_box.y0 = mid_ny - 0.03;
+    mid_box.y1 = mid_ny + 0.03;
+    mid_box.viewport_width = 1000.0;
+    mid_box.viewport_height = 800.0;
+
+    const auto mid_res = ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, mid_box, elem_opts);
+    if (!Expect(mid_res.items.size() == 1 &&
+                    mid_res.items[0].id.entity_kind == PickableEntityKind::PathSegment &&
+                    mid_res.items[0].id.element_index == 0,
+                "Tight box over segment midpoint must select only PathSegment #0")) {
+        return false;
+    }
+
+    // 4. 在 Contain 模式下仅框选单个航点 (4.0, 4.0, 0.0)：应只命中该 PathPoint，不命中相邻折线段
+    double wp_nx = 0.0;
+    double wp_ny = 0.0;
+    if (!Expect(ProjectToNdc(vp, {4.0f, 4.0f, 0.0f}, wp_nx, wp_ny), "Project path waypoint")) {
+        return false;
+    }
+    ScreenSelectionBox wp_box;
+    wp_box.use_ndc = true;
+    wp_box.x0 = wp_nx - 0.03;
+    wp_box.x1 = wp_nx + 0.03;
+    wp_box.y0 = wp_ny - 0.03;
+    wp_box.y1 = wp_ny + 0.03;
+    wp_box.viewport_width = 1000.0;
+    wp_box.viewport_height = 800.0;
+
+    SelectionOptions contain_opts = elem_opts;
+    contain_opts.containment = SelectionContainment::Contain;
+    const auto wp_res = ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, wp_box, contain_opts);
+    if (!Expect(wp_res.items.size() == 1 &&
+                    wp_res.items[0].id.entity_kind == PickableEntityKind::PathPoint &&
+                    wp_res.items[0].id.element_index == 2,
+                "Contain box around waypoint (4,4,0) must select only PathPoint #2 without adjacent segment")) {
+        return false;
+    }
+
+    // 5. VisibleOnly 模式下粗路径管段不应误遮挡自身航点
+    SelectionOptions vis_opts = contain_opts;
+    vis_opts.occlusion = SelectionOcclusion::VisibleOnly;
+    path_cfg->line_width = 0.24f;
+    const auto vis_wp_res = ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, wp_box, vis_opts);
+    if (!Expect(vis_wp_res.items.size() == 1 &&
+                    vis_wp_res.items[0].id.entity_kind == PickableEntityKind::PathPoint,
+                "VisibleOnly mode must not allow thick Path tube to self-occlude its own PathPoint")) {
+        return false;
+    }
+
+    // 6. 开启 show_orientation 后，仅框选航点朝向箭头尖端也应命中对应 PathPoint
+    path_cfg->line_width = 0.04f;
+    path_cfg->show_orientation = true;
+    path_cfg->arrow_length = 1.0f;
+    double tip_nx = 0.0;
+    double tip_ny = 0.0;
+    // 航点 #2 在 (4,4,0)，方向 (0,1,0)，箭头尖端位于 (4,5,0)
+    if (!Expect(ProjectToNdc(vp, {4.0f, 4.9f, 0.0f}, tip_nx, tip_ny), "Project path orientation arrow tip")) {
+        return false;
+    }
+    ScreenSelectionBox tip_box;
+    tip_box.use_ndc = true;
+    tip_box.x0 = tip_nx - 0.03;
+    tip_box.x1 = tip_nx + 0.03;
+    tip_box.y0 = tip_ny - 0.03;
+    tip_box.y1 = tip_ny + 0.03;
+    tip_box.viewport_width = 1000.0;
+    tip_box.viewport_height = 800.0;
+
+    const auto orient_res = ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, tip_box, elem_opts);
+    if (!Expect(orient_res.items.size() == 1 &&
+                    orient_res.items[0].id.entity_kind == PickableEntityKind::PathPoint &&
+                    orient_res.items[0].id.element_index == 2,
+                "Box over Path orientation arrow tip must select corresponding PathPoint #2")) {
+        return false;
+    }
+
+    return true;
+}
+
+bool TestMarkerArrayAll15PrimitivesSelection() {
+    WorldSnapshot snap;
+    snap.valid = true;
+    snap.timestamp_ms = 6000;
+
+    // 将 15 种 2D/3D Marker 按 5x3 网格（间距 4m）互不重叠摆放，逐一验证全选与单独精确拾取
+    auto payload = std::make_shared<MarkerArrayPayload>();
+    struct MarkerProbe {
+        PickableEntityKind kind;
+        PickVec3f probe_pt;
+        const char* name;
+    };
+    std::vector<MarkerProbe> probes;
+
+    // Row 0 (y = -4): 5 个 2D 图元
+    payload->markers.push_back(MarkerRect2D{-8.0, -4.0, 1.2, 0.8, 0.25});
+    probes.push_back({PickableEntityKind::MarkerRect2D, {-8.0f, -4.0f, 0.008f}, "MarkerRect2D"});
+
+    payload->markers.push_back(MarkerCircle2D{-4.0, -4.0, 0.6});
+    probes.push_back({PickableEntityKind::MarkerCircle2D, {-4.0f, -4.0f, 0.008f}, "MarkerCircle2D"});
+
+    payload->markers.push_back(MarkerLine2D{-0.6, -4.0, 0.6, -4.0});
+    probes.push_back({PickableEntityKind::MarkerLine2D, {0.0f, -4.0f, 0.010f}, "MarkerLine2D"});
+
+    payload->markers.push_back(MarkerArrow2D{3.4, -4.0, 4.6, -4.0});
+    probes.push_back({PickableEntityKind::MarkerArrow2D, {4.0f, -4.0f, 0.011f}, "MarkerArrow2D"});
+
+    payload->markers.push_back(MarkerText2D{7.5, -4.2, 0.5, 0.0, "TXT2D"});
+    probes.push_back({PickableEntityKind::MarkerText2D, {8.0f, -4.0f, 0.012f}, "MarkerText2D"});
+
+    // Row 1 (y = 0): 剩余 2 个 2D 图元 + 前 3 个 3D 图元
+    payload->markers.push_back(MarkerTriangle2D{-8.5, -0.5, -7.5, -0.5, -8.0, 0.6});
+    probes.push_back({PickableEntityKind::MarkerTriangle2D, {-8.0f, 0.0f, 0.008f}, "MarkerTriangle2D"});
+
+    MarkerPolygon2D poly2d;
+    poly2d.vertices = {{-4.6, -0.5}, {-3.4, -0.5}, {-3.2, 0.3}, {-4.0, 0.7}, {-4.7, 0.2}};
+    payload->markers.push_back(poly2d);
+    probes.push_back({PickableEntityKind::MarkerPolygon2D, {-4.0f, 0.0f, 0.008f}, "MarkerPolygon2D"});
+
+    payload->markers.push_back(MarkerSphere3D{0.0, 0.0, 0.6, 0.5});
+    probes.push_back({PickableEntityKind::MarkerSphere3D, {0.0f, 0.0f, 0.6f}, "MarkerSphere3D"});
+
+    payload->markers.push_back(MarkerCube3D{4.0, 0.0, 0.6, 1.0, 1.0, 1.0, 0.1, 0.2, 0.3});
+    probes.push_back({PickableEntityKind::MarkerCube3D, {4.0f, 0.0f, 0.6f}, "MarkerCube3D"});
+
+    payload->markers.push_back(MarkerCone3D{8.0, 0.0, 0.0, 8.0, 0.0, 1.2, 0.5});
+    probes.push_back({PickableEntityKind::MarkerCone3D, {8.0f, 0.0f, 0.4f}, "MarkerCone3D"});
+
+    // Row 2 (y = 4): 剩余 5 个 3D 图元
+    payload->markers.push_back(MarkerCylinder3D{-8.0, 4.0, 0.0, -8.0, 4.0, 1.2, 0.45});
+    probes.push_back({PickableEntityKind::MarkerCylinder3D, {-8.0f, 4.0f, 0.6f}, "MarkerCylinder3D"});
+
+    payload->markers.push_back(MarkerLine3D{-4.6, 4.0, 0.5, -3.4, 4.0, 0.9});
+    probes.push_back({PickableEntityKind::MarkerLine3D, {-4.0f, 4.0f, 0.7f}, "MarkerLine3D"});
+
+    payload->markers.push_back(MarkerArrow3D{-0.6, 4.0, 0.5, 0.6, 4.0, 0.9});
+    probes.push_back({PickableEntityKind::MarkerArrow3D, {0.0f, 4.0f, 0.7f}, "MarkerArrow3D"});
+
+    payload->markers.push_back(MarkerText3D{3.5, 3.8, 0.6, 0.5, "TXT3D"});
+    probes.push_back({PickableEntityKind::MarkerText3D, {4.0f, 4.0f, 0.6f}, "MarkerText3D"});
+
+    MarkerPolygon3D poly3d;
+    poly3d.vertices = {
+        {7.4, 3.5, 0.4}, {8.6, 3.5, 0.5}, {8.5, 4.6, 0.8}, {7.5, 4.5, 0.7}
+    };
+    payload->markers.push_back(poly3d);
+    probes.push_back({PickableEntityKind::MarkerPolygon3D, {8.0f, 4.0f, 0.6f}, "MarkerPolygon3D"});
+
+    TopicSlice slice;
+    slice.topic = "/markers/all";
+    slice.data_type = DataType::MarkerArray;
+    slice.matched_ts_ms = 6000;
+    slice.records_at_ts.push_back({"/markers/all", DataType::MarkerArray, 6000, 6000, payload});
+    snap.topics[{DataType::MarkerArray, "/markers/all"}] = slice;
+
+    auto marker_cfg = std::make_shared<MarkerArrayRendererConfig>();
+    marker_cfg->id = "renderer_markers";
+    marker_cfg->name = "Debug Markers";
+    marker_cfg->topic = "/markers/all";
+    marker_cfg->alpha = 0.85f;
+    marker_cfg->line_width = 0.06f;
+    std::vector<RendererConfigPtr> renderers = {marker_cfg};
+
+    CameraState cam;
+    cam.view_mode = CameraViewMode::TopOrtho;
+    cam.yaw_deg = 0.0;
+    cam.distance = 26.0;
+    cam.target_x = 0.0;
+    cam.target_y = 0.0;
+    cam.target_z = 0.0;
+
+    ScreenSelectionBox full_box;
+    full_box.use_ndc = true;
+    full_box.x0 = -1.0;
+    full_box.y0 = -1.0;
+    full_box.x1 = 1.0;
+    full_box.y1 = 1.0;
+    full_box.viewport_width = 1200.0;
+    full_box.viewport_height = 900.0;
+
+    const CoreMat4f vp = ComputeCoreViewProjectionMatrix(cam, 1200.0f, 900.0f);
+
+    for (const std::string& mode : {std::string("fill"), std::string("wireframe")}) {
+        marker_cfg->render_mode = mode;
+
+        // 1. Object 粒度：合并为 1 个 MarkerArrayObject
+        SelectionOptions obj_opts;
+        obj_opts.granularity = SelectionGranularity::Object;
+        obj_opts.containment = SelectionContainment::Intersect;
+        obj_opts.occlusion = SelectionOcclusion::PassThrough;
+        const auto obj_res =
+            ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, full_box, obj_opts);
+        if (!Expect(obj_res.total_matched_count == 1 && obj_res.items.size() == 1 &&
+                        obj_res.items[0].id.entity_kind == PickableEntityKind::MarkerArrayObject,
+                    "MarkerArray object-level (" + mode + ") must select 1 MarkerArrayObject")) {
+            return false;
+        }
+
+        // 2. Element 粒度全选：精确命中 15 个不同图元
+        SelectionOptions elem_opts = obj_opts;
+        elem_opts.granularity = SelectionGranularity::Element;
+        const auto elem_res =
+            ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, full_box, elem_opts);
+        if (!Expect(elem_res.total_matched_count == 15 && elem_res.items.size() == 15,
+                    "MarkerArray element-level (" + mode + ") full box must select all 15 markers")) {
+            return false;
+        }
+
+        // 3. 逐个用紧凑选框单独选择 15 个 Marker，确认互相隔离且 entity_kind / element_index 精确匹配
+        for (size_t i = 0; i < probes.size(); ++i) {
+            double nx = 0.0;
+            double ny = 0.0;
+            if (!Expect(ProjectToNdc(vp, probes[i].probe_pt, nx, ny),
+                        std::string("Project probe ") + probes[i].name)) {
+                return false;
+            }
+            ScreenSelectionBox tight;
+            tight.use_ndc = true;
+            tight.x0 = nx - 0.06;
+            tight.x1 = nx + 0.06;
+            tight.y0 = ny - 0.06;
+            tight.y1 = ny + 0.06;
+            tight.viewport_width = 1200.0;
+            tight.viewport_height = 900.0;
+
+            const auto single_res =
+                ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, tight, elem_opts);
+            if (!Expect(single_res.items.size() == 1 &&
+                            single_res.items[0].id.entity_kind == probes[i].kind &&
+                            single_res.items[0].id.element_index == static_cast<int64_t>(i),
+                        std::string("Tight box (") + mode + ") must uniquely select " +
+                            probes[i].name + " #" + std::to_string(i))) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+bool TestMarkerArrayAndPathOcclusionAndSyncPose() {
+    TimelineStore store;
+
+    // 同步位姿：平移到 (10, 0, 0)
+    auto pose = std::make_shared<Pose3DPayload>(Pose3DPayload::FromPositionYaw(10.0, 0.0, 0.0, 0.0));
+    store.AppendRecord({"/pose", DataType::Pose3D, 1000, 1000, pose});
+
+    // 前景大立方体（x=0, y=0, z=2.0，遮挡下方 z=0 的目标）与背景小球（x=0, y=0, z=0.0）
+    auto front_markers = std::make_shared<MarkerArrayPayload>();
+    front_markers->markers.push_back(MarkerCube3D{0.0, 0.0, 2.0, 2.0, 2.0, 0.5, 0.0, 0.0, 0.0});
+    store.AppendRecord({"/front", DataType::MarkerArray, 1000, 1000, front_markers});
+
+    auto back_path = std::make_shared<PathPayload>();
+    SinglePath sp;
+    sp.points = {
+        {-0.3, 0.0, 0.0, 0.0, 0.0, 0.0},
+        {0.3, 0.0, 0.0, 0.0, 0.0, 0.0}
+    };
+    back_path->paths.push_back(sp);
+    store.AppendRecord({"/back_path", DataType::Path, 1000, 1000, back_path});
+
+    const WorldSnapshot snap = store.BuildSnapshot(1000);
+
+    auto front_cfg = std::make_shared<MarkerArrayRendererConfig>();
+    front_cfg->id = "r_front";
+    front_cfg->name = "Front Cube";
+    front_cfg->topic = "/front";
+    front_cfg->render_mode = "fill";
+    front_cfg->alpha = 1.0f;
+    front_cfg->sync_pose_type = "pose_3d";
+    front_cfg->sync_pose_topic = "/pose";
+
+    auto back_cfg = std::make_shared<PathRendererConfig>();
+    back_cfg->id = "r_back";
+    back_cfg->name = "Back Path";
+    back_cfg->topic = "/back_path";
+    back_cfg->sync_pose_type = "pose_3d";
+    back_cfg->sync_pose_topic = "/pose";
+
+    std::vector<RendererConfigPtr> renderers = {front_cfg, back_cfg};
+
+    CameraState cam;
+    cam.view_mode = CameraViewMode::TopOrtho;
+    cam.yaw_deg = 0.0;
+    cam.distance = 10.0;
+    cam.target_x = 10.0;
+    cam.target_y = 0.0;
+    cam.target_z = 0.0;
+
+    ScreenSelectionBox box;
+    box.use_ndc = true;
+    box.x0 = -0.4;
+    box.x1 = 0.4;
+    box.y0 = -0.4;
+    box.y1 = 0.4;
+    box.viewport_width = 800.0;
+    box.viewport_height = 800.0;
+
+    // 1. 不透明前景立方体 (alpha=1.0) 在 VisibleOnly 下应遮挡后方同步到 x=10 的路径
+    SelectionOptions vis_opts;
+    vis_opts.granularity = SelectionGranularity::Element;
+    vis_opts.containment = SelectionContainment::Intersect;
+    vis_opts.occlusion = SelectionOcclusion::VisibleOnly;
+
+    const auto opaque_res = ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, box, vis_opts);
+    if (!Expect(opaque_res.items.size() == 1 &&
+                    opaque_res.items[0].id.entity_kind == PickableEntityKind::MarkerCube3D,
+                "Opaque MarkerCube3D (alpha=1.0) synced at x=10 must occlude Back Path beneath it")) {
+        return false;
+    }
+
+    // 2. 半透明前景立方体 (alpha=0.5) 不写入深度缓冲，VisibleOnly 下可同时选中后方路径（1 立方体 + 2 航点 + 1 折线段 = 4）
+    front_cfg->alpha = 0.5f;
+    const auto translucent_res =
+        ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, box, vis_opts);
+    if (!Expect(translucent_res.items.size() == 4,
+                "Translucent MarkerCube3D (alpha=0.5) must not occlude Back Path beneath it")) {
+        return false;
+    }
+
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -653,6 +1085,15 @@ int main() {
         return 1;
     }
     if (!TestSyncPoseRemainsBoundDuringDecayInBoxSelection()) {
+        return 1;
+    }
+    if (!TestPathSelectionWaypointsAndSegments()) {
+        return 1;
+    }
+    if (!TestMarkerArrayAll15PrimitivesSelection()) {
+        return 1;
+    }
+    if (!TestMarkerArrayAndPathOcclusionAndSyncPose()) {
         return 1;
     }
 

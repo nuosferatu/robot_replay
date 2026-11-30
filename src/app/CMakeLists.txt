@@ -64,6 +64,11 @@ target_include_directories(robot_replay_app
         ${CMAKE_CURRENT_SOURCE_DIR}/..
 )
 
+target_compile_definitions(robot_replay_app
+    PRIVATE
+        ROBOT_REPLAY_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+
 target_link_libraries(robot_replay_app
     PRIVATE
         robot_replay_core

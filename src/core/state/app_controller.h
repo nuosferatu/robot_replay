@@ -27,6 +27,7 @@ public:
                            std::filesystem::path config_dir = {});
 
     const AppState& GetState() const { return state_; }
+    const std::filesystem::path& ConfigDir() const { return config_store_.RootDir(); }
 
     PlaybackController& Playback() { return playback_; }
     const PlaybackController& Playback() const { return playback_; }
@@ -70,6 +71,7 @@ private:
     void PersistActiveWorkspaceParams() const;
     void CaptureSavedWorkspaceBaseline();
     void RefreshWorkspaceModifiedFlag();
+    void NormalizeStateSidebars();
     std::string MakeUniqueRendererName(const std::string& base_name) const;
     void TouchRecentDirectory(const std::string& path);
 

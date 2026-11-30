@@ -113,34 +113,31 @@ Item {
                         }
                     }
 
-                    Row {
+                    AppRadioGroup {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Math.max(83, parent.width - parent.labelColWidth)
+                        equalWidth: true
                         spacing: parent.segGap
-
-                        AppButton {
-                            objectName: "selectionGranularityObjectBtn"
-                            width: parent.parent.btnWidth
-                            implicitWidth: parent.parent.btnWidth
-                            horizontalPadding: 4
-                            text: "Object"
-                            active: AppViewModel.selectionGranularity === "object"
-                            tooltipText: TooltipBus.text("selection.granularity_object")
-                            statusHint: TooltipBus.text("status.selection_granularity_object")
-                            onClicked: AppViewModel.setSelectionGranularity("object")
-                        }
-
-                        AppButton {
-                            objectName: "selectionGranularityElementBtn"
-                            width: parent.parent.btnWidth
-                            implicitWidth: parent.parent.btnWidth
-                            horizontalPadding: 4
-                            text: "Element"
-                            active: AppViewModel.selectionGranularity === "element"
-                            tooltipText: TooltipBus.text("selection.granularity_element")
-                            statusHint: TooltipBus.text("status.selection_granularity_element")
-                            onClicked: AppViewModel.setSelectionGranularity("element")
-                        }
+                        horizontalPadding: 4
+                        currentValue: AppViewModel.selectionGranularity
+                        options: [
+                            {
+                                value: "object",
+                                label: "Object",
+                                objectName: "selectionGranularityObjectBtn",
+                                tooltip: TooltipBus.text("selection.granularity_object"),
+                                statusHint: TooltipBus.text("status.selection_granularity_object")
+                            },
+                            {
+                                value: "element",
+                                label: "Element",
+                                objectName: "selectionGranularityElementBtn",
+                                tooltip: TooltipBus.text("selection.granularity_element"),
+                                statusHint: TooltipBus.text("status.selection_granularity_element")
+                            }
+                        ]
+                        onSelected: function(val) { AppViewModel.setSelectionGranularity(val) }
                     }
                 }
 
@@ -167,34 +164,31 @@ Item {
                         }
                     }
 
-                    Row {
+                    AppRadioGroup {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Math.max(83, parent.width - parent.labelColWidth)
+                        equalWidth: true
                         spacing: parent.segGap
-
-                        AppButton {
-                            objectName: "selectionContainmentIntersectBtn"
-                            width: parent.parent.btnWidth
-                            implicitWidth: parent.parent.btnWidth
-                            horizontalPadding: 4
-                            text: "Intersect"
-                            active: AppViewModel.selectionContainment === "intersect"
-                            tooltipText: TooltipBus.text("selection.containment_intersect")
-                            statusHint: TooltipBus.text("status.selection_containment_intersect")
-                            onClicked: AppViewModel.setSelectionContainment("intersect")
-                        }
-
-                        AppButton {
-                            objectName: "selectionContainmentContainBtn"
-                            width: parent.parent.btnWidth
-                            implicitWidth: parent.parent.btnWidth
-                            horizontalPadding: 4
-                            text: "Contain"
-                            active: AppViewModel.selectionContainment === "contain"
-                            tooltipText: TooltipBus.text("selection.containment_contain")
-                            statusHint: TooltipBus.text("status.selection_containment_contain")
-                            onClicked: AppViewModel.setSelectionContainment("contain")
-                        }
+                        horizontalPadding: 4
+                        currentValue: AppViewModel.selectionContainment
+                        options: [
+                            {
+                                value: "intersect",
+                                label: "Intersect",
+                                objectName: "selectionContainmentIntersectBtn",
+                                tooltip: TooltipBus.text("selection.containment_intersect"),
+                                statusHint: TooltipBus.text("status.selection_containment_intersect")
+                            },
+                            {
+                                value: "contain",
+                                label: "Contain",
+                                objectName: "selectionContainmentContainBtn",
+                                tooltip: TooltipBus.text("selection.containment_contain"),
+                                statusHint: TooltipBus.text("status.selection_containment_contain")
+                            }
+                        ]
+                        onSelected: function(val) { AppViewModel.setSelectionContainment(val) }
                     }
                 }
 
@@ -221,34 +215,31 @@ Item {
                         }
                     }
 
-                    Row {
+                    AppRadioGroup {
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Math.max(83, parent.width - parent.labelColWidth)
+                        equalWidth: true
                         spacing: parent.segGap
-
-                        AppButton {
-                            objectName: "selectionOcclusionPassThroughBtn"
-                            width: parent.parent.btnWidth
-                            implicitWidth: parent.parent.btnWidth
-                            horizontalPadding: 4
-                            text: "Through"
-                            active: AppViewModel.selectionOcclusion === "pass_through"
-                            tooltipText: TooltipBus.text("selection.occlusion_pass_through")
-                            statusHint: TooltipBus.text("status.selection_occlusion_pass_through")
-                            onClicked: AppViewModel.setSelectionOcclusion("pass_through")
-                        }
-
-                        AppButton {
-                            objectName: "selectionOcclusionVisibleBtn"
-                            width: parent.parent.btnWidth
-                            implicitWidth: parent.parent.btnWidth
-                            horizontalPadding: 4
-                            text: "Visible"
-                            active: AppViewModel.selectionOcclusion === "visible_only"
-                            tooltipText: TooltipBus.text("selection.occlusion_visible")
-                            statusHint: TooltipBus.text("status.selection_occlusion_visible")
-                            onClicked: AppViewModel.setSelectionOcclusion("visible_only")
-                        }
+                        horizontalPadding: 4
+                        currentValue: AppViewModel.selectionOcclusion
+                        options: [
+                            {
+                                value: "pass_through",
+                                label: "Through",
+                                objectName: "selectionOcclusionPassThroughBtn",
+                                tooltip: TooltipBus.text("selection.occlusion_pass_through"),
+                                statusHint: TooltipBus.text("status.selection_occlusion_pass_through")
+                            },
+                            {
+                                value: "visible_only",
+                                label: "Visible",
+                                objectName: "selectionOcclusionVisibleBtn",
+                                tooltip: TooltipBus.text("selection.occlusion_visible"),
+                                statusHint: TooltipBus.text("status.selection_occlusion_visible")
+                            }
+                        ]
+                        onSelected: function(val) { AppViewModel.setSelectionOcclusion(val) }
                     }
                 }
 

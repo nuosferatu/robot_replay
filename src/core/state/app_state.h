@@ -40,6 +40,101 @@ enum class ThemeMode { Dark, Light };
 // 应用图标表现形式枚举（圆角矩形底板 / 无边界悬浮）
 enum class IconStyle { Rounded, Borderless };
 
+// 面板停靠/独立窗口模式枚举
+enum class PanelDockMode { Dock, Float };
+
+inline std::string PanelDockModeToString(PanelDockMode mode) {
+    switch (mode) {
+        case PanelDockMode::Dock:
+            return "dock";
+        case PanelDockMode::Float:
+            return "float";
+    }
+    return "dock";
+}
+
+inline bool TryParsePanelDockMode(const std::string& text, PanelDockMode& out_mode) {
+    if (text == "dock") {
+        out_mode = PanelDockMode::Dock;
+        return true;
+    }
+    if (text == "float") {
+        out_mode = PanelDockMode::Float;
+        return true;
+    }
+    return false;
+}
+
+// 单个固定面板的窗口模式与独立状态栏记忆状态
+struct PanelWindowState {
+    PanelDockMode mode = PanelDockMode::Dock;
+    bool status_bar_visible = true;
+
+    JsonValue ToJson() const {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("mode", PanelDockModeToString(mode));
+        root.SetField("status_bar_visible", status_bar_visible);
+        return root;
+    }
+
+    static PanelWindowState FromJson(const JsonValue& obj) {
+        PanelWindowState st;
+        if (!obj.IsObject()) {
+            return st;
+        }
+        if (const auto* v = obj.FindField("mode"); v && v->AsString()) {
+            PanelDockMode parsed = PanelDockMode::Dock;
+            if (TryParsePanelDockMode(*v->AsString(), parsed)) {
+                st.mode = parsed;
+            }
+        }
+        if (const auto* v = obj.FindField("status_bar_visible"); v && v->AsBool()) {
+            st.status_bar_visible = *v->AsBool();
+        }
+        return st;
+    }
+};
+
+// 边栏内单个面板槽位的顺序与高度分配权重
+struct SidebarPanelSlot {
+    std::string id;
+    double weight = 1.0;
+
+    static double NormalizeWeight(double raw) {
+        if (!std::isfinite(raw) || raw <= 0.0) {
+            return 1.0;
+        }
+        const double clamped = std::max(0.01, std::min(raw, 100.0));
+        return std::round(clamped * 10000.0) / 10000.0;
+    }
+
+    JsonValue ToJson() const {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("id", id);
+        root.SetField("weight", NormalizeWeight(weight));
+        return root;
+    }
+};
+
+// 单侧边栏完整布局状态（宽度、面板排列顺序及高度权重比例）
+struct SidebarLayoutState {
+    int width = DEFAULT_LEFT_PANEL_WIDTH;
+    std::vector<SidebarPanelSlot> panels;
+
+    JsonValue ToJson() const {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("width", width);
+        JsonValue arr = JsonValue::MakeArray();
+        for (const auto& slot : panels) {
+            if (!slot.id.empty()) {
+                arr.PushBack(slot.ToJson());
+            }
+        }
+        root.SetField("panels", std::move(arr));
+        return root;
+    }
+};
+
 // 3D 视口投影与视图模式枚举（常规透视 / 俯视正交 / 侧视正交）
 enum class CameraViewMode { Perspective, TopOrtho, SideOrtho };
 
@@ -204,9 +299,9 @@ struct ViewportConfig {
     }
 };
 
-// 应用全局核心状态（拆分为全局记忆状态 + 当前 Workspace 可视化状态）
+// 应用全局核心状态（拆分为全局记忆状态 + 当前 Workspace 可视化与布局状态）
 struct AppState {
-    // 1. 全局偏好与记忆状态（独立于具体 Workspace，持久化至 preferences.json）
+    // 1. 全局偏好与记忆状态（独立于具体 Workspace，持久化至 config/preferences.json）
     ThemeMode theme = ThemeMode::Dark;
     IconStyle icon_style = IconStyle::Rounded;
     AsyncLoadMode async_load_mode = AsyncLoadMode::FullSpeed;
@@ -216,9 +311,8 @@ struct AppState {
     bool confirm_unsaved_workspace = false;  // 切换工作区或关闭窗口前，有未保存变更时是否弹窗提示
     bool settings_window_open = false;
     bool config_window_open = false;
-    bool tracks_window_open = false;
 
-    // 2. 当前 Workspace 状态（布局持久化至 workspaces/<name>/layout.json，参数持久化至 config.json）
+    // 2. 当前 Workspace 状态（布局持久化至 config/workspaces/<name>/layout.json，参数持久化至 config.json）
     bool workspace_modified = false;  // 当前工作区的 layout.json 或 config.json 是否存在未保存修改
     JsonValue workspace_config = JsonValue::MakeObject();
     CameraState camera;
@@ -231,6 +325,17 @@ struct AppState {
     bool status_bar_visible = true;
     bool debug_panel_visible = false;
     bool selection_panel_visible = false;
+    bool tracks_window_open = false;
+    std::string tracks_group_by = "renderer";
+    int64_t details_decay_ms = RendererConfig::DEFAULT_DECAY_MS;
+    int64_t images_decay_ms = RendererConfig::DEFAULT_DECAY_MS;
+    PanelWindowState displays_panel;
+    PanelWindowState selection_panel;
+    PanelWindowState details_panel;
+    PanelWindowState images_panel;
+    PanelWindowState debug_panel;
+    SidebarLayoutState left_sidebar;
+    SidebarLayoutState right_sidebar;
     std::vector<RendererConfigPtr> renderers;
     SelectionState selection;
 
@@ -239,9 +344,8 @@ struct AppState {
         return !camera.Equals(default_camera);
     }
 
-    // 3. 运行时临时状态消息与非布局持久化面板运行时配置（不计入 layout.json，也不触发未保存脏标记）
-    int64_t details_decay_ms = RendererConfig::DEFAULT_DECAY_MS;
-    int64_t images_decay_ms = RendererConfig::DEFAULT_DECAY_MS;
+    // 3. 运行时临时状态消息与布局同步版本号（不计入 layout.json，也不触发未保存脏标记）
+    uint64_t layout_revision = 0;
     std::string status_message = "";
     std::string status_level = "info";
 
@@ -279,9 +383,23 @@ struct AppState {
         root.SetField("settings_window_open", settings_window_open);
         root.SetField("config_window_open", config_window_open);
         root.SetField("tracks_window_open", tracks_window_open);
+        root.SetField("tracks_group_by", tracks_group_by);
         root.SetField("workspace_modified", workspace_modified);
         root.SetField("workspace_config", workspace_config);
         root.SetField("selection", selection.ToJson(false));
+
+        JsonValue panels_obj = JsonValue::MakeObject();
+        panels_obj.SetField("displays", displays_panel.ToJson());
+        panels_obj.SetField("selection", selection_panel.ToJson());
+        panels_obj.SetField("details", details_panel.ToJson());
+        panels_obj.SetField("images", images_panel.ToJson());
+        panels_obj.SetField("debug", debug_panel.ToJson());
+        root.SetField("panels", std::move(panels_obj));
+
+        JsonValue sidebars_obj = JsonValue::MakeObject();
+        sidebars_obj.SetField("left", left_sidebar.ToJson());
+        sidebars_obj.SetField("right", right_sidebar.ToJson());
+        root.SetField("sidebars", std::move(sidebars_obj));
 
         JsonValue renderer_list = JsonValue::MakeArray();
         for (const auto& r : renderers) {

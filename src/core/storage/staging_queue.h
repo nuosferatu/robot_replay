@@ -196,7 +196,7 @@ public:
         return out;
     }
 
-    // 将待分发队列中指定轨道的已加载时间戳投影到 [0, pixel_bins - 1] 像素占用数组（仅置 1）
+    // 将待分发队列中指定轨道在 [start_ts_ms, end_ts_ms] 内的已加载时间戳投影到 [0, pixel_bins - 1] 像素占用数组（仅置 1）
     void MarkOccupiedPixels(DataType data_type,
                             const std::string& topic,
                             int64_t start_ts_ms,
@@ -214,18 +214,43 @@ public:
         }
 
         const auto& ts_dq = it->second;
-        if (end_ts_ms <= start_ts_ms || pixel_bins == 1) {
+        if (end_ts_ms < start_ts_ms) {
+            return;
+        }
+
+        const auto range_begin = std::lower_bound(
+            ts_dq.begin(),
+            ts_dq.end(),
+            start_ts_ms,
+            [](const std::pair<int64_t, uint32_t>& entry, int64_t ts) {
+                return entry.first < ts;
+            }
+        );
+        const auto range_end = std::upper_bound(
+            range_begin,
+            ts_dq.end(),
+            end_ts_ms,
+            [](int64_t ts, const std::pair<int64_t, uint32_t>& entry) {
+                return ts < entry.first;
+            }
+        );
+        if (range_begin == range_end) {
+            return;
+        }
+
+        if (end_ts_ms == start_ts_ms || pixel_bins == 1) {
             occupied[0] = 1;
             return;
         }
 
         const double span = static_cast<double>(end_ts_ms - start_ts_ms);
         const double usable_span = static_cast<double>(pixel_bins - 1);
+        const size_t visible_count = static_cast<size_t>(std::distance(range_begin, range_end));
 
-        if (ts_dq.size() <= static_cast<size_t>(pixel_bins) * 2U) {
-            for (const auto& entry : ts_dq) {
+        if (visible_count <= static_cast<size_t>(pixel_bins) * 2U) {
+            for (auto cur = range_begin; cur != range_end; ++cur) {
                 const double ratio =
-                    std::clamp(static_cast<double>(entry.first - start_ts_ms) / span, 0.0, 1.0);
+                    std::clamp(static_cast<double>(cur->first - start_ts_ms) / span, 0.0, 1.0);
                 const int px = static_cast<int>(std::llround(ratio * usable_span));
                 occupied[static_cast<size_t>(std::clamp(px, 0, pixel_bins - 1))] = 1;
             }
@@ -242,14 +267,14 @@ public:
             const int64_t hi_ts = start_ts_ms + static_cast<int64_t>(std::ceil(hi_ratio * span));
 
             auto cur = std::lower_bound(
-                ts_dq.begin(),
-                ts_dq.end(),
+                range_begin,
+                range_end,
                 lo_ts,
                 [](const std::pair<int64_t, uint32_t>& entry, int64_t ts) {
                     return entry.first < ts;
                 }
             );
-            while (cur != ts_dq.end() && cur->first <= hi_ts) {
+            while (cur != range_end && cur->first <= hi_ts) {
                 const double ratio =
                     std::clamp(static_cast<double>(cur->first - start_ts_ms) / span, 0.0, 1.0);
                 const int mapped = std::clamp(
@@ -264,6 +289,90 @@ public:
                 ++cur;
             }
         }
+    }
+
+    // O(log N) 查询待分发队列中指定轨道在 [min_ts_ms, max_ts_ms] 内距 target_ts_ms 最近的去重时间戳
+    std::optional<int64_t> FindNearestTimestamp(DataType data_type,
+                                                const std::string& topic,
+                                                int64_t target_ts_ms,
+                                                int64_t min_ts_ms,
+                                                int64_t max_ts_ms) const {
+        if (max_ts_ms < min_ts_ms || topic.empty()) {
+            return std::nullopt;
+        }
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = topic_timestamps_.find(TopicKey{data_type, topic});
+        if (it == topic_timestamps_.end() || it->second.empty()) {
+            return std::nullopt;
+        }
+
+        const auto& ts_dq = it->second;
+        auto pos = std::lower_bound(
+            ts_dq.begin(),
+            ts_dq.end(),
+            target_ts_ms,
+            [](const std::pair<int64_t, uint32_t>& entry, int64_t ts) {
+                return entry.first < ts;
+            }
+        );
+
+        std::optional<int64_t> best;
+        int64_t best_dist = 0;
+
+        auto consider = [&](int64_t candidate) {
+            if (candidate < min_ts_ms || candidate > max_ts_ms) {
+                return;
+            }
+            const int64_t dist = std::llabs(candidate - target_ts_ms);
+            if (!best.has_value() || dist < best_dist) {
+                best = candidate;
+                best_dist = dist;
+            }
+        };
+
+        if (pos != ts_dq.end()) {
+            consider(pos->first);
+        }
+        if (pos != ts_dq.begin()) {
+            consider(std::prev(pos)->first);
+        }
+        return best;
+    }
+
+    // O(log N) 查询待分发队列中指定轨道在精确时间戳 ts_ms 下的全部数据记录（零载荷拷贝）
+    std::vector<DataRecord> QueryRecordsAtTimestamp(DataType data_type,
+                                                    const std::string& topic,
+                                                    int64_t ts_ms) const {
+        std::vector<DataRecord> out;
+        if (topic.empty()) {
+            return out;
+        }
+
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (queue_.empty()) {
+            return out;
+        }
+
+        auto begin_it = std::lower_bound(
+            queue_.begin(),
+            queue_.end(),
+            ts_ms,
+            [](const DataRecord& rec, int64_t value) { return rec.data_ts_ms < value; }
+        );
+        auto end_it = std::upper_bound(
+            begin_it,
+            queue_.end(),
+            ts_ms,
+            [](int64_t value, const DataRecord& rec) { return value < rec.data_ts_ms; }
+        );
+
+        for (auto cur = begin_it; cur != end_it; ++cur) {
+            if (cur->data_type == data_type && cur->topic == topic) {
+                out.push_back(*cur);
+            }
+        }
+        return out;
     }
 
     uint64_t ApproxMemoryBytes() const {
@@ -301,7 +410,7 @@ public:
 
 private:
     static bool MatchesRecordFilter(const DataRecord& rec, const std::string& filter) {
-        if (filter.empty() || filter == "any") {
+        if (filter.empty() || filter == "any" || filter == "Any") {
             return true;
         }
         const std::string type_str = DataTypeToString(rec.data_type);

@@ -27,7 +27,7 @@ enum class SelectionOcclusion { PassThrough, VisibleOnly };
 // 选中高亮渲染策略（可扩展：默认外围轮廓描边，预留半透明混合色与 3D 包围盒）
 enum class SelectionHighlightStyle { Outline, TranslucentTint, BoundingBox };
 
-// 可拾取实体/图元类别（涵盖当前全部对象与元素，并预留未来线段/三角面/占据栅格/多边形面/渲染模型）
+// 可拾取实体/图元类别（涵盖当前全部对象与元素，并预留未来栅格/渲染模型）
 enum class PickableEntityKind {
     // 当前对象级（完整消息级）
     PointCloudObject,
@@ -36,12 +36,32 @@ enum class PickableEntityKind {
     Pose2DObject,
     Pose3DObject,
     GyroOdoObject,
+    PathObject,
+    MarkerArrayObject,
     // 当前元素级（细粒度图元级）
     Point,
     Arrow,
     Ray,
     RobotCircle,
     RobotCylinder,
+    PathPoint,
+    PathSegment,
+    // MarkerArray 元素级（15 种 2D/3D 独立图元）
+    MarkerRect2D,
+    MarkerCircle2D,
+    MarkerLine2D,
+    MarkerArrow2D,
+    MarkerText2D,
+    MarkerTriangle2D,
+    MarkerPolygon2D,
+    MarkerSphere3D,
+    MarkerCube3D,
+    MarkerCone3D,
+    MarkerCylinder3D,
+    MarkerLine3D,
+    MarkerArrow3D,
+    MarkerText3D,
+    MarkerPolygon3D,
     // 未来数据类型预留扩展
     LineSegment,
     TriangleMesh,
@@ -163,6 +183,10 @@ inline std::string PickableEntityKindToString(PickableEntityKind kind) {
             return "pose_3d";
         case PickableEntityKind::GyroOdoObject:
             return "gyro_odo";
+        case PickableEntityKind::PathObject:
+            return "path";
+        case PickableEntityKind::MarkerArrayObject:
+            return "marker_array";
         case PickableEntityKind::Point:
             return "point";
         case PickableEntityKind::Arrow:
@@ -173,6 +197,40 @@ inline std::string PickableEntityKindToString(PickableEntityKind kind) {
             return "robot_circle";
         case PickableEntityKind::RobotCylinder:
             return "robot_cylinder";
+        case PickableEntityKind::PathPoint:
+            return "path_point";
+        case PickableEntityKind::PathSegment:
+            return "path_segment";
+        case PickableEntityKind::MarkerRect2D:
+            return "rect_2d";
+        case PickableEntityKind::MarkerCircle2D:
+            return "circle_2d";
+        case PickableEntityKind::MarkerLine2D:
+            return "line_2d";
+        case PickableEntityKind::MarkerArrow2D:
+            return "arrow_2d";
+        case PickableEntityKind::MarkerText2D:
+            return "text_2d";
+        case PickableEntityKind::MarkerTriangle2D:
+            return "triangle_2d";
+        case PickableEntityKind::MarkerPolygon2D:
+            return "polygon_2d";
+        case PickableEntityKind::MarkerSphere3D:
+            return "sphere_3d";
+        case PickableEntityKind::MarkerCube3D:
+            return "cube_3d";
+        case PickableEntityKind::MarkerCone3D:
+            return "cone_3d";
+        case PickableEntityKind::MarkerCylinder3D:
+            return "cylinder_3d";
+        case PickableEntityKind::MarkerLine3D:
+            return "line_3d";
+        case PickableEntityKind::MarkerArrow3D:
+            return "arrow_3d";
+        case PickableEntityKind::MarkerText3D:
+            return "text_3d";
+        case PickableEntityKind::MarkerPolygon3D:
+            return "polygon_3d";
         case PickableEntityKind::LineSegment:
             return "line_segment";
         case PickableEntityKind::TriangleMesh:
@@ -203,6 +261,10 @@ inline std::string PickableEntityKindDisplayName(PickableEntityKind kind) {
             return "Pose 3D";
         case PickableEntityKind::GyroOdoObject:
             return "GyroOdo";
+        case PickableEntityKind::PathObject:
+            return "Path";
+        case PickableEntityKind::MarkerArrayObject:
+            return "Marker Array";
         case PickableEntityKind::Point:
             return "Point";
         case PickableEntityKind::Arrow:
@@ -213,6 +275,40 @@ inline std::string PickableEntityKindDisplayName(PickableEntityKind kind) {
             return "Robot Circle";
         case PickableEntityKind::RobotCylinder:
             return "Robot Cylinder";
+        case PickableEntityKind::PathPoint:
+            return "Path Point";
+        case PickableEntityKind::PathSegment:
+            return "Path Segment";
+        case PickableEntityKind::MarkerRect2D:
+            return "Rect 2D";
+        case PickableEntityKind::MarkerCircle2D:
+            return "Circle 2D";
+        case PickableEntityKind::MarkerLine2D:
+            return "Line 2D";
+        case PickableEntityKind::MarkerArrow2D:
+            return "Arrow 2D";
+        case PickableEntityKind::MarkerText2D:
+            return "Text 2D";
+        case PickableEntityKind::MarkerTriangle2D:
+            return "Triangle 2D";
+        case PickableEntityKind::MarkerPolygon2D:
+            return "Polygon 2D";
+        case PickableEntityKind::MarkerSphere3D:
+            return "Sphere 3D";
+        case PickableEntityKind::MarkerCube3D:
+            return "Cube 3D";
+        case PickableEntityKind::MarkerCone3D:
+            return "Cone 3D";
+        case PickableEntityKind::MarkerCylinder3D:
+            return "Cylinder 3D";
+        case PickableEntityKind::MarkerLine3D:
+            return "Line 3D";
+        case PickableEntityKind::MarkerArrow3D:
+            return "Arrow 3D";
+        case PickableEntityKind::MarkerText3D:
+            return "Text 3D";
+        case PickableEntityKind::MarkerPolygon3D:
+            return "Polygon 3D";
         case PickableEntityKind::LineSegment:
             return "Line Segment";
         case PickableEntityKind::TriangleMesh:
@@ -287,6 +383,8 @@ struct PickablePointPrimitive {
     float intensity = 0.0f;
     float point_size = 3.0f;
     int64_t source_index = -1;
+    // 软光栅 VisibleOnly 深度宽容偏置（米）：例如路径航点位于管段中心轴，需扣除管段半径避免被自身折线段误遮挡
+    float depth_bias_m = 0.0f;
 };
 
 struct PickableLinePrimitive {

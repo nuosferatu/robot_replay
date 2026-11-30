@@ -5,6 +5,7 @@
 #include <cmath>
 #include <iomanip>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -189,7 +190,167 @@ struct PickTransform3D {
             static_cast<float>(vz + qw * cz + (qx * cy - qy * cx)) + tz
         };
     }
+
+    PickVec3f RotateDir(const PickVec3f& v) const {
+        const double vx = v.x;
+        const double vy = v.y;
+        const double vz = v.z;
+        const double cx = 2.0 * (qy * vz - qz * vy);
+        const double cy = 2.0 * (qz * vx - qx * vz);
+        const double cz = 2.0 * (qx * vy - qy * vx);
+        return {
+            static_cast<float>(vx + qw * cx + (qy * cz - qz * cy)),
+            static_cast<float>(vy + qw * cy + (qz * cx - qx * cz)),
+            static_cast<float>(vz + qw * cz + (qx * cy - qy * cx))
+        };
+    }
 };
+
+PickVec3f RotateRpy(const PickVec3f& v, float roll, float pitch, float yaw) {
+    const float cr = std::cos(roll);
+    const float sr = std::sin(roll);
+    const float cp = std::cos(pitch);
+    const float sp = std::sin(pitch);
+    const float cy = std::cos(yaw);
+    const float sy = std::sin(yaw);
+
+    // Rx(roll)
+    const float x1 = v.x;
+    const float y1 = cr * v.y - sr * v.z;
+    const float z1 = sr * v.y + cr * v.z;
+    // Ry(pitch)
+    const float x2 = cp * x1 + sp * z1;
+    const float y2 = y1;
+    const float z2 = -sp * x1 + cp * z1;
+    // Rz(yaw)
+    return {cy * x2 - sy * y2, sy * x2 + cy * y2, z2};
+}
+
+// 与 render/camera_math.h 严格等价的相机屏幕右/上基向量计算（供 MarkerText3D Billboard 拾取使用）
+void ComputeCoreCameraBasis(const CameraState& camera,
+                            PickVec3f& out_right,
+                            PickVec3f& out_up) {
+    const float yaw_rad = static_cast<float>(camera.yaw_deg) * CORE_DEG_TO_RAD;
+    const PickVec3f target{
+        static_cast<float>(camera.target_x),
+        static_cast<float>(camera.target_y),
+        static_cast<float>(camera.target_z)
+    };
+
+    PickVec3f eye;
+    PickVec3f world_up{0.0f, 0.0f, 1.0f};
+    if (camera.view_mode == CameraViewMode::TopOrtho) {
+        eye = target + PickVec3f{0.0f, 0.0f, CORE_ORTHO_EYE_OFFSET};
+        world_up = {-std::cos(yaw_rad), -std::sin(yaw_rad), 0.0f};
+    } else if (camera.view_mode == CameraViewMode::SideOrtho) {
+        eye = target + PickVec3f{
+            CORE_ORTHO_EYE_OFFSET * std::cos(yaw_rad),
+            CORE_ORTHO_EYE_OFFSET * std::sin(yaw_rad),
+            0.0f
+        };
+    } else {
+        const float pitch_rad = static_cast<float>(camera.pitch_deg) * CORE_DEG_TO_RAD;
+        const float dist = static_cast<float>(camera.distance);
+        const float cos_pitch = std::cos(pitch_rad);
+        eye = target + PickVec3f{
+            dist * cos_pitch * std::cos(yaw_rad),
+            dist * cos_pitch * std::sin(yaw_rad),
+            dist * std::sin(pitch_rad)
+        };
+    }
+
+    const PickVec3f forward = Normalize(target - eye);
+    out_right = Normalize(Cross(forward, world_up));
+    out_up = Normalize(Cross(out_right, forward));
+}
+
+// 2D 简单多边形耳切三角化（与 gl_viewport_item.cc 一致，支持凸/凹多边形）
+std::vector<std::array<size_t, 3>> TriangulatePolygon2D(
+    const std::vector<std::pair<float, float>>& pts) {
+    std::vector<std::array<size_t, 3>> tris;
+    const size_t n = pts.size();
+    if (n < 3) {
+        return tris;
+    }
+    if (n == 3) {
+        tris.push_back({0, 1, 2});
+        return tris;
+    }
+
+    auto cross2 = [](const std::pair<float, float>& a,
+                     const std::pair<float, float>& b,
+                     const std::pair<float, float>& c) -> float {
+        return (b.first - a.first) * (c.second - a.second) -
+               (b.second - a.second) * (c.first - a.first);
+    };
+
+    float signed_area2 = 0.0f;
+    for (size_t i = 0; i < n; ++i) {
+        const auto& a = pts[i];
+        const auto& b = pts[(i + 1) % n];
+        signed_area2 += a.first * b.second - b.first * a.second;
+    }
+    const bool ccw = (signed_area2 >= 0.0f);
+
+    std::vector<size_t> remaining(n);
+    for (size_t i = 0; i < n; ++i) {
+        remaining[i] = ccw ? i : (n - 1 - i);
+    }
+
+    auto point_in_tri = [&](const std::pair<float, float>& p,
+                            const std::pair<float, float>& a,
+                            const std::pair<float, float>& b,
+                            const std::pair<float, float>& c) -> bool {
+        const float c1 = cross2(a, b, p);
+        const float c2 = cross2(b, c, p);
+        const float c3 = cross2(c, a, p);
+        return c1 >= -1e-6f && c2 >= -1e-6f && c3 >= -1e-6f;
+    };
+
+    size_t guard = 0;
+    const size_t max_iters = n * n + 16;
+    while (remaining.size() > 3 && guard++ < max_iters) {
+        bool ear_found = false;
+        const size_t m = remaining.size();
+        for (size_t i = 0; i < m; ++i) {
+            const size_t i_prev = remaining[(i + m - 1) % m];
+            const size_t i_curr = remaining[i];
+            const size_t i_next = remaining[(i + 1) % m];
+            if (cross2(pts[i_prev], pts[i_curr], pts[i_next]) <= 1e-7f) {
+                continue;
+            }
+            bool contains_other = false;
+            for (size_t j = 0; j < m; ++j) {
+                const size_t idx = remaining[j];
+                if (idx == i_prev || idx == i_curr || idx == i_next) {
+                    continue;
+                }
+                if (point_in_tri(pts[idx], pts[i_prev], pts[i_curr], pts[i_next])) {
+                    contains_other = true;
+                    break;
+                }
+            }
+            if (!contains_other) {
+                tris.push_back({i_prev, i_curr, i_next});
+                remaining.erase(remaining.begin() + static_cast<std::ptrdiff_t>(i));
+                ear_found = true;
+                break;
+            }
+        }
+        if (!ear_found) {
+            break;
+        }
+    }
+
+    if (remaining.size() == 3) {
+        tris.push_back({remaining[0], remaining[1], remaining[2]});
+    } else if (remaining.size() > 3) {
+        for (size_t i = 1; i + 1 < remaining.size(); ++i) {
+            tris.push_back({remaining[0], remaining[i], remaining[i + 1]});
+        }
+    }
+    return tris;
+}
 
 void MakeOrthonormalBasis(const PickVec3f& axis_unit, PickVec3f& out_u, PickVec3f& out_v) {
     const PickVec3f ref = (std::abs(axis_unit.z) < 0.9f) ? PickVec3f{0.0f, 0.0f, 1.0f}
@@ -210,6 +371,17 @@ void PushTriangle(HighlightGeometry& geom,
     geom.bounds.Expand(wa);
     geom.bounds.Expand(wb);
     geom.bounds.Expand(wc);
+}
+
+void PushLine(HighlightGeometry& geom,
+              const PickTransform3D& tf,
+              const PickVec3f& a,
+              const PickVec3f& b) {
+    const PickVec3f wa = tf.ApplyPoint(a);
+    const PickVec3f wb = tf.ApplyPoint(b);
+    geom.lines.push_back({wa, wb});
+    geom.bounds.Expand(wa);
+    geom.bounds.Expand(wb);
 }
 
 void AppendCylinderGeom(HighlightGeometry& geom,
@@ -332,7 +504,7 @@ void AppendArrow3DGeom(HighlightGeometry& geom,
                        float line_radius,
                        float head_ratio,
                        float head_radius) {
-    const float clamped_len = std::max(0.05f, length);
+    const float clamped_len = std::max(0.01f, length);
     const float ratio = std::clamp(head_ratio, 0.0f, 1.0f);
     const float head_len = clamped_len * ratio;
     const float shaft_len = clamped_len - head_len;
@@ -345,6 +517,218 @@ void AppendArrow3DGeom(HighlightGeometry& geom,
     }
     if (head_len > 1e-4f) {
         AppendConeGeom(geom, tf, joint, tip, head_radius, 16, true);
+    }
+}
+
+void AppendBox3DGeom(HighlightGeometry& geom,
+                     const PickTransform3D& tf,
+                     const MarkerCube3D& cube,
+                     bool wireframe) {
+    const float hx = static_cast<float>(std::max(1e-4, cube.size_x * 0.5));
+    const float hy = static_cast<float>(std::max(1e-4, cube.size_y * 0.5));
+    const float hz = static_cast<float>(std::max(1e-4, cube.size_z * 0.5));
+    const PickVec3f center{
+        static_cast<float>(cube.x),
+        static_cast<float>(cube.y),
+        static_cast<float>(cube.z)
+    };
+    const float r = static_cast<float>(cube.roll_rad);
+    const float p = static_cast<float>(cube.pitch_rad);
+    const float y = static_cast<float>(cube.yaw_rad);
+
+    const PickVec3f local_corners[8] = {
+        {-hx, -hy, -hz}, {hx, -hy, -hz}, {hx, hy, -hz}, {-hx, hy, -hz},
+        {-hx, -hy, hz},  {hx, -hy, hz},  {hx, hy, hz},  {-hx, hy, hz}
+    };
+    PickVec3f c[8];
+    for (int i = 0; i < 8; ++i) {
+        c[i] = center + RotateRpy(local_corners[i], r, p, y);
+    }
+
+    if (wireframe) {
+        static constexpr int EDGES[12][2] = {
+            {0, 1}, {1, 2}, {2, 3}, {3, 0},
+            {4, 5}, {5, 6}, {6, 7}, {7, 4},
+            {0, 4}, {1, 5}, {2, 6}, {3, 7}
+        };
+        for (const auto& e : EDGES) {
+            PushLine(geom, tf, c[e[0]], c[e[1]]);
+        }
+        return;
+    }
+
+    static constexpr int FACES[6][4] = {
+        {0, 3, 2, 1},
+        {4, 5, 6, 7},
+        {0, 1, 5, 4},
+        {2, 3, 7, 6},
+        {1, 2, 6, 5},
+        {3, 0, 4, 7}
+    };
+    for (const auto& f : FACES) {
+        PushTriangle(geom, tf, c[f[0]], c[f[1]], c[f[2]]);
+        PushTriangle(geom, tf, c[f[0]], c[f[2]], c[f[3]]);
+    }
+}
+
+void AppendSphereWireframe3DGeom(HighlightGeometry& geom,
+                                 const PickTransform3D& tf,
+                                 const PickVec3f& center,
+                                 float radius) {
+    if (radius < 1e-5f) {
+        return;
+    }
+    constexpr int RING_SEGMENTS = 24;
+    for (int r = 1; r <= 5; ++r) {
+        const float phi = -0.5f * PI_F + PI_F * static_cast<float>(r) / 6.0f;
+        const float cp = std::cos(phi);
+        const float sp = std::sin(phi);
+        for (int i = 0; i < RING_SEGMENTS; ++i) {
+            const float a0 = TWO_PI_F * static_cast<float>(i) / static_cast<float>(RING_SEGMENTS);
+            const float a1 = TWO_PI_F * static_cast<float>(i + 1) / static_cast<float>(RING_SEGMENTS);
+            const PickVec3f p0 = center + PickVec3f{cp * std::cos(a0), cp * std::sin(a0), sp} * radius;
+            const PickVec3f p1 = center + PickVec3f{cp * std::cos(a1), cp * std::sin(a1), sp} * radius;
+            PushLine(geom, tf, p0, p1);
+        }
+    }
+    constexpr int MERIDIANS = 8;
+    constexpr int MERIDIAN_STEPS = 16;
+    for (int m = 0; m < MERIDIANS; ++m) {
+        const float th = PI_F * static_cast<float>(m) / static_cast<float>(MERIDIANS);
+        const float ct = std::cos(th);
+        const float st = std::sin(th);
+        for (int s = 0; s < MERIDIAN_STEPS; ++s) {
+            const float phi0 = TWO_PI_F * static_cast<float>(s) / static_cast<float>(MERIDIAN_STEPS);
+            const float phi1 = TWO_PI_F * static_cast<float>(s + 1) / static_cast<float>(MERIDIAN_STEPS);
+            const PickVec3f p0 = center + PickVec3f{std::cos(phi0) * ct, std::cos(phi0) * st, std::sin(phi0)} * radius;
+            const PickVec3f p1 = center + PickVec3f{std::cos(phi1) * ct, std::cos(phi1) * st, std::sin(phi1)} * radius;
+            PushLine(geom, tf, p0, p1);
+        }
+    }
+}
+
+void AppendCylinderWireframe3DGeom(HighlightGeometry& geom,
+                                   const PickTransform3D& tf,
+                                   const PickVec3f& p0,
+                                   const PickVec3f& p1,
+                                   float radius) {
+    const PickVec3f delta = p1 - p0;
+    const float len = std::sqrt(Dot(delta, delta));
+    if (len < 1e-5f || radius < 1e-5f) {
+        return;
+    }
+    const PickVec3f axis = delta * (1.0f / len);
+    PickVec3f u;
+    PickVec3f v;
+    MakeOrthonormalBasis(axis, u, v);
+
+    constexpr int SEGMENTS = 24;
+    for (int i = 0; i < SEGMENTS; ++i) {
+        const float a0 = TWO_PI_F * static_cast<float>(i) / static_cast<float>(SEGMENTS);
+        const float a1 = TWO_PI_F * static_cast<float>(i + 1) / static_cast<float>(SEGMENTS);
+        const PickVec3f d0 = (u * std::cos(a0) + v * std::sin(a0)) * radius;
+        const PickVec3f d1 = (u * std::cos(a1) + v * std::sin(a1)) * radius;
+        PushLine(geom, tf, p0 + d0, p0 + d1);
+        PushLine(geom, tf, p1 + d0, p1 + d1);
+        if (i % 3 == 0) {
+            PushLine(geom, tf, p0 + d0, p1 + d0);
+        }
+    }
+}
+
+void AppendConeWireframe3DGeom(HighlightGeometry& geom,
+                               const PickTransform3D& tf,
+                               const PickVec3f& base_center,
+                               const PickVec3f& tip,
+                               float base_radius) {
+    const PickVec3f delta = tip - base_center;
+    const float len = std::sqrt(Dot(delta, delta));
+    if (len < 1e-5f || base_radius < 1e-5f) {
+        return;
+    }
+    const PickVec3f axis = delta * (1.0f / len);
+    PickVec3f u;
+    PickVec3f v;
+    MakeOrthonormalBasis(axis, u, v);
+
+    constexpr int SEGMENTS = 24;
+    for (int i = 0; i < SEGMENTS; ++i) {
+        const float a0 = TWO_PI_F * static_cast<float>(i) / static_cast<float>(SEGMENTS);
+        const float a1 = TWO_PI_F * static_cast<float>(i + 1) / static_cast<float>(SEGMENTS);
+        const PickVec3f b0 = base_center + (u * std::cos(a0) + v * std::sin(a0)) * base_radius;
+        const PickVec3f b1 = base_center + (u * std::cos(a1) + v * std::sin(a1)) * base_radius;
+        PushLine(geom, tf, b0, b1);
+        if (i % 3 == 0) {
+            PushLine(geom, tf, b0, tip);
+        }
+    }
+}
+
+// 纯 C++ 估算 UTF-8 多行文本包围框尺寸（米），与 gl_viewport_item.cc 渲染尺寸对齐
+void EstimateTextQuadSize(const std::string& text,
+                          float line_height_m,
+                          float& out_world_w,
+                          float& out_world_h) {
+    const float lh = std::max(0.05f, line_height_m);
+    int line_count = 1;
+    float cur_units = 0.0f;
+    float max_units = 0.0f;
+
+    size_t i = 0;
+    const size_t n = text.size();
+    while (i < n) {
+        const unsigned char ch = static_cast<unsigned char>(text[i]);
+        if (ch == '\n') {
+            max_units = std::max(max_units, cur_units);
+            cur_units = 0.0f;
+            ++line_count;
+            ++i;
+            continue;
+        }
+        if (ch == '\r') {
+            ++i;
+            continue;
+        }
+        if (ch < 0x80) {
+            cur_units += (ch == ' ') ? 0.32f : 0.56f;
+            ++i;
+        } else if ((ch & 0xE0) == 0xC0) {
+            cur_units += 0.60f;
+            i += 2;
+        } else if ((ch & 0xF0) == 0xE0) {
+            // CJK 等全角字符
+            cur_units += 0.95f;
+            i += 3;
+        } else {
+            cur_units += 0.95f;
+            i += 4;
+        }
+    }
+    max_units = std::max(max_units, cur_units);
+    out_world_w = std::max(0.45f, max_units) * lh;
+    out_world_h = (1.0f + static_cast<float>(line_count - 1) * 1.15f) * lh;
+}
+
+void AppendTextQuadGeom(HighlightGeometry& geom,
+                        const PickVec3f& anchor,
+                        const PickVec3f& right_axis,
+                        const PickVec3f& up_axis,
+                        float world_w,
+                        float world_h,
+                        bool wireframe) {
+    const PickVec3f bl = anchor;
+    const PickVec3f br = anchor + right_axis * world_w;
+    const PickVec3f tr = anchor + right_axis * world_w + up_axis * world_h;
+    const PickVec3f tl = anchor + up_axis * world_h;
+    const PickTransform3D id = PickTransform3D::Identity();
+    if (wireframe) {
+        PushLine(geom, id, bl, br);
+        PushLine(geom, id, br, tr);
+        PushLine(geom, id, tr, tl);
+        PushLine(geom, id, tl, bl);
+    } else {
+        PushTriangle(geom, id, bl, br, tr);
+        PushTriangle(geom, id, bl, tr, tl);
     }
 }
 
@@ -753,7 +1137,8 @@ public:
         const int px = ClampX(static_cast<int>(std::lround(u)));
         const int py = ClampY(static_cast<int>(std::lround(v)));
         const size_t idx = static_cast<size_t>(py * width_ + px);
-        return depth_m <= combined_depth_[idx] + DepthTolerance(depth_m);
+        const float effective_depth = depth_m - std::max(0.0f, pt.depth_bias_m);
+        return effective_depth <= combined_depth_[idx] + DepthTolerance(depth_m);
     }
 
 private:
@@ -1162,9 +1547,1141 @@ SelectedItem MaterializePointSelectedItem(uint64_t pick_id,
     return item;
 }
 
+void ResolvePickSyncTransform(const WorldSnapshot& snapshot,
+                              CoordFrame coord_frame,
+                              DataType data_type,
+                              const std::string& sync_pose_type,
+                              const std::string& sync_pose_topic,
+                              int64_t matched_ts_ms,
+                              PickTransform3D& out_tf,
+                              std::string& out_sync_info) {
+    out_tf = PickTransform3D::Identity();
+    out_sync_info.clear();
+    if (coord_frame != CoordFrame::Map || sync_pose_type.empty() || sync_pose_topic.empty()) {
+        return;
+    }
+    DataType expected_pose_type = DataType::Unknown;
+    if (!TryParseDataType(sync_pose_type, expected_pose_type) ||
+        !IsSyncCompatible(data_type, expected_pose_type)) {
+        return;
+    }
+    const DataRecord* pose_rec =
+        snapshot.FindSyncedPose(expected_pose_type, sync_pose_topic, matched_ts_ms);
+    if (pose_rec == nullptr || !pose_rec->payload) {
+        return;
+    }
+    if (expected_pose_type == DataType::Pose2D) {
+        if (const auto* p2 = dynamic_cast<const Pose2DPayload*>(pose_rec->payload.get())) {
+            out_tf = PickTransform3D::FromPose2D(p2->x, p2->y, p2->yaw_rad);
+            out_sync_info = sync_pose_type + ":" + sync_pose_topic;
+        }
+    } else if (expected_pose_type == DataType::Pose3D) {
+        if (const auto* p3 = dynamic_cast<const Pose3DPayload*>(pose_rec->payload.get())) {
+            out_tf = PickTransform3D::FromPose3D(*p3);
+            out_sync_info = sync_pose_type + ":" + sync_pose_topic;
+        }
+    } else if (expected_pose_type == DataType::GyroOdo) {
+        if (const auto* g = dynamic_cast<const GyroOdoPayload*>(pose_rec->payload.get())) {
+            out_tf = PickTransform3D::FromPose2D(g->pose.x, g->pose.y, g->pose.yaw_rad);
+            out_sync_info = sync_pose_type + ":" + sync_pose_topic;
+        }
+    }
+}
+
+void BuildPathPickables(PickableScene& scene,
+                        const WorldSnapshot& snapshot,
+                        const PathRendererConfig& path_cfg,
+                        CoordFrame coord_frame,
+                        SelectionGranularity granularity,
+                        bool collect_occluders) {
+    if (path_cfg.topic.empty()) {
+        return;
+    }
+    const TopicSlice* slice = snapshot.FindTopic(DataType::Path, path_cfg.topic);
+    if (slice == nullptr || slice->IsExpiredAt(snapshot.timestamp_ms, path_cfg.decay_ms)) {
+        return;
+    }
+    const DataRecord* latest = slice->LatestRecord();
+    if (latest == nullptr || !latest->payload || latest->data_type != DataType::Path) {
+        return;
+    }
+    const auto* path_payload = dynamic_cast<const PathPayload*>(latest->payload.get());
+    if (path_payload == nullptr || path_payload->paths.empty()) {
+        return;
+    }
+
+    size_t total_points = 0;
+    size_t total_segments = 0;
+    for (const auto& sp : path_payload->paths) {
+        total_points += sp.points.size();
+        if (sp.points.size() >= 2) {
+            total_segments += sp.points.size() - 1;
+        }
+    }
+    if (total_points == 0) {
+        return;
+    }
+
+    PickTransform3D sync_tf;
+    std::string sync_info;
+    ResolvePickSyncTransform(
+        snapshot,
+        coord_frame,
+        DataType::Path,
+        path_cfg.sync_pose_type,
+        path_cfg.sync_pose_topic,
+        slice->matched_ts_ms,
+        sync_tf,
+        sync_info
+    );
+
+    const float seg_radius = std::max(0.001f, path_cfg.line_width * 0.5f);
+    const std::string frame_str = CoordFrameToString(coord_frame);
+    const bool multi_path = (path_payload->paths.size() > 1);
+
+    if (granularity == SelectionGranularity::Object) {
+        HighlightGeometry combined;
+        int64_t running_pt_idx = 0;
+        for (const auto& sp : path_payload->paths) {
+            const auto& pts = sp.points;
+            for (size_t i = 0; i < pts.size(); ++i) {
+                const PickVec3f local_pt{
+                    static_cast<float>(pts[i].x),
+                    static_cast<float>(pts[i].y),
+                    static_cast<float>(pts[i].z)
+                };
+                const PickVec3f world_pt = sync_tf.ApplyPoint(local_pt);
+                PickablePointPrimitive wp;
+                wp.pos = world_pt;
+                wp.point_size = 6.0f;
+                wp.source_index = running_pt_idx++;
+                wp.depth_bias_m = seg_radius;
+                combined.bounds.Expand(world_pt);
+                combined.points.push_back(wp);
+
+                if (path_cfg.show_orientation) {
+                    const PickVec3f dir{
+                        static_cast<float>(pts[i].dir_x),
+                        static_cast<float>(pts[i].dir_y),
+                        static_cast<float>(pts[i].dir_z)
+                    };
+                    const float dir_len = std::sqrt(Dot(dir, dir));
+                    if (dir_len >= 1e-5f) {
+                        const size_t tri_before = combined.triangles.size();
+                        AppendArrow3DGeom(
+                            combined,
+                            sync_tf,
+                            local_pt,
+                            dir * (1.0f / dir_len),
+                            path_cfg.arrow_length,
+                            path_cfg.arrow_line_radius,
+                            path_cfg.arrow_head_ratio,
+                            path_cfg.arrow_head_radius
+                        );
+                        if (collect_occluders && combined.triangles.size() > tri_before) {
+                            scene.occluder_triangles.insert(
+                                scene.occluder_triangles.end(),
+                                combined.triangles.begin() + static_cast<std::ptrdiff_t>(tri_before),
+                                combined.triangles.end()
+                            );
+                        }
+                    }
+                }
+            }
+            for (size_t i = 0; i + 1 < pts.size(); ++i) {
+                const PickVec3f p0{
+                    static_cast<float>(pts[i].x),
+                    static_cast<float>(pts[i].y),
+                    static_cast<float>(pts[i].z)
+                };
+                const PickVec3f p1{
+                    static_cast<float>(pts[i + 1].x),
+                    static_cast<float>(pts[i + 1].y),
+                    static_cast<float>(pts[i + 1].z)
+                };
+                const size_t tri_before = combined.triangles.size();
+                AppendCylinderGeom(combined, sync_tf, p0, p1, seg_radius, 8, true, true);
+                if (collect_occluders && combined.triangles.size() > tri_before) {
+                    scene.occluder_triangles.insert(
+                        scene.occluder_triangles.end(),
+                        combined.triangles.begin() + static_cast<std::ptrdiff_t>(tri_before),
+                        combined.triangles.end()
+                    );
+                }
+            }
+        }
+
+        if (combined.Empty()) {
+            return;
+        }
+
+        SelectedItem obj;
+        obj.id.pick_id = scene.next_pick_id++;
+        obj.id.renderer_id = path_cfg.id;
+        obj.id.renderer_name = path_cfg.name;
+        obj.id.renderer_kind = RendererKind::Path;
+        obj.id.data_type = DataType::Path;
+        obj.id.topic = path_cfg.topic;
+        obj.id.data_ts_ms = latest->data_ts_ms;
+        obj.id.snapshot_ts_ms = snapshot.timestamp_ms;
+        obj.id.coord_frame = frame_str;
+        obj.id.level = SelectionGranularity::Object;
+        obj.id.entity_kind = PickableEntityKind::PathObject;
+        obj.id.part_name = "path";
+        obj.id.key = path_cfg.id + "|" + path_cfg.topic + "|object";
+
+        obj.display_title = path_cfg.name;
+        obj.badge_text = "Path";
+
+        PopulateCommonProvenanceProperties(obj.properties, obj.id);
+        obj.properties.push_back({"Path Count", std::to_string(path_payload->paths.size())});
+        obj.properties.push_back({"Total Waypoints", std::to_string(total_points)});
+        obj.properties.push_back({"Total Segments", std::to_string(total_segments)});
+        obj.properties.push_back({"Line Width", FormatFixed(path_cfg.line_width, 3) + " m"});
+        obj.properties.push_back({"Show Orientation", path_cfg.show_orientation ? "Yes" : "No"});
+        obj.properties.push_back({
+            "Bounds Min",
+            FormatVec3(combined.bounds.min_pt.x, combined.bounds.min_pt.y, combined.bounds.min_pt.z, 3) + " m"
+        });
+        obj.properties.push_back({
+            "Bounds Max",
+            FormatVec3(combined.bounds.max_pt.x, combined.bounds.max_pt.y, combined.bounds.max_pt.z, 3) + " m"
+        });
+        if (!sync_info.empty()) {
+            obj.properties.push_back({"Sync Pose", sync_info});
+        }
+
+        JsonValue details = JsonValue::MakeObject();
+        details.SetField("path_count", static_cast<int64_t>(path_payload->paths.size()));
+        details.SetField("total_points", static_cast<int64_t>(total_points));
+        details.SetField("total_segments", static_cast<int64_t>(total_segments));
+        details.SetField("line_width", static_cast<double>(path_cfg.line_width));
+        details.SetField("show_orientation", path_cfg.show_orientation);
+        if (!sync_info.empty()) {
+            details.SetField("sync_pose", sync_info);
+        }
+        obj.details = std::move(details);
+        obj.geometry = std::move(combined);
+        scene.entities.push_back(std::move(obj));
+        return;
+    }
+
+    // Element 粒度：将路径拆分为独立的路径航点（PathPoint）和折线段（PathSegment）
+    int64_t global_pt_idx = 0;
+    int64_t global_seg_idx = 0;
+    for (size_t path_idx = 0; path_idx < path_payload->paths.size(); ++path_idx) {
+        const auto& pts = path_payload->paths[path_idx].points;
+
+        // 1. 路径航点（PathPoint）
+        for (size_t pt_idx = 0; pt_idx < pts.size(); ++pt_idx) {
+            const auto& pt = pts[pt_idx];
+            const PickVec3f local_pt{
+                static_cast<float>(pt.x),
+                static_cast<float>(pt.y),
+                static_cast<float>(pt.z)
+            };
+            const PickVec3f world_pt = sync_tf.ApplyPoint(local_pt);
+
+            const PickVec3f local_dir{
+                static_cast<float>(pt.dir_x),
+                static_cast<float>(pt.dir_y),
+                static_cast<float>(pt.dir_z)
+            };
+            const float dir_len = std::sqrt(Dot(local_dir, local_dir));
+            const bool has_dir = (dir_len >= 1e-5f);
+            const PickVec3f local_dir_unit = has_dir ? (local_dir * (1.0f / dir_len))
+                                                     : PickVec3f{0.0f, 0.0f, 0.0f};
+            const PickVec3f world_dir_unit = has_dir ? Normalize(sync_tf.RotateDir(local_dir_unit))
+                                                     : PickVec3f{0.0f, 0.0f, 0.0f};
+
+            HighlightGeometry pt_geom;
+            PickablePointPrimitive wp;
+            wp.pos = world_pt;
+            wp.point_size = 7.0f;
+            wp.source_index = global_pt_idx;
+            wp.depth_bias_m = seg_radius;
+            pt_geom.bounds.Expand(world_pt);
+            pt_geom.points.push_back(wp);
+
+            if (path_cfg.show_orientation && has_dir) {
+                AppendArrow3DGeom(
+                    pt_geom,
+                    sync_tf,
+                    local_pt,
+                    local_dir_unit,
+                    path_cfg.arrow_length,
+                    path_cfg.arrow_line_radius,
+                    path_cfg.arrow_head_ratio,
+                    path_cfg.arrow_head_radius
+                );
+                if (collect_occluders) {
+                    scene.occluder_triangles.insert(
+                        scene.occluder_triangles.end(),
+                        pt_geom.triangles.begin(),
+                        pt_geom.triangles.end()
+                    );
+                }
+            }
+
+            SelectedItem item;
+            item.id.pick_id = scene.next_pick_id++;
+            item.id.renderer_id = path_cfg.id;
+            item.id.renderer_name = path_cfg.name;
+            item.id.renderer_kind = RendererKind::Path;
+            item.id.data_type = DataType::Path;
+            item.id.topic = path_cfg.topic;
+            item.id.data_ts_ms = latest->data_ts_ms;
+            item.id.snapshot_ts_ms = snapshot.timestamp_ms;
+            item.id.coord_frame = frame_str;
+            item.id.level = SelectionGranularity::Element;
+            item.id.entity_kind = PickableEntityKind::PathPoint;
+            item.id.element_index = global_pt_idx;
+            item.id.part_name = "path:" + std::to_string(path_idx) + ":point:" + std::to_string(pt_idx);
+            item.id.key = path_cfg.id + "|" + path_cfg.topic + "|" + item.id.part_name;
+
+            item.display_title =
+                multi_path
+                    ? (path_cfg.name + " · Path #" + std::to_string(path_idx) +
+                       " Point #" + std::to_string(pt_idx))
+                    : (path_cfg.name + " · Point #" + std::to_string(pt_idx));
+            item.badge_text = "Path Point";
+
+            PopulateCommonProvenanceProperties(item.properties, item.id);
+            item.properties.push_back({"Path Index", "#" + std::to_string(path_idx)});
+            item.properties.push_back({"Point Index", "#" + std::to_string(pt_idx)});
+            item.properties.push_back({
+                "World (X, Y, Z)",
+                FormatVec3(world_pt.x, world_pt.y, world_pt.z, 3) + " m"
+            });
+            if (!sync_info.empty()) {
+                item.properties.push_back({
+                    "Local (X, Y, Z)",
+                    FormatVec3(local_pt.x, local_pt.y, local_pt.z, 3) + " m"
+                });
+                item.properties.push_back({"Sync Pose", sync_info});
+            }
+            if (has_dir) {
+                item.properties.push_back({
+                    "Direction (X, Y, Z)",
+                    FormatVec3(world_dir_unit.x, world_dir_unit.y, world_dir_unit.z, 3)
+                });
+            }
+
+            JsonValue details = JsonValue::MakeObject();
+            details.SetField("path_index", static_cast<int64_t>(path_idx));
+            details.SetField("point_index", static_cast<int64_t>(pt_idx));
+            details.SetField("x", static_cast<double>(world_pt.x));
+            details.SetField("y", static_cast<double>(world_pt.y));
+            details.SetField("z", static_cast<double>(world_pt.z));
+            details.SetField("local_x", pt.x);
+            details.SetField("local_y", pt.y);
+            details.SetField("local_z", pt.z);
+            details.SetField("has_direction", has_dir);
+            if (has_dir) {
+                details.SetField("dir_x", static_cast<double>(world_dir_unit.x));
+                details.SetField("dir_y", static_cast<double>(world_dir_unit.y));
+                details.SetField("dir_z", static_cast<double>(world_dir_unit.z));
+            }
+            if (!sync_info.empty()) {
+                details.SetField("sync_pose", sync_info);
+            }
+            item.details = std::move(details);
+            item.geometry = std::move(pt_geom);
+            scene.entities.push_back(std::move(item));
+            ++global_pt_idx;
+        }
+
+        // 2. 路径折线段（PathSegment）
+        for (size_t seg_idx = 0; seg_idx + 1 < pts.size(); ++seg_idx) {
+            const PickVec3f p0{
+                static_cast<float>(pts[seg_idx].x),
+                static_cast<float>(pts[seg_idx].y),
+                static_cast<float>(pts[seg_idx].z)
+            };
+            const PickVec3f p1{
+                static_cast<float>(pts[seg_idx + 1].x),
+                static_cast<float>(pts[seg_idx + 1].y),
+                static_cast<float>(pts[seg_idx + 1].z)
+            };
+            const PickVec3f delta = p1 - p0;
+            const float seg_len = std::sqrt(Dot(delta, delta));
+            if (seg_len < 1e-5f) {
+                ++global_seg_idx;
+                continue;
+            }
+
+            HighlightGeometry seg_geom;
+            AppendCylinderGeom(seg_geom, sync_tf, p0, p1, seg_radius, 8, true, true);
+            if (seg_geom.Empty()) {
+                ++global_seg_idx;
+                continue;
+            }
+            if (collect_occluders) {
+                scene.occluder_triangles.insert(
+                    scene.occluder_triangles.end(),
+                    seg_geom.triangles.begin(),
+                    seg_geom.triangles.end()
+                );
+            }
+
+            const PickVec3f wp0 = sync_tf.ApplyPoint(p0);
+            const PickVec3f wp1 = sync_tf.ApplyPoint(p1);
+
+            SelectedItem item;
+            item.id.pick_id = scene.next_pick_id++;
+            item.id.renderer_id = path_cfg.id;
+            item.id.renderer_name = path_cfg.name;
+            item.id.renderer_kind = RendererKind::Path;
+            item.id.data_type = DataType::Path;
+            item.id.topic = path_cfg.topic;
+            item.id.data_ts_ms = latest->data_ts_ms;
+            item.id.snapshot_ts_ms = snapshot.timestamp_ms;
+            item.id.coord_frame = frame_str;
+            item.id.level = SelectionGranularity::Element;
+            item.id.entity_kind = PickableEntityKind::PathSegment;
+            item.id.element_index = global_seg_idx;
+            item.id.part_name =
+                "path:" + std::to_string(path_idx) + ":segment:" + std::to_string(seg_idx);
+            item.id.key = path_cfg.id + "|" + path_cfg.topic + "|" + item.id.part_name;
+
+            item.display_title =
+                multi_path
+                    ? (path_cfg.name + " · Path #" + std::to_string(path_idx) +
+                       " Segment #" + std::to_string(seg_idx))
+                    : (path_cfg.name + " · Segment #" + std::to_string(seg_idx));
+            item.badge_text = "Path Segment";
+
+            PopulateCommonProvenanceProperties(item.properties, item.id);
+            item.properties.push_back({"Path Index", "#" + std::to_string(path_idx)});
+            item.properties.push_back({
+                "Segment",
+                "#" + std::to_string(seg_idx) + " (Point #" + std::to_string(seg_idx) +
+                    " -> #" + std::to_string(seg_idx + 1) + ")"
+            });
+            item.properties.push_back({"Start (X, Y, Z)", FormatVec3(wp0.x, wp0.y, wp0.z, 3) + " m"});
+            item.properties.push_back({"End (X, Y, Z)", FormatVec3(wp1.x, wp1.y, wp1.z, 3) + " m"});
+            item.properties.push_back({"Length", FormatFixed(seg_len, 3) + " m"});
+            item.properties.push_back({"Line Width", FormatFixed(path_cfg.line_width, 3) + " m"});
+            if (!sync_info.empty()) {
+                item.properties.push_back({"Sync Pose", sync_info});
+            }
+
+            JsonValue details = JsonValue::MakeObject();
+            details.SetField("path_index", static_cast<int64_t>(path_idx));
+            details.SetField("segment_index", static_cast<int64_t>(seg_idx));
+            details.SetField("start_point_index", static_cast<int64_t>(seg_idx));
+            details.SetField("end_point_index", static_cast<int64_t>(seg_idx + 1));
+            details.SetField("x0", static_cast<double>(wp0.x));
+            details.SetField("y0", static_cast<double>(wp0.y));
+            details.SetField("z0", static_cast<double>(wp0.z));
+            details.SetField("x1", static_cast<double>(wp1.x));
+            details.SetField("y1", static_cast<double>(wp1.y));
+            details.SetField("z1", static_cast<double>(wp1.z));
+            details.SetField("length", static_cast<double>(seg_len));
+            details.SetField("line_width", static_cast<double>(path_cfg.line_width));
+            if (!sync_info.empty()) {
+                details.SetField("sync_pose", sync_info);
+            }
+            item.details = std::move(details);
+            item.geometry = std::move(seg_geom);
+            scene.entities.push_back(std::move(item));
+            ++global_seg_idx;
+        }
+    }
+}
+
+void BuildMarkerArrayPickables(PickableScene& scene,
+                               const WorldSnapshot& snapshot,
+                               const MarkerArrayRendererConfig& marker_cfg,
+                               CoordFrame coord_frame,
+                               const CameraState& camera,
+                               SelectionGranularity granularity,
+                               bool collect_occluders) {
+    if (marker_cfg.topic.empty()) {
+        return;
+    }
+    const TopicSlice* slice = snapshot.FindTopic(DataType::MarkerArray, marker_cfg.topic);
+    if (slice == nullptr || slice->IsExpiredAt(snapshot.timestamp_ms, marker_cfg.decay_ms)) {
+        return;
+    }
+    const DataRecord* latest = slice->LatestRecord();
+    if (latest == nullptr || !latest->payload || latest->data_type != DataType::MarkerArray) {
+        return;
+    }
+    const auto* marker_payload = dynamic_cast<const MarkerArrayPayload*>(latest->payload.get());
+    if (marker_payload == nullptr || marker_payload->markers.empty()) {
+        return;
+    }
+
+    PickTransform3D sync_tf;
+    std::string sync_info;
+    ResolvePickSyncTransform(
+        snapshot,
+        coord_frame,
+        DataType::MarkerArray,
+        marker_cfg.sync_pose_type,
+        marker_cfg.sync_pose_topic,
+        slice->matched_ts_ms,
+        sync_tf,
+        sync_info
+    );
+
+    const bool wireframe = (marker_cfg.render_mode == "wireframe");
+    const bool is_opaque_fill = (!wireframe && marker_cfg.alpha >= 0.999f);
+    const float line_w = std::max(0.002f, marker_cfg.line_width);
+    const float line_r = line_w * 0.5f;
+    constexpr float Z_2D = 0.008f;
+    const std::string frame_str = CoordFrameToString(coord_frame);
+
+    PickVec3f cam_right{1.0f, 0.0f, 0.0f};
+    PickVec3f cam_up{0.0f, 0.0f, 1.0f};
+    ComputeCoreCameraBasis(camera, cam_right, cam_up);
+
+    HighlightGeometry object_combined;
+    std::map<std::string, int64_t> type_counts;
+
+    for (size_t idx = 0; idx < marker_payload->markers.size(); ++idx) {
+        const auto& primitive = marker_payload->markers[idx];
+        HighlightGeometry m_geom;
+        PickableEntityKind m_kind = PickableEntityKind::MarkerRect2D;
+        bool is_text_marker = false;
+        std::vector<SelectedProperty> extra_props;
+        JsonValue details = JsonValue::MakeObject();
+        const std::string type_name = MarkerPrimitiveTypeName(primitive);
+        details.SetField("marker_type", type_name);
+        details.SetField("marker_index", static_cast<int64_t>(idx));
+        details.SetField("render_mode", marker_cfg.render_mode);
+        details.SetField("alpha", static_cast<double>(marker_cfg.alpha));
+
+        std::visit(
+            [&](const auto& m) {
+                using T = std::decay_t<decltype(m)>;
+
+                // 1. 2D 矩形
+                if constexpr (std::is_same_v<T, MarkerRect2D>) {
+                    m_kind = PickableEntityKind::MarkerRect2D;
+                    const float cx = static_cast<float>(m.x);
+                    const float cy = static_cast<float>(m.y);
+                    const float hw = static_cast<float>(std::max(1e-4, m.width * 0.5));
+                    const float hh = static_cast<float>(std::max(1e-4, m.height * 0.5));
+                    const float c = static_cast<float>(std::cos(m.yaw_rad));
+                    const float s = static_cast<float>(std::sin(m.yaw_rad));
+                    auto rot2 = [&](float lx, float ly) -> PickVec3f {
+                        return {cx + lx * c - ly * s, cy + lx * s + ly * c, Z_2D};
+                    };
+                    const PickVec3f p0 = rot2(-hw, -hh);
+                    const PickVec3f p1 = rot2(hw, -hh);
+                    const PickVec3f p2 = rot2(hw, hh);
+                    const PickVec3f p3 = rot2(-hw, hh);
+                    if (wireframe) {
+                        PushLine(m_geom, sync_tf, p0, p1);
+                        PushLine(m_geom, sync_tf, p1, p2);
+                        PushLine(m_geom, sync_tf, p2, p3);
+                        PushLine(m_geom, sync_tf, p3, p0);
+                    } else {
+                        PushTriangle(m_geom, sync_tf, p0, p1, p2);
+                        PushTriangle(m_geom, sync_tf, p0, p2, p3);
+                    }
+                    const PickVec3f wc = sync_tf.ApplyPoint({cx, cy, Z_2D});
+                    const double yaw_deg = m.yaw_rad * static_cast<double>(CORE_RAD_TO_DEG);
+                    extra_props.push_back({"Center (X, Y)", FormatVec2(wc.x, wc.y, 3) + " m"});
+                    extra_props.push_back({"Size (W x H)", FormatFixed(m.width, 3) + " x " + FormatFixed(m.height, 3) + " m"});
+                    extra_props.push_back({"Yaw", FormatFixed(yaw_deg, 2) + " deg (" + FormatFixed(m.yaw_rad, 4) + " rad)"});
+                    details.SetField("x", m.x);
+                    details.SetField("y", m.y);
+                    details.SetField("width", m.width);
+                    details.SetField("height", m.height);
+                    details.SetField("yaw_rad", m.yaw_rad);
+                    details.SetField("yaw_deg", yaw_deg);
+                }
+                // 2. 2D 圆
+                else if constexpr (std::is_same_v<T, MarkerCircle2D>) {
+                    m_kind = PickableEntityKind::MarkerCircle2D;
+                    const float cx = static_cast<float>(m.x);
+                    const float cy = static_cast<float>(m.y);
+                    const float r = static_cast<float>(std::max(1e-4, m.radius));
+                    constexpr int SEGMENTS = 32;
+                    if (wireframe) {
+                        for (int i = 0; i < SEGMENTS; ++i) {
+                            const float a0 = TWO_PI_F * static_cast<float>(i) / static_cast<float>(SEGMENTS);
+                            const float a1 = TWO_PI_F * static_cast<float>(i + 1) / static_cast<float>(SEGMENTS);
+                            PushLine(
+                                m_geom, sync_tf,
+                                {cx + r * std::cos(a0), cy + r * std::sin(a0), Z_2D},
+                                {cx + r * std::cos(a1), cy + r * std::sin(a1), Z_2D}
+                            );
+                        }
+                    } else {
+                        AppendDisc2DGeom(m_geom, sync_tf, cx, cy, Z_2D, r, SEGMENTS);
+                    }
+                    const PickVec3f wc = sync_tf.ApplyPoint({cx, cy, Z_2D});
+                    extra_props.push_back({"Center (X, Y)", FormatVec2(wc.x, wc.y, 3) + " m"});
+                    extra_props.push_back({"Radius", FormatFixed(m.radius, 3) + " m"});
+                    details.SetField("x", m.x);
+                    details.SetField("y", m.y);
+                    details.SetField("radius", m.radius);
+                }
+                // 3. 2D 线段
+                else if constexpr (std::is_same_v<T, MarkerLine2D>) {
+                    m_kind = PickableEntityKind::MarkerLine2D;
+                    const PickVec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), Z_2D + 0.002f};
+                    const PickVec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), Z_2D + 0.002f};
+                    const float dx = p1.x - p0.x;
+                    const float dy = p1.y - p0.y;
+                    const float len = std::hypot(dx, dy);
+                    if (wireframe) {
+                        PushLine(m_geom, sync_tf, p0, p1);
+                    } else if (len > 1e-5f) {
+                        const float nx = (-dy / len) * line_r;
+                        const float ny = (dx / len) * line_r;
+                        const PickVec3f a{p0.x + nx, p0.y + ny, p0.z};
+                        const PickVec3f b{p0.x - nx, p0.y - ny, p0.z};
+                        const PickVec3f c{p1.x - nx, p1.y - ny, p1.z};
+                        const PickVec3f d{p1.x + nx, p1.y + ny, p1.z};
+                        PushTriangle(m_geom, sync_tf, a, b, c);
+                        PushTriangle(m_geom, sync_tf, a, c, d);
+                    }
+                    const PickVec3f wp0 = sync_tf.ApplyPoint(p0);
+                    const PickVec3f wp1 = sync_tf.ApplyPoint(p1);
+                    extra_props.push_back({"Start (X, Y)", FormatVec2(wp0.x, wp0.y, 3) + " m"});
+                    extra_props.push_back({"End (X, Y)", FormatVec2(wp1.x, wp1.y, 3) + " m"});
+                    extra_props.push_back({"Length", FormatFixed(len, 3) + " m"});
+                    details.SetField("x0", m.x0);
+                    details.SetField("y0", m.y0);
+                    details.SetField("x1", m.x1);
+                    details.SetField("y1", m.y1);
+                    details.SetField("length", static_cast<double>(len));
+                }
+                // 4. 2D 箭头
+                else if constexpr (std::is_same_v<T, MarkerArrow2D>) {
+                    m_kind = PickableEntityKind::MarkerArrow2D;
+                    const float dx = static_cast<float>(m.x1 - m.x0);
+                    const float dy = static_cast<float>(m.y1 - m.y0);
+                    const float len = std::hypot(dx, dy);
+                    if (len > 1e-5f) {
+                        const float ux = dx / len;
+                        const float uy = dy / len;
+                        const float head_len = std::clamp(len * 0.28f, line_w * 1.5f, len * 0.55f);
+                        const float shaft_len = std::max(0.0f, len - head_len);
+                        const float head_half_w = std::max(line_w * 1.4f, head_len * 0.45f);
+                        const float z = Z_2D + 0.003f;
+                        const PickVec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), z};
+                        const PickVec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), z};
+                        const PickVec3f joint{p0.x + ux * shaft_len, p0.y + uy * shaft_len, z};
+                        const PickVec3f left{joint.x - uy * head_half_w, joint.y + ux * head_half_w, z};
+                        const PickVec3f right{joint.x + uy * head_half_w, joint.y - ux * head_half_w, z};
+
+                        if (wireframe) {
+                            PushLine(m_geom, sync_tf, p0, joint);
+                            PushLine(m_geom, sync_tf, left, p1);
+                            PushLine(m_geom, sync_tf, p1, right);
+                            PushLine(m_geom, sync_tf, right, left);
+                        } else {
+                            if (shaft_len > 1e-4f) {
+                                const float nx = -uy * line_r;
+                                const float ny = ux * line_r;
+                                const PickVec3f s0{p0.x + nx, p0.y + ny, z};
+                                const PickVec3f s1{p0.x - nx, p0.y - ny, z};
+                                const PickVec3f s2{joint.x - nx, joint.y - ny, z};
+                                const PickVec3f s3{joint.x + nx, joint.y + ny, z};
+                                PushTriangle(m_geom, sync_tf, s0, s1, s2);
+                                PushTriangle(m_geom, sync_tf, s0, s2, s3);
+                            }
+                            PushTriangle(m_geom, sync_tf, right, p1, left);
+                        }
+                        const PickVec3f wp0 = sync_tf.ApplyPoint(p0);
+                        const PickVec3f wp1 = sync_tf.ApplyPoint(p1);
+                        extra_props.push_back({"Start (X, Y)", FormatVec2(wp0.x, wp0.y, 3) + " m"});
+                        extra_props.push_back({"End (X, Y)", FormatVec2(wp1.x, wp1.y, 3) + " m"});
+                        extra_props.push_back({"Length", FormatFixed(len, 3) + " m"});
+                    }
+                    details.SetField("x0", m.x0);
+                    details.SetField("y0", m.y0);
+                    details.SetField("x1", m.x1);
+                    details.SetField("y1", m.y1);
+                    details.SetField("length", static_cast<double>(len));
+                }
+                // 5. 2D 地面文本
+                else if constexpr (std::is_same_v<T, MarkerText2D>) {
+                    m_kind = PickableEntityKind::MarkerText2D;
+                    is_text_marker = true;
+                    if (!m.text.empty()) {
+                        const float c = static_cast<float>(std::cos(m.yaw_rad));
+                        const float s = static_cast<float>(std::sin(m.yaw_rad));
+                        const PickVec3f anchor = sync_tf.ApplyPoint(
+                            {static_cast<float>(m.x), static_cast<float>(m.y), Z_2D + 0.004f}
+                        );
+                        const PickVec3f right_axis = Normalize(sync_tf.RotateDir({c, s, 0.0f}));
+                        const PickVec3f up_axis = Normalize(sync_tf.RotateDir({-s, c, 0.0f}));
+                        float world_w = 0.0f;
+                        float world_h = 0.0f;
+                        EstimateTextQuadSize(m.text, static_cast<float>(m.height), world_w, world_h);
+                        AppendTextQuadGeom(m_geom, anchor, right_axis, up_axis, world_w, world_h, wireframe);
+
+                        const double yaw_deg = m.yaw_rad * static_cast<double>(CORE_RAD_TO_DEG);
+                        extra_props.push_back({"Text", m.text});
+                        extra_props.push_back({"Anchor (X, Y)", FormatVec2(anchor.x, anchor.y, 3) + " m"});
+                        extra_props.push_back({"Line Height", FormatFixed(m.height, 3) + " m"});
+                        extra_props.push_back({"Yaw", FormatFixed(yaw_deg, 2) + " deg (" + FormatFixed(m.yaw_rad, 4) + " rad)"});
+                        details.SetField("text", m.text);
+                        details.SetField("x", m.x);
+                        details.SetField("y", m.y);
+                        details.SetField("height", m.height);
+                        details.SetField("yaw_rad", m.yaw_rad);
+                        details.SetField("yaw_deg", yaw_deg);
+                    }
+                }
+                // 6. 2D 三角形
+                else if constexpr (std::is_same_v<T, MarkerTriangle2D>) {
+                    m_kind = PickableEntityKind::MarkerTriangle2D;
+                    const PickVec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), Z_2D};
+                    const PickVec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), Z_2D};
+                    const PickVec3f p2{static_cast<float>(m.x2), static_cast<float>(m.y2), Z_2D};
+                    if (wireframe) {
+                        PushLine(m_geom, sync_tf, p0, p1);
+                        PushLine(m_geom, sync_tf, p1, p2);
+                        PushLine(m_geom, sync_tf, p2, p0);
+                    } else {
+                        PushTriangle(m_geom, sync_tf, p0, p1, p2);
+                    }
+                    const PickVec3f wp0 = sync_tf.ApplyPoint(p0);
+                    const PickVec3f wp1 = sync_tf.ApplyPoint(p1);
+                    const PickVec3f wp2 = sync_tf.ApplyPoint(p2);
+                    extra_props.push_back({"V0 (X, Y)", FormatVec2(wp0.x, wp0.y, 3) + " m"});
+                    extra_props.push_back({"V1 (X, Y)", FormatVec2(wp1.x, wp1.y, 3) + " m"});
+                    extra_props.push_back({"V2 (X, Y)", FormatVec2(wp2.x, wp2.y, 3) + " m"});
+                    details.SetField("x0", m.x0);
+                    details.SetField("y0", m.y0);
+                    details.SetField("x1", m.x1);
+                    details.SetField("y1", m.y1);
+                    details.SetField("x2", m.x2);
+                    details.SetField("y2", m.y2);
+                }
+                // 7. 2D 多边形
+                else if constexpr (std::is_same_v<T, MarkerPolygon2D>) {
+                    m_kind = PickableEntityKind::MarkerPolygon2D;
+                    const size_t n_pts = m.vertices.size();
+                    if (n_pts >= 3) {
+                        if (wireframe) {
+                            for (size_t i = 0; i < n_pts; ++i) {
+                                const auto& a = m.vertices[i];
+                                const auto& b = m.vertices[(i + 1) % n_pts];
+                                PushLine(
+                                    m_geom, sync_tf,
+                                    {static_cast<float>(a.x), static_cast<float>(a.y), Z_2D},
+                                    {static_cast<float>(b.x), static_cast<float>(b.y), Z_2D}
+                                );
+                            }
+                        } else {
+                            std::vector<std::pair<float, float>> pts2d;
+                            pts2d.reserve(n_pts);
+                            for (const auto& v : m.vertices) {
+                                pts2d.emplace_back(static_cast<float>(v.x), static_cast<float>(v.y));
+                            }
+                            const auto tris = TriangulatePolygon2D(pts2d);
+                            for (const auto& tri : tris) {
+                                PushTriangle(
+                                    m_geom, sync_tf,
+                                    {pts2d[tri[0]].first, pts2d[tri[0]].second, Z_2D},
+                                    {pts2d[tri[1]].first, pts2d[tri[1]].second, Z_2D},
+                                    {pts2d[tri[2]].first, pts2d[tri[2]].second, Z_2D}
+                                );
+                            }
+                        }
+                        extra_props.push_back({"Vertex Count", std::to_string(n_pts)});
+                        extra_props.push_back({
+                            "Bounds Min",
+                            FormatVec2(m_geom.bounds.min_pt.x, m_geom.bounds.min_pt.y, 3) + " m"
+                        });
+                        extra_props.push_back({
+                            "Bounds Max",
+                            FormatVec2(m_geom.bounds.max_pt.x, m_geom.bounds.max_pt.y, 3) + " m"
+                        });
+                        details.SetField("vertex_count", static_cast<int64_t>(n_pts));
+                        JsonValue verts = JsonValue::MakeArray();
+                        for (const auto& v : m.vertices) {
+                            JsonValue pt_obj = JsonValue::MakeObject();
+                            pt_obj.SetField("x", v.x);
+                            pt_obj.SetField("y", v.y);
+                            verts.PushBack(std::move(pt_obj));
+                        }
+                        details.SetField("vertices", std::move(verts));
+                    }
+                }
+                // 8. 3D 球体
+                else if constexpr (std::is_same_v<T, MarkerSphere3D>) {
+                    m_kind = PickableEntityKind::MarkerSphere3D;
+                    const PickVec3f center{
+                        static_cast<float>(m.x), static_cast<float>(m.y), static_cast<float>(m.z)
+                    };
+                    const float radius = static_cast<float>(std::max(1e-4, m.radius));
+                    if (wireframe) {
+                        AppendSphereWireframe3DGeom(m_geom, sync_tf, center, radius);
+                    } else {
+                        AppendSphereGeom(m_geom, sync_tf, center, radius, 12, 20);
+                    }
+                    const PickVec3f wc = sync_tf.ApplyPoint(center);
+                    extra_props.push_back({"Center (X, Y, Z)", FormatVec3(wc.x, wc.y, wc.z, 3) + " m"});
+                    extra_props.push_back({"Radius", FormatFixed(m.radius, 3) + " m"});
+                    details.SetField("x", m.x);
+                    details.SetField("y", m.y);
+                    details.SetField("z", m.z);
+                    details.SetField("radius", m.radius);
+                }
+                // 9. 3D 立方体
+                else if constexpr (std::is_same_v<T, MarkerCube3D>) {
+                    m_kind = PickableEntityKind::MarkerCube3D;
+                    AppendBox3DGeom(m_geom, sync_tf, m, wireframe);
+                    const PickVec3f wc = sync_tf.ApplyPoint(
+                        {static_cast<float>(m.x), static_cast<float>(m.y), static_cast<float>(m.z)}
+                    );
+                    const double r_deg = m.roll_rad * static_cast<double>(CORE_RAD_TO_DEG);
+                    const double p_deg = m.pitch_rad * static_cast<double>(CORE_RAD_TO_DEG);
+                    const double y_deg = m.yaw_rad * static_cast<double>(CORE_RAD_TO_DEG);
+                    extra_props.push_back({"Center (X, Y, Z)", FormatVec3(wc.x, wc.y, wc.z, 3) + " m"});
+                    extra_props.push_back({"Size (X, Y, Z)", FormatVec3(m.size_x, m.size_y, m.size_z, 3) + " m"});
+                    extra_props.push_back({"Euler (R, P, Y)", FormatVec3(r_deg, p_deg, y_deg, 2) + " deg"});
+                    details.SetField("x", m.x);
+                    details.SetField("y", m.y);
+                    details.SetField("z", m.z);
+                    details.SetField("size_x", m.size_x);
+                    details.SetField("size_y", m.size_y);
+                    details.SetField("size_z", m.size_z);
+                    details.SetField("roll_rad", m.roll_rad);
+                    details.SetField("pitch_rad", m.pitch_rad);
+                    details.SetField("yaw_rad", m.yaw_rad);
+                }
+                // 10. 3D 圆锥
+                else if constexpr (std::is_same_v<T, MarkerCone3D>) {
+                    m_kind = PickableEntityKind::MarkerCone3D;
+                    const PickVec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), static_cast<float>(m.z0)};
+                    const PickVec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), static_cast<float>(m.z1)};
+                    const float r = static_cast<float>(std::max(1e-4, m.base_radius));
+                    if (wireframe) {
+                        AppendConeWireframe3DGeom(m_geom, sync_tf, p0, p1, r);
+                    } else {
+                        AppendConeGeom(m_geom, sync_tf, p0, p1, r, 20, true);
+                    }
+                    const PickVec3f delta = p1 - p0;
+                    const float height = std::sqrt(Dot(delta, delta));
+                    const PickVec3f wp0 = sync_tf.ApplyPoint(p0);
+                    const PickVec3f wp1 = sync_tf.ApplyPoint(p1);
+                    extra_props.push_back({"Base (X, Y, Z)", FormatVec3(wp0.x, wp0.y, wp0.z, 3) + " m"});
+                    extra_props.push_back({"Tip (X, Y, Z)", FormatVec3(wp1.x, wp1.y, wp1.z, 3) + " m"});
+                    extra_props.push_back({"Base Radius", FormatFixed(m.base_radius, 3) + " m"});
+                    extra_props.push_back({"Height", FormatFixed(height, 3) + " m"});
+                    details.SetField("x0", m.x0);
+                    details.SetField("y0", m.y0);
+                    details.SetField("z0", m.z0);
+                    details.SetField("x1", m.x1);
+                    details.SetField("y1", m.y1);
+                    details.SetField("z1", m.z1);
+                    details.SetField("base_radius", m.base_radius);
+                    details.SetField("height", static_cast<double>(height));
+                }
+                // 11. 3D 圆柱
+                else if constexpr (std::is_same_v<T, MarkerCylinder3D>) {
+                    m_kind = PickableEntityKind::MarkerCylinder3D;
+                    const PickVec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), static_cast<float>(m.z0)};
+                    const PickVec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), static_cast<float>(m.z1)};
+                    const float r = static_cast<float>(std::max(1e-4, m.radius));
+                    if (wireframe) {
+                        AppendCylinderWireframe3DGeom(m_geom, sync_tf, p0, p1, r);
+                    } else {
+                        AppendCylinderGeom(m_geom, sync_tf, p0, p1, r, 20, true, true);
+                    }
+                    const PickVec3f delta = p1 - p0;
+                    const float length = std::sqrt(Dot(delta, delta));
+                    const PickVec3f wp0 = sync_tf.ApplyPoint(p0);
+                    const PickVec3f wp1 = sync_tf.ApplyPoint(p1);
+                    extra_props.push_back({"Start (X, Y, Z)", FormatVec3(wp0.x, wp0.y, wp0.z, 3) + " m"});
+                    extra_props.push_back({"End (X, Y, Z)", FormatVec3(wp1.x, wp1.y, wp1.z, 3) + " m"});
+                    extra_props.push_back({"Radius", FormatFixed(m.radius, 3) + " m"});
+                    extra_props.push_back({"Length", FormatFixed(length, 3) + " m"});
+                    details.SetField("x0", m.x0);
+                    details.SetField("y0", m.y0);
+                    details.SetField("z0", m.z0);
+                    details.SetField("x1", m.x1);
+                    details.SetField("y1", m.y1);
+                    details.SetField("z1", m.z1);
+                    details.SetField("radius", m.radius);
+                    details.SetField("length", static_cast<double>(length));
+                }
+                // 12. 3D 线段
+                else if constexpr (std::is_same_v<T, MarkerLine3D>) {
+                    m_kind = PickableEntityKind::MarkerLine3D;
+                    const PickVec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), static_cast<float>(m.z0)};
+                    const PickVec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), static_cast<float>(m.z1)};
+                    if (wireframe) {
+                        PushLine(m_geom, sync_tf, p0, p1);
+                    } else {
+                        AppendCylinderGeom(m_geom, sync_tf, p0, p1, line_r, 8, true, true);
+                    }
+                    const PickVec3f delta = p1 - p0;
+                    const float length = std::sqrt(Dot(delta, delta));
+                    const PickVec3f wp0 = sync_tf.ApplyPoint(p0);
+                    const PickVec3f wp1 = sync_tf.ApplyPoint(p1);
+                    extra_props.push_back({"Start (X, Y, Z)", FormatVec3(wp0.x, wp0.y, wp0.z, 3) + " m"});
+                    extra_props.push_back({"End (X, Y, Z)", FormatVec3(wp1.x, wp1.y, wp1.z, 3) + " m"});
+                    extra_props.push_back({"Length", FormatFixed(length, 3) + " m"});
+                    details.SetField("x0", m.x0);
+                    details.SetField("y0", m.y0);
+                    details.SetField("z0", m.z0);
+                    details.SetField("x1", m.x1);
+                    details.SetField("y1", m.y1);
+                    details.SetField("z1", m.z1);
+                    details.SetField("length", static_cast<double>(length));
+                }
+                // 13. 3D 箭头
+                else if constexpr (std::is_same_v<T, MarkerArrow3D>) {
+                    m_kind = PickableEntityKind::MarkerArrow3D;
+                    const PickVec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), static_cast<float>(m.z0)};
+                    const PickVec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), static_cast<float>(m.z1)};
+                    const PickVec3f delta = p1 - p0;
+                    const float len = std::sqrt(Dot(delta, delta));
+                    if (len > 1e-5f) {
+                        const PickVec3f dir = delta * (1.0f / len);
+                        const float head_ratio = 0.28f;
+                        const float head_len = len * head_ratio;
+                        const float head_radius = std::clamp(
+                            std::max(line_w * 1.6f, head_len * 0.42f), line_r, len * 0.35f
+                        );
+                        if (wireframe) {
+                            const PickVec3f joint = p0 + dir * (len - head_len);
+                            PushLine(m_geom, sync_tf, p0, joint);
+                            AppendConeWireframe3DGeom(m_geom, sync_tf, joint, p1, head_radius);
+                        } else {
+                            AppendArrow3DGeom(m_geom, sync_tf, p0, dir, len, line_r, head_ratio, head_radius);
+                        }
+                        const PickVec3f wp0 = sync_tf.ApplyPoint(p0);
+                        const PickVec3f wp1 = sync_tf.ApplyPoint(p1);
+                        extra_props.push_back({"Start (X, Y, Z)", FormatVec3(wp0.x, wp0.y, wp0.z, 3) + " m"});
+                        extra_props.push_back({"End (X, Y, Z)", FormatVec3(wp1.x, wp1.y, wp1.z, 3) + " m"});
+                        extra_props.push_back({"Length", FormatFixed(len, 3) + " m"});
+                    }
+                    details.SetField("x0", m.x0);
+                    details.SetField("y0", m.y0);
+                    details.SetField("z0", m.z0);
+                    details.SetField("x1", m.x1);
+                    details.SetField("y1", m.y1);
+                    details.SetField("z1", m.z1);
+                    details.SetField("length", static_cast<double>(len));
+                }
+                // 14. 3D 朝向相机文本
+                else if constexpr (std::is_same_v<T, MarkerText3D>) {
+                    m_kind = PickableEntityKind::MarkerText3D;
+                    is_text_marker = true;
+                    if (!m.text.empty()) {
+                        const PickVec3f anchor = sync_tf.ApplyPoint(
+                            {static_cast<float>(m.x), static_cast<float>(m.y), static_cast<float>(m.z)}
+                        );
+                        float world_w = 0.0f;
+                        float world_h = 0.0f;
+                        EstimateTextQuadSize(m.text, static_cast<float>(m.height), world_w, world_h);
+                        AppendTextQuadGeom(m_geom, anchor, cam_right, cam_up, world_w, world_h, wireframe);
+
+                        extra_props.push_back({"Text", m.text});
+                        extra_props.push_back({"Anchor (X, Y, Z)", FormatVec3(anchor.x, anchor.y, anchor.z, 3) + " m"});
+                        extra_props.push_back({"Line Height", FormatFixed(m.height, 3) + " m"});
+                        details.SetField("text", m.text);
+                        details.SetField("x", m.x);
+                        details.SetField("y", m.y);
+                        details.SetField("z", m.z);
+                        details.SetField("height", m.height);
+                    }
+                }
+                // 15. 3D 多边形
+                else if constexpr (std::is_same_v<T, MarkerPolygon3D>) {
+                    m_kind = PickableEntityKind::MarkerPolygon3D;
+                    const size_t n_pts = m.vertices.size();
+                    if (n_pts >= 3) {
+                        std::vector<PickVec3f> pts3d;
+                        pts3d.reserve(n_pts);
+                        for (const auto& v : m.vertices) {
+                            pts3d.push_back(
+                                {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}
+                            );
+                        }
+                        if (wireframe) {
+                            for (size_t i = 0; i < n_pts; ++i) {
+                                PushLine(m_geom, sync_tf, pts3d[i], pts3d[(i + 1) % n_pts]);
+                            }
+                        } else {
+                            PickVec3f normal{0.0f, 0.0f, 0.0f};
+                            PickVec3f centroid{0.0f, 0.0f, 0.0f};
+                            for (size_t i = 0; i < n_pts; ++i) {
+                                const PickVec3f& curr = pts3d[i];
+                                const PickVec3f& next = pts3d[(i + 1) % n_pts];
+                                normal.x += (curr.y - next.y) * (curr.z + next.z);
+                                normal.y += (curr.z - next.z) * (curr.x + next.x);
+                                normal.z += (curr.x - next.x) * (curr.y + next.y);
+                                centroid = centroid + curr;
+                            }
+                            centroid = centroid * (1.0f / static_cast<float>(n_pts));
+                            const float nlen = std::sqrt(Dot(normal, normal));
+                            const PickVec3f unit_n =
+                                (nlen > 1e-6f) ? (normal * (1.0f / nlen)) : PickVec3f{0.0f, 0.0f, 1.0f};
+                            PickVec3f u;
+                            PickVec3f v;
+                            MakeOrthonormalBasis(unit_n, u, v);
+                            std::vector<std::pair<float, float>> proj;
+                            proj.reserve(n_pts);
+                            for (const auto& pt : pts3d) {
+                                const PickVec3f rel = pt - centroid;
+                                proj.emplace_back(Dot(rel, u), Dot(rel, v));
+                            }
+                            const auto tris = TriangulatePolygon2D(proj);
+                            for (const auto& tri : tris) {
+                                PushTriangle(m_geom, sync_tf, pts3d[tri[0]], pts3d[tri[1]], pts3d[tri[2]]);
+                            }
+                        }
+                        extra_props.push_back({"Vertex Count", std::to_string(n_pts)});
+                        extra_props.push_back({
+                            "Bounds Min",
+                            FormatVec3(m_geom.bounds.min_pt.x, m_geom.bounds.min_pt.y, m_geom.bounds.min_pt.z, 3) + " m"
+                        });
+                        extra_props.push_back({
+                            "Bounds Max",
+                            FormatVec3(m_geom.bounds.max_pt.x, m_geom.bounds.max_pt.y, m_geom.bounds.max_pt.z, 3) + " m"
+                        });
+                        details.SetField("vertex_count", static_cast<int64_t>(n_pts));
+                        JsonValue verts = JsonValue::MakeArray();
+                        for (const auto& v : m.vertices) {
+                            JsonValue pt_obj = JsonValue::MakeObject();
+                            pt_obj.SetField("x", v.x);
+                            pt_obj.SetField("y", v.y);
+                            pt_obj.SetField("z", v.z);
+                            verts.PushBack(std::move(pt_obj));
+                        }
+                        details.SetField("vertices", std::move(verts));
+                    }
+                }
+            },
+            primitive
+        );
+
+        if (m_geom.Empty()) {
+            continue;
+        }
+
+        ++type_counts[type_name];
+
+        // 仅不透明实心几何体写入遮挡深度缓冲；半透明/线框/文本与 OpenGL glDepthMask(GL_FALSE) 一致不遮挡背景
+        if (collect_occluders && is_opaque_fill && !is_text_marker && !m_geom.triangles.empty()) {
+            scene.occluder_triangles.insert(
+                scene.occluder_triangles.end(),
+                m_geom.triangles.begin(),
+                m_geom.triangles.end()
+            );
+        }
+
+        if (granularity == SelectionGranularity::Object) {
+            AppendGeometryInto(object_combined, m_geom);
+            continue;
+        }
+
+        SelectedItem item;
+        item.id.pick_id = scene.next_pick_id++;
+        item.id.renderer_id = marker_cfg.id;
+        item.id.renderer_name = marker_cfg.name;
+        item.id.renderer_kind = RendererKind::MarkerArray;
+        item.id.data_type = DataType::MarkerArray;
+        item.id.topic = marker_cfg.topic;
+        item.id.data_ts_ms = latest->data_ts_ms;
+        item.id.snapshot_ts_ms = snapshot.timestamp_ms;
+        item.id.coord_frame = frame_str;
+        item.id.level = SelectionGranularity::Element;
+        item.id.entity_kind = m_kind;
+        item.id.element_index = static_cast<int64_t>(idx);
+        item.id.part_name = "marker:" + std::to_string(idx) + ":" + type_name;
+        item.id.key = marker_cfg.id + "|" + marker_cfg.topic + "|marker:" + std::to_string(idx);
+
+        item.display_title =
+            marker_cfg.name + " · " + PickableEntityKindDisplayName(m_kind) + " #" + std::to_string(idx);
+        item.badge_text = PickableEntityKindDisplayName(m_kind);
+
+        PopulateCommonProvenanceProperties(item.properties, item.id);
+        item.properties.push_back({"Marker Index", "#" + std::to_string(idx)});
+        item.properties.push_back({"Render Mode", marker_cfg.render_mode});
+        for (auto& prop : extra_props) {
+            item.properties.push_back(std::move(prop));
+        }
+        if (!sync_info.empty()) {
+            item.properties.push_back({"Sync Pose", sync_info});
+            details.SetField("sync_pose", sync_info);
+        }
+        item.details = std::move(details);
+        item.geometry = std::move(m_geom);
+        scene.entities.push_back(std::move(item));
+    }
+
+    if (granularity == SelectionGranularity::Object && !object_combined.Empty()) {
+        SelectedItem obj;
+        obj.id.pick_id = scene.next_pick_id++;
+        obj.id.renderer_id = marker_cfg.id;
+        obj.id.renderer_name = marker_cfg.name;
+        obj.id.renderer_kind = RendererKind::MarkerArray;
+        obj.id.data_type = DataType::MarkerArray;
+        obj.id.topic = marker_cfg.topic;
+        obj.id.data_ts_ms = latest->data_ts_ms;
+        obj.id.snapshot_ts_ms = snapshot.timestamp_ms;
+        obj.id.coord_frame = frame_str;
+        obj.id.level = SelectionGranularity::Object;
+        obj.id.entity_kind = PickableEntityKind::MarkerArrayObject;
+        obj.id.part_name = "marker_array";
+        obj.id.key = marker_cfg.id + "|" + marker_cfg.topic + "|object";
+
+        obj.display_title = marker_cfg.name;
+        obj.badge_text = "Marker Array";
+
+        PopulateCommonProvenanceProperties(obj.properties, obj.id);
+        obj.properties.push_back({"Marker Count", std::to_string(marker_payload->markers.size())});
+        obj.properties.push_back({"Render Mode", marker_cfg.render_mode});
+        obj.properties.push_back({"Alpha", FormatFixed(marker_cfg.alpha, 2)});
+
+        std::string breakdown_text;
+        JsonValue by_type = JsonValue::MakeObject();
+        for (const auto& [tname, cnt] : type_counts) {
+            if (!breakdown_text.empty()) {
+                breakdown_text += ", ";
+            }
+            breakdown_text += tname + ":" + std::to_string(cnt);
+            by_type.SetField(tname, cnt);
+        }
+        if (!breakdown_text.empty()) {
+            obj.properties.push_back({"Types", breakdown_text});
+        }
+        obj.properties.push_back({
+            "Bounds Min",
+            FormatVec3(object_combined.bounds.min_pt.x, object_combined.bounds.min_pt.y, object_combined.bounds.min_pt.z, 3) + " m"
+        });
+        obj.properties.push_back({
+            "Bounds Max",
+            FormatVec3(object_combined.bounds.max_pt.x, object_combined.bounds.max_pt.y, object_combined.bounds.max_pt.z, 3) + " m"
+        });
+        if (!sync_info.empty()) {
+            obj.properties.push_back({"Sync Pose", sync_info});
+        }
+
+        JsonValue details = JsonValue::MakeObject();
+        details.SetField("marker_count", static_cast<int64_t>(marker_payload->markers.size()));
+        details.SetField("render_mode", marker_cfg.render_mode);
+        details.SetField("alpha", static_cast<double>(marker_cfg.alpha));
+        details.SetField("line_width", static_cast<double>(marker_cfg.line_width));
+        details.SetField("by_type", std::move(by_type));
+        if (!sync_info.empty()) {
+            details.SetField("sync_pose", sync_info);
+        }
+        obj.details = std::move(details);
+        obj.geometry = std::move(object_combined);
+        scene.entities.push_back(std::move(obj));
+    }
+}
+
 PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
                                  const std::vector<RendererConfigPtr>& renderers,
                                  CoordFrame coord_frame,
+                                 const CameraState& camera,
                                  SelectionGranularity granularity,
                                  bool collect_occluders) {
     PickableScene scene;
@@ -1177,10 +2694,12 @@ PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
             continue;
         }
 
-        // 参考辅助网格不参与拾取；坐标轴同样不参与拾取，仅在需要遮挡判定时可选忽略（坐标轴是参考物，不挡数据）
+        // 参考辅助网格、坐标轴及非 3D 面板渲染器不参与拾取
         if (renderer_ptr->Kind() == RendererKind::Grid ||
             renderer_ptr->Kind() == RendererKind::Axes ||
-            renderer_ptr->Kind() == RendererKind::LogView) {
+            renderer_ptr->Kind() == RendererKind::LogView ||
+            renderer_ptr->Kind() == RendererKind::Details ||
+            renderer_ptr->Kind() == RendererKind::Images) {
             continue;
         }
 
@@ -1930,6 +3449,25 @@ PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
                     snapshot.timestamp_ms, coord_frame, granularity, kind, part, std::move(arrow_geom)
                 ));
             }
+            continue;
+        }
+
+        // 4. 多路径渲染器（Path：对象级为完整路径，元素级拆分为路径航点 PathPoint 与折线段 PathSegment）
+        if (const auto* path_cfg =
+                dynamic_cast<const PathRendererConfig*>(renderer_ptr.get())) {
+            BuildPathPickables(
+                scene, snapshot, *path_cfg, coord_frame, granularity, collect_occluders
+            );
+            continue;
+        }
+
+        // 5. 通用几何图元数组渲染器（MarkerArray：支持 15 种 2D/3D 图元的独立选择与填充/线框模式）
+        if (const auto* marker_cfg =
+                dynamic_cast<const MarkerArrayRendererConfig*>(renderer_ptr.get())) {
+            BuildMarkerArrayPickables(
+                scene, snapshot, *marker_cfg, coord_frame, camera, granularity, collect_occluders
+            );
+            continue;
         }
     }
 
@@ -2132,7 +3670,7 @@ BoxSelectionResult ExecuteBoxSelection(
     const CoreMat4f vp = ComputeCoreViewProjectionMatrix(camera, vw, vh);
     const bool visible_only = (options.occlusion == SelectionOcclusion::VisibleOnly);
     PickableScene scene = BuildPickableScene(
-        snapshot, renderers, coord_frame, options.granularity, visible_only
+        snapshot, renderers, coord_frame, camera, options.granularity, visible_only
     );
 
     std::unique_ptr<SoftwareDepthBuffer> depth_buf;

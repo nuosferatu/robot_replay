@@ -53,7 +53,7 @@ CoreMat4f ComputeCoreViewProjectionMatrix(const CameraState& camera,
 
 // 方案 A 统一 3D 视口框选核心入口：
 // - 根据当前 WorldSnapshot、启用的渲染器列表、坐标系与相机参数构建轻量可拾取描述层；
-// - 支持对象级（完整消息）与元素级（点、箭头、射线、2D 圆形机身、3D 圆柱机身，并预留线段/面/栅格/模型）；
+// - 支持对象级（完整消息）与元素级（点、箭头、射线、2D 圆形机身、3D 圆柱机身、路径航点/折线段、MarkerArray 15 种 2D/3D 图元）；
 // - 支持相交即选（Intersect）与完全包含（Contain）；
 // - 支持穿透全选（PassThrough）与基于 CPU 线性深度缓冲的仅可见面选中（VisibleOnly）。
 BoxSelectionResult ExecuteBoxSelection(

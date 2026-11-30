@@ -1,5 +1,7 @@
 #include <filesystem>
 
+#include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QLocale>
@@ -42,6 +44,55 @@ void ConfigureOpenGlGraphicsApi() {
     QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
 }
 
+// 解析随代码仓库同步持久化的 config/ 目录（优先仓库内 config/，脱离仓库独立安装时兜底平台配置目录）
+std::filesystem::path ResolveRepositoryConfigDir() {
+    const QString env_dir = qEnvironmentVariable("ROBOT_REPLAY_CONFIG_DIR").trimmed();
+    if (!env_dir.isEmpty()) {
+        return robot_replay::PathFromUtf8(QDir::cleanPath(env_dir).toStdString());
+    }
+
+    auto find_repo_config = [](const QString& start_dir, int max_depth) -> QString {
+        if (start_dir.isEmpty()) {
+            return QString();
+        }
+        QDir cursor(start_dir);
+        for (int depth = 0; depth < max_depth; ++depth) {
+            const bool has_config_dir = QFileInfo(cursor.filePath(QStringLiteral("config"))).isDir();
+            const bool has_cmake =
+                QFileInfo(cursor.filePath(QStringLiteral("CMakeLists.txt"))).isFile();
+            const bool has_src = QFileInfo(cursor.filePath(QStringLiteral("src"))).isDir();
+            if ((has_cmake && has_src) || (has_config_dir && (has_cmake || has_src))) {
+                return QDir::cleanPath(cursor.filePath(QStringLiteral("config")));
+            }
+            if (!cursor.cdUp()) {
+                break;
+            }
+        }
+        return QString();
+    };
+
+    const QString from_cwd = find_repo_config(QDir::currentPath(), 6);
+    if (!from_cwd.isEmpty()) {
+        return robot_replay::PathFromUtf8(from_cwd.toStdString());
+    }
+
+    const QString from_app = find_repo_config(QCoreApplication::applicationDirPath(), 8);
+    if (!from_app.isEmpty()) {
+        return robot_replay::PathFromUtf8(from_app.toStdString());
+    }
+
+#ifdef ROBOT_REPLAY_SOURCE_DIR
+    const QString source_root = QString::fromUtf8(ROBOT_REPLAY_SOURCE_DIR);
+    if (!source_root.isEmpty() && QFileInfo(source_root).isDir()) {
+        return robot_replay::PathFromUtf8(
+            QDir::cleanPath(QDir(source_root).filePath(QStringLiteral("config"))).toStdString());
+    }
+#endif
+
+    const QString fallback = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    return robot_replay::PathFromUtf8(fallback.toStdString());
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -59,11 +110,12 @@ int main(int argc, char* argv[]) {
     // 加载随软件绑定的 UI 非等宽字体与 Maple Mono CN 等宽字体
     const robot_replay::LoadedFontFamilies fonts = robot_replay::LoadBundledFonts();
 
-    // 使用平台标准应用配置目录持久化 preferences.json 与 workspaces/*.json
-    const QString config_root = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    // 使用仓库内 config/ 目录持久化全局记忆（preferences.json）与各工作区布局/参数（workspaces/<name>/），
+    // 便于随代码仓库同步至其他设备完整复原状态
+    const std::filesystem::path config_root = ResolveRepositoryConfigDir();
     robot_replay::AppController controller(
         robot_replay::DualBufferConfig{},
-        robot_replay::PathFromUtf8(config_root.toStdString())
+        config_root
     );
 
     // 注入纯 C++ 场景提供器给 OpenGL 视口（零 QML 大数据序列化）
@@ -92,6 +144,10 @@ int main(int argc, char* argv[]) {
         "RobotReplay.Render", 1, 0, "GlViewport");
     qmlRegisterType<robot_replay::TrackTimelineItem>(
         "RobotReplay.App", 1, 0, "TrackTimelineView");
+    qmlRegisterType<robot_replay::TrackMinimapItem>(
+        "RobotReplay.App", 1, 0, "TrackMinimapView");
+    qmlRegisterType<robot_replay::TrackRulerItem>(
+        "RobotReplay.App", 1, 0, "TrackRulerView");
     qmlRegisterSingletonInstance(
         "RobotReplay.App", 1, 0, "AppViewModel", &view_model);
 

@@ -1,0 +1,14 @@
+{
+    "parser": {
+        "MultiTofPointsParser": true,
+        "PerceptorLogParser": true,
+        "PointCloudBinParser": false,
+        "RrldrFprintfParser": true,
+        "SlamPose3DParser": true,
+        "StereoPointsParser": true
+    },
+    "simulation": {
+        "feed_mode": "Follow Playback",
+        "sim_speed": "1x"
+    }
+}

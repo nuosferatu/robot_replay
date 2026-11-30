@@ -1,0 +1,14 @@
+{
+    "parser": {
+        "DetailsTextParser": true,
+        "MarkerArrayTextParser": true,
+        "MonoImageDirParser": true,
+        "PoseTextParser": true,
+        "RuntimeLogParser": true,
+        "StereoImageDirParser": true
+    },
+    "simulation": {
+        "feed_mode": "Follow Playback",
+        "sim_speed": "1x"
+    }
+}

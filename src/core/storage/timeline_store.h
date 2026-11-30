@@ -188,13 +188,25 @@ public:
     std::vector<int64_t> ListUniqueTimestamps(DataType data_type,
                                               const std::string& topic) const;
 
-    // 将指定轨道在快照仓库中的时间戳投影到 [0, pixel_bins - 1] 像素占用数组（仅置 1，不清除已有标记）
+    // 将指定轨道在快照仓库中的时间戳投影到 [0, pixel_bins - 1] 像素占用数组（仅投影 [start_ts_ms, end_ts_ms] 内的点，仅置 1）
     void MarkOccupiedPixels(DataType data_type,
                             const std::string& topic,
                             int64_t start_ts_ms,
                             int64_t end_ts_ms,
                             int pixel_bins,
                             std::vector<uint8_t>& occupied) const;
+
+    // O(log N) 查询指定轨道在 [min_ts_ms, max_ts_ms] 内距 target_ts_ms 最近的去重时间戳
+    std::optional<int64_t> FindNearestTimestamp(DataType data_type,
+                                                const std::string& topic,
+                                                int64_t target_ts_ms,
+                                                int64_t min_ts_ms,
+                                                int64_t max_ts_ms) const;
+
+    // O(log N) 查询指定轨道在精确时间戳 ts_ms 下的全部数据记录（零载荷拷贝）
+    std::vector<DataRecord> QueryRecordsAtTimestamp(DataType data_type,
+                                                    const std::string& topic,
+                                                    int64_t ts_ms) const;
 
     JsonValue SummaryToJson() const;
 
