@@ -35,6 +35,9 @@ public:
     WorkspaceRegistry& Workspaces() { return workspace_registry_; }
     const WorkspaceRegistry& Workspaces() const { return workspace_registry_; }
 
+    // 注册外部扩展工作区（如可选的 gRPC 算法工作区），并同步刷新可用列表与当前激活工作区参数
+    void RegisterWorkspace(const std::string& name, WorkspaceRegistry::Factory factory);
+
     // 返回当前激活工作区的 C++ 参数配置 Schema（决定 Configuration 窗口如何动态渲染与校验）
     WorkspaceConfigSchema ActiveWorkspaceSchema() const;
 

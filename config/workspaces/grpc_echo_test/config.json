@@ -1,0 +1,21 @@
+{
+    "algorithm": {
+        "endpoint": "127.0.0.1:50051",
+        "mode": "Managed",
+        "output_prefix": "/echo",
+        "server_binary": "/workspace/robot_replay/build/src/rpc/echo_algo_server"
+    },
+    "parser": {
+        "MultiTofPointsParser": true,
+        "PerceptorLogParser": true,
+        "PointCloudBinParser": true,
+        "PoseTextParser": false,
+        "RrldrFprintfParser": true,
+        "SlamPose3DParser": true,
+        "StereoPointsParser": true
+    },
+    "simulation": {
+        "feed_mode": "Follow Playback",
+        "sim_speed": "1x"
+    }
+}

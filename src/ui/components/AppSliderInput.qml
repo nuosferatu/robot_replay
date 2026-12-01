@@ -11,7 +11,7 @@ Item {
     property real maxValue: 1.0
     property real step: 0.01
     property int decimals: 2
-    property int inputWidth: 42
+    property int inputWidth: Theme.sliderInputWidth
     property bool enabledState: true
     property string tooltipText: ""
     property string statusHint: ""

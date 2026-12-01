@@ -21,16 +21,44 @@ elseif(MSVC)
     add_compile_options(/utf-8)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick OpenGL Test)
-
-qt_standard_project_setup(REQUIRES 6.5)
-
+option(ROBOT_REPLAY_BUILD_GUI "Build Qt6 GUI application and OpenGL renderer" ON)
 option(ROBOT_REPLAY_BUILD_TESTS "Build unit tests for core modules" ON)
+option(ROBOT_REPLAY_ENABLE_GRPC "Enable out-of-process gRPC algorithm bridge and echo server" ON)
+
+if(ROBOT_REPLAY_BUILD_GUI)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick OpenGL Test)
+    qt_standard_project_setup(REQUIRES 6.5)
+endif()
+
+set(ROBOT_REPLAY_GRPC_AVAILABLE OFF)
+if(ROBOT_REPLAY_ENABLE_GRPC)
+    find_program(PROTOC_EXECUTABLE protoc)
+    find_program(GRPC_CPP_PLUGIN_EXECUTABLE grpc_cpp_plugin)
+    find_package(PkgConfig QUIET)
+    if(PKG_CONFIG_FOUND)
+        pkg_check_modules(GRPC_DEPS QUIET IMPORTED_TARGET grpc++ protobuf)
+    endif()
+
+    if(PROTOC_EXECUTABLE AND GRPC_CPP_PLUGIN_EXECUTABLE AND TARGET PkgConfig::GRPC_DEPS)
+        set(ROBOT_REPLAY_GRPC_AVAILABLE ON)
+        message(STATUS "Robot Replay gRPC bridge enabled (protoc: ${PROTOC_EXECUTABLE})")
+    else()
+        message(WARNING
+            "ROBOT_REPLAY_ENABLE_GRPC is ON, but protoc/grpc_cpp_plugin/grpc++/protobuf were not all found; "
+            "skipping gRPC algorithm bridge targets.")
+    endif()
+endif()
 
 add_subdirectory(src/core)
-add_subdirectory(src/render)
-add_subdirectory(src/ui)
-add_subdirectory(src/app)
+add_subdirectory(src/algo)
+if(ROBOT_REPLAY_GRPC_AVAILABLE)
+    add_subdirectory(src/rpc)
+endif()
+if(ROBOT_REPLAY_BUILD_GUI)
+    add_subdirectory(src/render)
+    add_subdirectory(src/ui)
+    add_subdirectory(src/app)
+endif()
 
 if(ROBOT_REPLAY_BUILD_TESTS)
     enable_testing()

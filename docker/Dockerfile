@@ -33,6 +33,11 @@ RUN set -eux; \
     pkg-config \
     git \
     ca-certificates \
+    # 独立进程算法桥接所需的 Protobuf / gRPC 工具与开发库
+    libgrpc++-dev \
+    libprotobuf-dev \
+    protobuf-compiler \
+    protobuf-compiler-grpc \
     # 安装 Qt6 官方二进制所需工具（同时支持运行 scripts/generate_sample_data.py）
     python3 \
     python3-pip \

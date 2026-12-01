@@ -19,6 +19,9 @@
 #include "core/state/app_controller.h"
 #include "core/storage/path_utf8.h"
 #include "render/gl_viewport_item.h"
+#ifdef ROBOT_REPLAY_ENABLE_GRPC
+#include "rpc/grpc_echo_workspace.h"
+#endif
 
 Q_IMPORT_QML_PLUGIN(RobotReplayPlugin)
 
@@ -117,6 +120,12 @@ int main(int argc, char* argv[]) {
         robot_replay::DualBufferConfig{},
         config_root
     );
+#ifdef ROBOT_REPLAY_ENABLE_GRPC
+    controller.RegisterWorkspace(
+        robot_replay::rpc::GrpcEchoWorkspace::WORKSPACE_NAME,
+        []() { return std::make_unique<robot_replay::rpc::GrpcEchoWorkspace>(); }
+    );
+#endif
 
     // 注入纯 C++ 场景提供器给 OpenGL 视口（零 QML 大数据序列化）
     robot_replay::GlViewportItem::SetGlobalSceneProvider([&controller]() {

@@ -72,7 +72,7 @@ Item {
                 objectName: "speedDecButton"
                 anchors.verticalCenter: parent.verticalCenter
                 iconSource: ":/ui_icons/minus.png"
-                iconSize: 19
+                iconSize: Theme.iconSizeLg
                 borderless: true
                 enabledState: root.canDecrease
                 tooltipText: TooltipBus.text("playback.speed_decrease")
@@ -99,7 +99,7 @@ Item {
                 objectName: "speedIncButton"
                 anchors.verticalCenter: parent.verticalCenter
                 iconSource: ":/ui_icons/plus.png"
-                iconSize: 19
+                iconSize: Theme.iconSizeLg
                 borderless: true
                 enabledState: root.canIncrease
                 tooltipText: TooltipBus.text("playback.speed_increase")
@@ -111,7 +111,7 @@ Item {
                 objectName: "speedMaxButton"
                 anchors.verticalCenter: parent.verticalCenter
                 iconSource: ":/ui_icons/max_speed.png"
-                iconSize: 19
+                iconSize: Theme.iconSizeLg
                 borderless: true
                 active: root.isMax
                 activeForegroundColor: "#FFD15B"
@@ -138,7 +138,7 @@ Item {
                 Text {
                     id: actualSpeedLabel
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: "Playback: " + root.actualSpeedText
+                    text: I18n.tr("speed.playback_prefix") + root.actualSpeedText
                     font.family: Theme.fontFamily
                     font.pixelSize: 10
                     color: Theme.textMuted
@@ -147,7 +147,7 @@ Item {
                 Text {
                     id: simSpeedLabel
                     anchors.horizontalCenter: parent.horizontalCenter
-                    text: "Simulation: " + root.actualSimSpeedText
+                    text: I18n.tr("speed.simulation_prefix") + root.actualSimSpeedText
                     font.family: Theme.fontFamily
                     font.pixelSize: 10
                     color: Theme.textMuted

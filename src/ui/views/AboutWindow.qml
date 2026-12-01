@@ -27,7 +27,7 @@ Window {
     maximumWidth: targetWidth
     maximumHeight: targetHeight
 
-    title: "About Robot Replay"
+    title: I18n.tr("about.title")
     color: Theme.bgSurface
     modality: Qt.ApplicationModal
     flags: Qt.Dialog | Qt.FramelessWindowHint
@@ -59,7 +59,7 @@ Window {
         resizable: false
         showClose: true
         titleBarContextMenuItems: [
-            { id: "close", label: "Close" }
+            { id: "close", label: I18n.tr("common.close") }
         ]
         onCloseRequested: aboutWindow.closeRequested()
         onContextMenuActionTriggered: function(actionId) {
@@ -106,7 +106,7 @@ Window {
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.Wrap
                 lineHeight: 1.4
-                text: "A desktop replay simulation and log analysis tool for robotics development, providing synchronized 3D visualization, timeline inspection, and customizable workspaces."
+                text: I18n.tr("about.description")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
                 color: Theme.textSecondary

@@ -101,13 +101,13 @@ Item {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        title: "Images Panel"
-        windowTitle: "Images Panel"
+        title: I18n.tr("panel.images")
+        windowTitle: I18n.tr("panel.images")
         detachedDefaultWidth: Math.max(360, root.defaultDetachedWidth)
         detachedDefaultHeight: 540
         uiDebugActive: root.uiDebugActive
         uiDebugShowLabels: root.uiDebugShowLabels
-        statusBarDefaultHint: "Hover over images controls or cards for information."
+        statusBarDefaultHint: I18n.tr("images.default_hint")
 
         onHeaderContextMenuRequested: function(anchorItem, localX, localY) {
             if (!root.popupController) {
@@ -119,9 +119,9 @@ Item {
                 localX,
                 localY,
                 [
-                    { id: "float", label: "Float Window" },
+                    { id: "float", label: I18n.tr("common.float_window") },
                     { type: "separator" },
-                    { id: "close", label: "Close" }
+                    { id: "close", label: I18n.tr("common.close") }
                 ],
                 function(actionId) {
                     if (actionId === "float") {
@@ -156,7 +156,7 @@ Item {
                     id: decayLabel
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Decay (ms)"
+                    text: I18n.tr("displays.prop_decay_ms")
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeXs
                     color: Theme.textSecondary
@@ -364,7 +364,7 @@ Item {
                                                 Rectangle {
                                                     id: imgHeader
                                                     width: parent.width
-                                                    height: 24
+                                                    height: Theme.rowHeight
                                                     color: imgHeaderMouse.containsMouse ? Theme.bgHover : Theme.bgHeader
 
                                                     MouseArea {
@@ -461,7 +461,7 @@ Item {
                                                             font.family: Theme.monoFontFamily
                                                             font.pixelSize: 10
                                                             color: Theme.statusWarn
-                                                            text: "Image unavailable"
+                                                            text: I18n.tr("images.unavailable")
                                                         }
 
                                                         AppTooltipArea {
@@ -492,8 +492,8 @@ Item {
                 font.pixelSize: Theme.fontSizeXs
                 color: Theme.textMuted
                 text: AppViewModel.hasPlaybackData
-                          ? "No active images within the current decay window."
-                          : "Start playback and bind an Images topic in Displays to inspect camera frames."
+                          ? I18n.tr("images.empty_active")
+                          : I18n.tr("images.empty_idle")
             }
 
             // 极简竖向滚动条

@@ -1,0 +1,481 @@
+syntax = "proto3";
+
+package robot_replay.rpc;
+
+// 平台数据类型枚举（与 core/model/data_types.h 中的 DataType 保持严格对应）
+enum DataType {
+    DATA_TYPE_UNKNOWN = 0;
+    DATA_TYPE_POINT_CLOUD_3D = 1;
+    DATA_TYPE_MULTI_TOF_POINTS = 2;
+    DATA_TYPE_STEREO_POINTS = 3;
+    DATA_TYPE_MULTI_LASER = 4;
+    DATA_TYPE_POSE_2D = 5;
+    DATA_TYPE_POSE_3D = 6;
+    DATA_TYPE_GYRO_ODO = 7;
+    DATA_TYPE_TEXT_LOG = 8;
+    DATA_TYPE_DETAILS = 9;
+    DATA_TYPE_IMAGES = 10;
+    DATA_TYPE_PATH = 11;
+    DATA_TYPE_MARKER_ARRAY = 12;
+}
+
+// 算法声明的输入订阅规则：
+// - data_type == DATA_TYPE_UNKNOWN 且 topic 为空或 "*" 表示订阅全部支持的数据；
+// - data_type 指定且 topic 为空或 "*" 表示按类型订阅；
+// - data_type 与 topic 均指定表示精确订阅该轨道。
+message SubscriptionSpec {
+    DataType data_type = 1;
+    string topic = 2;
+}
+
+message HealthCheckRequest {}
+
+message HealthCheckResponse {
+    bool healthy = 1;
+    string status_message = 2;
+}
+
+message CapabilitiesRequest {}
+
+message CapabilitiesResponse {
+    string algo_name = 1;
+    string algo_version = 2;
+    string default_output_prefix = 3;
+    repeated SubscriptionSpec subscriptions = 4;
+}
+
+message InitSessionRequest {
+    string session_id = 1;
+    string config_json = 2;
+    string output_prefix = 3;
+}
+
+message InitSessionResponse {
+    bool ok = 1;
+    string error_message = 2;
+    repeated SubscriptionSpec active_subscriptions = 3;
+}
+
+message StopSessionRequest {
+    string session_id = 1;
+}
+
+message StopSessionResponse {
+    bool ok = 1;
+    string error_message = 2;
+}
+
+// -------------------- 通用基础结构 --------------------
+
+message Point3f {
+    float x = 1;
+    float y = 2;
+    float z = 3;
+    float intensity = 4;
+}
+
+message Vec3d {
+    double x = 1;
+    double y = 2;
+    double z = 3;
+}
+
+message KeyValueEntry {
+    string key = 1;
+    string value = 2;
+}
+
+// -------------------- 1. PointCloud3D --------------------
+
+message PointCloud3DPayload {
+    repeated Point3f points = 1;
+}
+
+// -------------------- 2. MultiTofPoints --------------------
+
+message TofPoint3D {
+    float x = 1;
+    float y = 2;
+    float z = 3;
+    uint32 amplitude = 4;
+    uint32 row = 5;
+    uint32 col = 6;
+    float confidence = 7;
+    uint32 flag = 8;
+}
+
+message TofSubCloud {
+    uint32 sensor_id = 1;           // 0=top, 1=rear, 2=bottom
+    uint32 exposure = 2;            // 对应 TofExposureType
+    uint32 expose_time = 3;
+    uint32 frame_timestamp_ms = 4;
+    repeated TofPoint3D points = 5;
+}
+
+message MultiTofPointsPayload {
+    repeated TofSubCloud sub_clouds = 1;
+}
+
+// -------------------- 3. StereoPoints --------------------
+
+message StereoPoint3D {
+    float x = 1;
+    float y = 2;
+    float z = 3;
+    float correct_z = 4;
+    uint32 classify = 5;
+    int32 cluster_id = 6;
+}
+
+message StereoCluster {
+    uint32 classify = 1;
+    uint32 object_class = 2;
+    uint32 room_class = 3;
+    bool corners_valid = 4;
+    uint32 begin_index = 5;
+    uint32 point_count = 6;
+    repeated int32 detection_box = 7;  // 固定 4 个 int16
+    float confidence = 8;
+    repeated int32 pixel_range = 9;    // 固定 4 个 int16
+    repeated Point3f corners = 10;     // 固定 4 个 Point3f
+}
+
+message StereoClusterInfo {
+    uint32 item_version = 1;
+    uint32 detection_cluster_count = 2;
+    bool led_on = 3;
+    uint32 version = 4;
+    repeated StereoCluster clusters = 5;
+}
+
+message StereoDisparityMeta {
+    uint32 item_version = 1;
+    int32 width = 2;
+    int32 height = 3;
+    int32 horizontal_offset = 4;
+    int32 vertical_offset = 5;
+    string source_path = 6;
+    uint64 source_offset = 7;
+}
+
+message StereoPointsPayload {
+    double slam_pose_x = 1;
+    double slam_pose_y = 2;
+    double slam_pose_yaw_rad = 3;
+    double odom_pose_x = 4;
+    double odom_pose_y = 5;
+    double odom_pose_yaw_rad = 6;
+    float yaw_speed = 7;
+    uint32 sub_version = 8;
+    uint32 point_size = 9;
+    repeated uint32 classify_counts = 10;
+    repeated StereoPoint3D points = 11;
+    StereoClusterInfo cluster_info = 12;
+    StereoDisparityMeta disparity_info = 13;
+}
+
+// -------------------- 4. MultiLaser --------------------
+
+message LaserBeam {
+    float rho = 1;
+    float theta = 2;
+    uint32 intensity = 3;
+    uint32 flag = 4;
+}
+
+message LaserScan {
+    repeated LaserBeam beams = 1;
+}
+
+message MultiLaserPayload {
+    uint32 id = 1;
+    float max_range = 2;
+    repeated LaserScan scans = 3;
+}
+
+// -------------------- 5. Pose2D --------------------
+
+message Pose2DPayload {
+    double x = 1;
+    double y = 2;
+    double yaw_rad = 3;
+}
+
+// -------------------- 6. Pose3D --------------------
+
+message Pose3DPayload {
+    double x = 1;
+    double y = 2;
+    double z = 3;
+    double qx = 4;
+    double qy = 5;
+    double qz = 6;
+    double qw = 7;
+}
+
+// -------------------- 7. GyroOdo --------------------
+
+message GyroOdoMouse {
+    int32 x = 1;
+    int32 y = 2;
+    uint32 image_quality = 3;
+    uint32 shutter = 4;
+    uint32 lt_src = 5;
+    uint32 init_ok = 6;
+    uint32 frame_avg = 7;
+    uint32 qrd = 8;
+    uint32 dirty = 9;
+    int32 mouse_valid_cnt = 10;
+}
+
+message GyroOdoPayload {
+    Pose2DPayload pose = 1;
+    Pose2DPayload odo_gyro_pose = 2;
+    Pose2DPayload revised_pose = 3;
+    Vec3d acceleration = 4;
+    Vec3d euler = 5;
+    Vec3d angular_vel = 6;
+    double actual_v = 7;
+    double actual_w = 8;
+    double desired_v = 9;
+    double desired_w = 10;
+    int32 wheel_left = 11;
+    int32 wheel_right = 12;
+    uint64 mcu_timestamp = 13;
+    double current_left = 14;
+    double current_right = 15;
+    GyroOdoMouse mouse = 16;
+}
+
+// -------------------- 8. TextLog --------------------
+
+message TextLogPayload {
+    string tag = 1;
+    string content = 2;
+    map<string, string> fields = 3;
+}
+
+// -------------------- 9. Details --------------------
+
+message DetailsPayload {
+    repeated KeyValueEntry entries = 1;
+}
+
+// -------------------- 10. Images --------------------
+
+message ImageItem {
+    string key = 1;
+    string path = 2;
+}
+
+message ImagesPayload {
+    repeated ImageItem items = 1;
+}
+
+// -------------------- 11. Path --------------------
+
+message PathPoint {
+    double x = 1;
+    double y = 2;
+    double z = 3;
+    double dir_x = 4;
+    double dir_y = 5;
+    double dir_z = 6;
+}
+
+message SinglePath {
+    repeated PathPoint points = 1;
+}
+
+message PathPayload {
+    repeated SinglePath paths = 1;
+}
+
+// -------------------- 12. MarkerArray --------------------
+
+message MarkerPoint2d {
+    double x = 1;
+    double y = 2;
+}
+
+message MarkerPoint3d {
+    double x = 1;
+    double y = 2;
+    double z = 3;
+}
+
+message MarkerRect2D {
+    double x = 1;
+    double y = 2;
+    double width = 3;
+    double height = 4;
+    double yaw_rad = 5;
+}
+
+message MarkerCircle2D {
+    double x = 1;
+    double y = 2;
+    double radius = 3;
+}
+
+message MarkerLine2D {
+    double x0 = 1;
+    double y0 = 2;
+    double x1 = 3;
+    double y1 = 4;
+}
+
+message MarkerArrow2D {
+    double x0 = 1;
+    double y0 = 2;
+    double x1 = 3;
+    double y1 = 4;
+}
+
+message MarkerText2D {
+    double x = 1;
+    double y = 2;
+    double height = 3;
+    double yaw_rad = 4;
+    string text = 5;
+}
+
+message MarkerTriangle2D {
+    double x0 = 1;
+    double y0 = 2;
+    double x1 = 3;
+    double y1 = 4;
+    double x2 = 5;
+    double y2 = 6;
+}
+
+message MarkerPolygon2D {
+    repeated MarkerPoint2d vertices = 1;
+}
+
+message MarkerSphere3D {
+    double x = 1;
+    double y = 2;
+    double z = 3;
+    double radius = 4;
+}
+
+message MarkerCube3D {
+    double x = 1;
+    double y = 2;
+    double z = 3;
+    double size_x = 4;
+    double size_y = 5;
+    double size_z = 6;
+    double roll_rad = 7;
+    double pitch_rad = 8;
+    double yaw_rad = 9;
+}
+
+message MarkerCone3D {
+    double x0 = 1;
+    double y0 = 2;
+    double z0 = 3;
+    double x1 = 4;
+    double y1 = 5;
+    double z1 = 6;
+    double base_radius = 7;
+}
+
+message MarkerCylinder3D {
+    double x0 = 1;
+    double y0 = 2;
+    double z0 = 3;
+    double x1 = 4;
+    double y1 = 5;
+    double z1 = 6;
+    double radius = 7;
+}
+
+message MarkerLine3D {
+    double x0 = 1;
+    double y0 = 2;
+    double z0 = 3;
+    double x1 = 4;
+    double y1 = 5;
+    double z1 = 6;
+}
+
+message MarkerArrow3D {
+    double x0 = 1;
+    double y0 = 2;
+    double z0 = 3;
+    double x1 = 4;
+    double y1 = 5;
+    double z1 = 6;
+}
+
+message MarkerText3D {
+    double x = 1;
+    double y = 2;
+    double z = 3;
+    double height = 4;
+    string text = 5;
+}
+
+message MarkerPolygon3D {
+    repeated MarkerPoint3d vertices = 1;
+}
+
+message MarkerPrimitive {
+    oneof primitive {
+        MarkerRect2D rect_2d = 1;
+        MarkerCircle2D circle_2d = 2;
+        MarkerLine2D line_2d = 3;
+        MarkerArrow2D arrow_2d = 4;
+        MarkerText2D text_2d = 5;
+        MarkerTriangle2D triangle_2d = 6;
+        MarkerPolygon2D polygon_2d = 7;
+        MarkerSphere3D sphere_3d = 8;
+        MarkerCube3D cube_3d = 9;
+        MarkerCone3D cone_3d = 10;
+        MarkerCylinder3D cylinder_3d = 11;
+        MarkerLine3D line_3d = 12;
+        MarkerArrow3D arrow_3d = 13;
+        MarkerText3D text_3d = 14;
+        MarkerPolygon3D polygon_3d = 15;
+    }
+}
+
+message MarkerArrayPayload {
+    repeated MarkerPrimitive markers = 1;
+}
+
+// 统一消息信封（覆盖平台全部 12 种数据类型）
+message DataEnvelope {
+    string session_id = 1;
+    uint64 seq = 2;
+    string topic = 3;
+    DataType data_type = 4;
+    int64 data_ts_ms = 5;
+    int64 arrival_ts_ms = 6;
+
+    oneof payload {
+        PointCloud3DPayload point_cloud_3d = 10;
+        MultiTofPointsPayload multi_tof_points = 11;
+        Pose2DPayload pose_2d = 12;
+        Pose3DPayload pose_3d = 13;
+        TextLogPayload text_log = 14;
+        PathPayload path = 15;
+        StereoPointsPayload stereo_points = 16;
+        MultiLaserPayload multi_laser = 17;
+        GyroOdoPayload gyro_odo = 18;
+        DetailsPayload details = 19;
+        ImagesPayload images = 20;
+        MarkerArrayPayload marker_array = 21;
+    }
+}
+
+// 独立算法进程对外暴露的统一 gRPC 服务：控制面 Unary + 数据面双向流
+service AlgoService {
+    rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
+    rpc GetCapabilities(CapabilitiesRequest) returns (CapabilitiesResponse);
+    rpc InitSession(InitSessionRequest) returns (InitSessionResponse);
+    rpc StopSession(StopSessionRequest) returns (StopSessionResponse);
+    rpc StreamData(stream DataEnvelope) returns (stream DataEnvelope);
+}

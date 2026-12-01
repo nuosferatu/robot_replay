@@ -6,7 +6,7 @@ Item {
 
     property string text: ""
     property string iconSource: ""
-    property int iconSize: 14
+    property int iconSize: Theme.iconSizeSm
     property bool borderless: false
     property color activeForegroundColor: Theme.accent
     property bool active: false
@@ -14,7 +14,7 @@ Item {
     property bool enabledState: true
     property int horizontalPadding: Theme.spacingMd
     property int fontSize: Theme.fontSizeSm
-    property int minWidth: 54
+    property int minWidth: Theme.buttonMinWidth
     property string tooltipText: ""
     property string statusHint: ""
 

@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <string_view>
 #include <unordered_set>
 
 #include "app/log_list_model.h"
@@ -69,8 +70,9 @@ QVariantMap MergeVariantMaps(QVariantMap base, const QVariantMap& overlay) {
     return base;
 }
 
-// 从内置资源配置文件 :/ui_config/tooltips.json 加载全量提示，并支持配置目录下 tooltips.json 覆盖
-QVariantMap LoadTooltipsCatalog(const std::filesystem::path& config_dir_path) {
+// 从内置资源配置文件 :/ui_config/tooltips.json 加载全量提示，按语言叠加载中文提示词典，
+// 并支持配置目录下同名文件覆盖
+QVariantMap LoadTooltipsCatalog(const std::filesystem::path& config_dir_path, UiLanguage language) {
     QVariantMap catalog;
     auto load_json_map = [](const QString& path, QVariantMap& out_map) -> bool {
         QFile file(path);
@@ -87,6 +89,13 @@ QVariantMap LoadTooltipsCatalog(const std::filesystem::path& config_dir_path) {
 
     load_json_map(QStringLiteral(":/ui_config/tooltips.json"), catalog);
 
+    if (language == UiLanguage::ZhCn) {
+        QVariantMap zh_overlay;
+        if (load_json_map(QStringLiteral(":/ui_config/tooltips_zh_CN.json"), zh_overlay)) {
+            catalog = MergeVariantMaps(std::move(catalog), zh_overlay);
+        }
+    }
+
     const QString primary_config_dir =
         config_dir_path.empty()
             ? QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)
@@ -97,8 +106,65 @@ QVariantMap LoadTooltipsCatalog(const std::filesystem::path& config_dir_path) {
                           user_override)) {
             catalog = MergeVariantMaps(std::move(catalog), user_override);
         }
+        if (language == UiLanguage::ZhCn) {
+            QVariantMap user_zh_override;
+            if (load_json_map(
+                    QDir(primary_config_dir).filePath(QStringLiteral("tooltips_zh_CN.json")),
+                    user_zh_override)) {
+                catalog = MergeVariantMaps(std::move(catalog), user_zh_override);
+            }
+        }
     }
     return catalog;
+}
+
+QString LocalizeStatusMessage(const std::string& raw, UiLanguage language) {
+    if (language != UiLanguage::ZhCn || raw.empty()) {
+        return QString::fromStdString(raw);
+    }
+    if (raw == "Directory selected") {
+        return QStringLiteral("已选择目录");
+    }
+    if (raw == "Layout saved") {
+        return QStringLiteral("布局已保存");
+    }
+    if (raw == "Layout reverted") {
+        return QStringLiteral("布局已撤销");
+    }
+    if (raw == "Playing") {
+        return QStringLiteral("播放中");
+    }
+    if (raw == "Paused") {
+        return QStringLiteral("已暂停");
+    }
+    if (raw == "Stopped") {
+        return QStringLiteral("已停止");
+    }
+    if (raw == "Selection empty") {
+        return QStringLiteral("选区为空");
+    }
+    constexpr std::string_view WS_PREFIX = "Workspace: ";
+    if (raw.rfind(WS_PREFIX, 0) == 0) {
+        return QStringLiteral("工作区: ") + QString::fromStdString(raw.substr(WS_PREFIX.size()));
+    }
+    constexpr std::string_view SEL_PREFIX = "Selected ";
+    constexpr std::string_view OBJ_SUFFIX = " object(s)";
+    constexpr std::string_view ELEM_SUFFIX = " element(s)";
+    if (raw.rfind(SEL_PREFIX, 0) == 0) {
+        if (raw.size() > SEL_PREFIX.size() + OBJ_SUFFIX.size() &&
+            raw.compare(raw.size() - OBJ_SUFFIX.size(), OBJ_SUFFIX.size(), OBJ_SUFFIX) == 0) {
+            const std::string count_str =
+                raw.substr(SEL_PREFIX.size(), raw.size() - SEL_PREFIX.size() - OBJ_SUFFIX.size());
+            return QStringLiteral("已选中 %1 个对象").arg(QString::fromStdString(count_str));
+        }
+        if (raw.size() > SEL_PREFIX.size() + ELEM_SUFFIX.size() &&
+            raw.compare(raw.size() - ELEM_SUFFIX.size(), ELEM_SUFFIX.size(), ELEM_SUFFIX) == 0) {
+            const std::string count_str =
+                raw.substr(SEL_PREFIX.size(), raw.size() - SEL_PREFIX.size() - ELEM_SUFFIX.size());
+            return QStringLiteral("已选中 %1 个元素").arg(QString::fromStdString(count_str));
+        }
+    }
+    return QString::fromStdString(raw);
 }
 
 std::string ExtractRendererTopic(const RendererConfig& r) {
@@ -159,9 +225,10 @@ AppViewModel::AppViewModel(AppController& controller, QString ui_font_family,
       controller_(controller),
       ui_font_family_(std::move(ui_font_family)),
       mono_font_family_(std::move(mono_font_family)),
-      tooltips_catalog_(LoadTooltipsCatalog(controller.ConfigDir())),
+      tooltips_catalog_(LoadTooltipsCatalog(controller.ConfigDir(), controller.GetState().language)),
       applied_icon_style_(controller.GetState().icon_style),
-      applied_theme_mode_(controller.GetState().theme) {
+      applied_theme_mode_(controller.GetState().theme),
+      applied_language_(controller.GetState().language) {
     // 启动时同步平台原生窗口外观（仅手动 Dark / Light）
     ApplyPlatformThemeMode(applied_theme_mode_);
 
@@ -192,6 +259,10 @@ AppViewModel::AppViewModel(AppController& controller, QString ui_font_family,
             applied_theme_mode_ = state.theme;
             ApplyPlatformThemeMode(applied_theme_mode_);
             need_window_repaint = true;
+        }
+        if (state.language != applied_language_) {
+            applied_language_ = state.language;
+            tooltips_catalog_ = LoadTooltipsCatalog(controller_.ConfigDir(), applied_language_);
         }
         if (state.settings_window_open != applied_settings_open_) {
             const bool closing = applied_settings_open_ && !state.settings_window_open;
@@ -288,6 +359,14 @@ bool AppViewModel::IsLightTheme() const {
 
 QString AppViewModel::IconStyleString() const {
     return QString::fromStdString(IconStyleToString(controller_.GetState().icon_style));
+}
+
+QString AppViewModel::LayoutDensityString() const {
+    return QString::fromStdString(LayoutDensityToString(controller_.GetState().layout_density));
+}
+
+QString AppViewModel::LanguageString() const {
+    return QString::fromStdString(UiLanguageToString(controller_.GetState().language));
 }
 
 QString AppViewModel::AsyncLoadModeString() const {
@@ -1294,7 +1373,8 @@ QStringList AppViewModel::RecentLogDirectories() const {
 }
 
 QString AppViewModel::StatusMessage() const {
-    return QString::fromStdString(controller_.GetState().status_message);
+    const auto& st = controller_.GetState();
+    return LocalizeStatusMessage(st.status_message, st.language);
 }
 
 QString AppViewModel::StatusLevel() const {
@@ -1302,15 +1382,19 @@ QString AppViewModel::StatusLevel() const {
 }
 
 QString AppViewModel::StatusRightInfo() const {
+    const bool is_zh = (controller_.GetState().language == UiLanguage::ZhCn);
     const auto& pb = controller_.Playback().GetState();
-    const QString mem_text = QStringLiteral("Mem: %1").arg(FormatByteSize(pb.approx_memory_bytes));
+    const QString mem_text = (is_zh ? QStringLiteral("内存: %1") : QStringLiteral("Mem: %1"))
+                                 .arg(FormatByteSize(pb.approx_memory_bytes));
     if (!pb.has_data) {
         return mem_text;
     }
 
-    const QString load_tag = pb.loading_finished ? QStringLiteral("Loaded")
-                                                 : (pb.loading_paused ? QStringLiteral("Buffered")
-                                                                      : QStringLiteral("Loading"));
+    const QString load_tag =
+        pb.loading_finished
+            ? (is_zh ? QStringLiteral("已加载") : QStringLiteral("Loaded"))
+            : (pb.loading_paused ? (is_zh ? QStringLiteral("已缓冲") : QStringLiteral("Buffered"))
+                                 : (is_zh ? QStringLiteral("加载中") : QStringLiteral("Loading")));
     const qint64 span_ms = pb.loaded_end_ts_ms - pb.start_ts_ms;
     return QStringLiteral("%1 (%2 ms)  |  %3").arg(load_tag).arg(span_ms).arg(mem_text);
 }
@@ -1457,7 +1541,8 @@ QString AppViewModel::StepFilter() const {
 QString AppViewModel::StepFilterDisplay() const {
     const std::string& filter = controller_.Playback().GetState().step_filter;
     if (filter.empty() || filter == "any" || filter == "Any") {
-        return QStringLiteral("Any");
+        return controller_.GetState().language == UiLanguage::ZhCn ? QStringLiteral("任意")
+                                                                   : QStringLiteral("Any");
     }
     const size_t colon = filter.find(':');
     if (colon != std::string::npos) {
@@ -1503,9 +1588,10 @@ QStringList AppViewModel::StepOptions() const {
 
 QVariantList AppViewModel::StepOptionItems() const {
     QVariantList items;
+    const bool is_zh = (controller_.GetState().language == UiLanguage::ZhCn);
     QVariantMap any_item;
     any_item.insert(QStringLiteral("id"), QStringLiteral("any"));
-    any_item.insert(QStringLiteral("label"), QStringLiteral("Any"));
+    any_item.insert(QStringLiteral("label"), is_zh ? QStringLiteral("任意") : QStringLiteral("Any"));
     any_item.insert(QStringLiteral("badge"), QString());
     items.append(any_item);
 
@@ -2148,11 +2234,14 @@ QVariantList AppViewModel::LogViewsModel() const {
         const QString cur_tag = log_cfg->tag_filter.empty()
                                     ? QStringLiteral("All")
                                     : QString::fromStdString(log_cfg->tag_filter);
+        const QString title_prefix =
+            controller_.GetState().language == UiLanguage::ZhCn ? QStringLiteral("日志面板 - ")
+                                                                : QStringLiteral("Logs Panel - ");
         QVariantMap entry;
         entry.insert(QStringLiteral("rendererId"), QString::fromStdString(log_cfg->id));
         entry.insert(QStringLiteral("name"), name);
-        entry.insert(QStringLiteral("windowTitle"), QStringLiteral("Logs Panel - ") + name);
-        entry.insert(QStringLiteral("panelTitle"), QStringLiteral("Logs Panel - ") + name);
+        entry.insert(QStringLiteral("windowTitle"), title_prefix + name);
+        entry.insert(QStringLiteral("panelTitle"), title_prefix + name);
         entry.insert(QStringLiteral("enabled"), log_cfg->enabled);
         entry.insert(QStringLiteral("topic"), log_cfg->topic.empty()
                                                   ? QStringLiteral("None")
@@ -2535,6 +2624,18 @@ void AppViewModel::setIconStyle(const QString& style) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("style", style.toStdString());
     controller_.ExecuteCommand("ui.set_icon_style", args);
+}
+
+void AppViewModel::setLayoutDensity(const QString& density) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("density", density.toStdString());
+    controller_.ExecuteCommand("ui.set_layout_density", args);
+}
+
+void AppViewModel::setLanguage(const QString& language) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("language", language.toStdString());
+    controller_.ExecuteCommand("ui.set_language", args);
 }
 
 void AppViewModel::setAsyncLoadMode(const QString& mode) {
@@ -3697,11 +3798,14 @@ QVariantMap AppViewModel::browseDirectory(const QString& path, bool show_files, 
         resolved = workingDirectoryPath();
     }
 
+    const bool is_zh = (controller_.GetState().language == UiLanguage::ZhCn);
     QVariantMap result;
     const QFileInfo dir_info(resolved);
     if (!dir_info.exists() || !dir_info.isDir()) {
         result.insert(QStringLiteral("ok"), false);
-        result.insert(QStringLiteral("error"), QStringLiteral("Directory not found: ") + resolved);
+        result.insert(QStringLiteral("error"),
+                      (is_zh ? QStringLiteral("找不到目录: ") : QStringLiteral("Directory not found: ")) +
+                          resolved);
         result.insert(QStringLiteral("currentPath"), resolved);
         result.insert(QStringLiteral("parentPath"), QString());
         result.insert(QStringLiteral("canGoUp"), false);
@@ -3772,11 +3876,16 @@ QVariantMap AppViewModel::browseDirectory(const QString& path, bool show_files, 
         row.is_dir = is_dir;
         row.is_hidden = is_hidden;
         if (is_dir) {
-            row.type_label = QStringLiteral("Folder");
+            row.type_label = is_zh ? QStringLiteral("文件夹") : QStringLiteral("Folder");
         } else {
             const QString suffix = info.suffix().trimmed();
-            row.type_label = suffix.isEmpty() ? QStringLiteral("File")
-                                              : (suffix.toUpper() + QStringLiteral(" File"));
+            if (is_zh) {
+                row.type_label =
+                    suffix.isEmpty() ? QStringLiteral("文件") : (suffix.toUpper() + QStringLiteral(" 文件"));
+            } else {
+                row.type_label = suffix.isEmpty() ? QStringLiteral("File")
+                                                  : (suffix.toUpper() + QStringLiteral(" File"));
+            }
         }
         const QDateTime modified = info.lastModified();
         row.modified_ms = modified.isValid() ? modified.toMSecsSinceEpoch() : 0;

@@ -7,6 +7,125 @@ QtObject {
     // 当前是否处于亮色主题（由主窗口单向绑定核心状态）
     property bool isLight: false
 
+    // 当前全局布局密度（"compact" | "comfortable"，由主窗口单向绑定核心状态）
+    property string density: "compact"
+    readonly property bool isComfortable: density === "comfortable"
+
+    // 布局密度预设表：所有几何尺寸与间距集中在此定义，业务组件只消费下方语义化 Token，零条件分支耦合
+    readonly property var _densityPresets: ({
+        compact: {
+            fontSizeXs: 11,
+            fontSizeSm: 12,
+            fontSizeMd: 12,
+            fontSizeLg: 13,
+            radiusSm: 2,
+            radiusMd: 2,
+            spacingXs: 4,
+            spacingSm: 6,
+            spacingMd: 10,
+            spacingLg: 14,
+            controlHeight: 24,
+            rowHeight: 24,
+            cardHeaderHeight: 26,
+            menuItemHeight: 24,
+            menuItemPadV: 8,
+            directoryBarHeight: 32,
+            toolbarHeight: 34,
+            titleBarHeight: 28,
+            panelHeaderHeight: 28,
+            statusBarHeight: 22,
+            settingsStatusBarHeight: 60,
+            playbackBarHeight: 116,
+            playbackControlRowHeight: 62,
+            timelineHeight: 38,
+            radioFramePadding: 2,
+            radioItemSpacing: 2,
+            titleBarButtonWidth: 30,
+            titleBarIconSize: 12,
+            buttonMinWidth: 54,
+            dropdownMinWidth: 100,
+            workspaceDropdownWidth: 112,
+            fieldMinWidth: 120,
+            fieldPadH: 6,
+            sliderInputWidth: 42,
+            statusMiddleWidth: 168,
+            iconSizeXs: 12,
+            iconSizeSm: 14,
+            iconSizeMd: 16,
+            iconSizeLg: 19,
+            playIconSize: 42,
+            playbackIconSize: 24,
+            dropdownArrowSize: 11,
+            badgeHeight: 16,
+            labelColWidth: 84,
+            settingsRowWidth: 420,
+            settingsOptionWidth: 113,
+            configRowWidth: 440,
+            configControlWidth: 188,
+            trackHeaderHeight: 28,
+            trackRulerHeight: 26,
+            trackTopicRowHeight: 26,
+            tracksGroupDropdownWidth: 92,
+            tracksGroupDropdownHeight: 20
+        },
+        comfortable: {
+            fontSizeXs: 13,
+            fontSizeSm: 14,
+            fontSizeMd: 14,
+            fontSizeLg: 15,
+            radiusSm: 3,
+            radiusMd: 3,
+            spacingXs: 6,
+            spacingSm: 10,
+            spacingMd: 14,
+            spacingLg: 20,
+            controlHeight: 34,
+            rowHeight: 34,
+            cardHeaderHeight: 36,
+            menuItemHeight: 34,
+            menuItemPadV: 14,
+            directoryBarHeight: 48,
+            toolbarHeight: 46,
+            titleBarHeight: 40,
+            panelHeaderHeight: 38,
+            statusBarHeight: 32,
+            settingsStatusBarHeight: 78,
+            playbackBarHeight: 144,
+            playbackControlRowHeight: 78,
+            timelineHeight: 48,
+            radioFramePadding: 4,
+            radioItemSpacing: 5,
+            titleBarButtonWidth: 42,
+            titleBarIconSize: 15,
+            buttonMinWidth: 72,
+            dropdownMinWidth: 130,
+            workspaceDropdownWidth: 142,
+            fieldMinWidth: 150,
+            fieldPadH: 10,
+            sliderInputWidth: 54,
+            statusMiddleWidth: 210,
+            iconSizeXs: 14,
+            iconSizeSm: 18,
+            iconSizeMd: 20,
+            iconSizeLg: 24,
+            playIconSize: 50,
+            playbackIconSize: 28,
+            dropdownArrowSize: 13,
+            badgeHeight: 20,
+            labelColWidth: 108,
+            settingsRowWidth: 510,
+            settingsOptionWidth: 146,
+            configRowWidth: 530,
+            configControlWidth: 232,
+            trackHeaderHeight: 42,
+            trackRulerHeight: 34,
+            trackTopicRowHeight: 36,
+            tracksGroupDropdownWidth: 132,
+            tracksGroupDropdownHeight: 30
+        }
+    })
+    readonly property var _m: _densityPresets[density] || _densityPresets.compact
+
     // 中性工业灰阶表面色板（按功能层级区分明度，避免花哨色调）
     readonly property color bgBase: isLight ? "#D7DBE0" : "#1B1D20"
     readonly property color bgSurface: isLight ? "#E6E9ED" : "#23262A"
@@ -59,21 +178,59 @@ QtObject {
                                                  : (Qt.platform.os === "osx"
                                                         ? "Menlo"
                                                         : (Qt.platform.os === "windows" ? "Consolas" : "Monospace"))
-    readonly property int fontSizeXs: 11
-    readonly property int fontSizeSm: 12
-    readonly property int fontSizeMd: 12
-    readonly property int fontSizeLg: 13
+    readonly property int fontSizeXs: _m.fontSizeXs
+    readonly property int fontSizeSm: _m.fontSizeSm
+    readonly property int fontSizeMd: _m.fontSizeMd
+    readonly property int fontSizeLg: _m.fontSizeLg
 
-    // 紧凑工业几何尺寸：极小微角/直角，最大化有效信息显示面积
-    readonly property int radiusSm: 2
-    readonly property int radiusMd: 2
-    readonly property int spacingXs: 4
-    readonly property int spacingSm: 6
-    readonly property int spacingMd: 10
-    readonly property int spacingLg: 14
-    readonly property int controlHeight: 24
-    readonly property int toolbarHeight: 34
-    readonly property int titleBarHeight: 28
-    readonly property int panelHeaderHeight: 28
-    readonly property int statusBarHeight: 22
+    // 布局几何尺寸语义 Token（随 density 实时热切换）
+    readonly property int radiusSm: _m.radiusSm
+    readonly property int radiusMd: _m.radiusMd
+    readonly property int spacingXs: _m.spacingXs
+    readonly property int spacingSm: _m.spacingSm
+    readonly property int spacingMd: _m.spacingMd
+    readonly property int spacingLg: _m.spacingLg
+    readonly property int controlHeight: _m.controlHeight
+    readonly property int rowHeight: _m.rowHeight
+    readonly property int cardHeaderHeight: _m.cardHeaderHeight
+    readonly property int menuItemHeight: _m.menuItemHeight
+    readonly property int menuItemPadV: _m.menuItemPadV
+    readonly property int directoryBarHeight: _m.directoryBarHeight
+    readonly property int toolbarHeight: _m.toolbarHeight
+    readonly property int titleBarHeight: _m.titleBarHeight
+    readonly property int panelHeaderHeight: _m.panelHeaderHeight
+    readonly property int statusBarHeight: _m.statusBarHeight
+    readonly property int settingsStatusBarHeight: _m.settingsStatusBarHeight
+    readonly property int playbackBarHeight: _m.playbackBarHeight
+    readonly property int playbackControlRowHeight: _m.playbackControlRowHeight
+    readonly property int timelineHeight: _m.timelineHeight
+    readonly property int radioFramePadding: _m.radioFramePadding
+    readonly property int radioItemSpacing: _m.radioItemSpacing
+    readonly property int titleBarButtonWidth: _m.titleBarButtonWidth
+    readonly property int titleBarIconSize: _m.titleBarIconSize
+    readonly property int buttonMinWidth: _m.buttonMinWidth
+    readonly property int dropdownMinWidth: _m.dropdownMinWidth
+    readonly property int workspaceDropdownWidth: _m.workspaceDropdownWidth
+    readonly property int fieldMinWidth: _m.fieldMinWidth
+    readonly property int fieldPadH: _m.fieldPadH
+    readonly property int sliderInputWidth: _m.sliderInputWidth
+    readonly property int statusMiddleWidth: _m.statusMiddleWidth
+    readonly property int iconSizeXs: _m.iconSizeXs
+    readonly property int iconSizeSm: _m.iconSizeSm
+    readonly property int iconSizeMd: _m.iconSizeMd
+    readonly property int iconSizeLg: _m.iconSizeLg
+    readonly property int playIconSize: _m.playIconSize
+    readonly property int playbackIconSize: _m.playbackIconSize
+    readonly property int dropdownArrowSize: _m.dropdownArrowSize
+    readonly property int badgeHeight: _m.badgeHeight
+    readonly property int labelColWidth: _m.labelColWidth
+    readonly property int settingsRowWidth: _m.settingsRowWidth
+    readonly property int settingsOptionWidth: _m.settingsOptionWidth
+    readonly property int configRowWidth: _m.configRowWidth
+    readonly property int configControlWidth: _m.configControlWidth
+    readonly property int trackHeaderHeight: _m.trackHeaderHeight
+    readonly property int trackRulerHeight: _m.trackRulerHeight
+    readonly property int trackTopicRowHeight: _m.trackTopicRowHeight
+    readonly property int tracksGroupDropdownWidth: _m.tracksGroupDropdownWidth
+    readonly property int tracksGroupDropdownHeight: _m.tracksGroupDropdownHeight
 }

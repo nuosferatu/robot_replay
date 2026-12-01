@@ -267,8 +267,8 @@ Item {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        title: "Logs Panel - " + root.rendererName
-        windowTitle: "Logs Panel - " + root.rendererName
+        title: I18n.tr("panel.logs_prefix") + root.rendererName
+        windowTitle: I18n.tr("panel.logs_prefix") + root.rendererName
         detachedDefaultWidth: root.defaultDetachedWidth
         detachedDefaultHeight: 520
         uiDebugActive: root.uiDebugActive
@@ -283,9 +283,9 @@ Item {
                 localX,
                 localY,
                 [
-                    { id: "float", label: "Float Window" },
+                    { id: "float", label: I18n.tr("common.float_window") },
                     { type: "separator" },
-                    { id: "close", label: "Close" }
+                    { id: "close", label: I18n.tr("common.close") }
                 ],
                 function(actionId) {
                     if (actionId === "float") {
@@ -332,6 +332,7 @@ Item {
                 objectName: "logTagFilterDropdown"
                 implicitWidth: 74
                 currentValue: root.tagFilter
+                displayTextOverride: I18n.logTagFilterLabel(root.tagFilter)
                 tooltipText: TooltipBus.text("logs.tag_filter_dropdown")
                 statusHint: TooltipBus.text("logs.tag_filter_dropdown")
                 externalPopup: true
@@ -343,14 +344,20 @@ Item {
                         return
                     }
                     const rid = root.rendererId
+                    let tagItems = []
+                    const srcTags = root.availableTags || []
+                    for (let i = 0; i < srcTags.length; ++i) {
+                        const t = srcTags[i]
+                        tagItems.push({
+                            id: t,
+                            label: I18n.logTagFilterLabel(t),
+                            checked: t === root.tagFilter
+                        })
+                    }
                     root.popupController.openPopup(
                         "logs_tag_" + rid,
                         logTagFilterDrop,
-                        root.popupController.buildCheckItems(
-                            root.availableTags,
-                            root.tagFilter,
-                            false
-                        ),
+                        tagItems,
                         function(val) {
                             AppViewModel.setRendererTagFilter(rid, val)
                         },
@@ -377,7 +384,7 @@ Item {
                 id: logFollowToggle
                 objectName: "logFollowToggle"
                 implicitWidth: 66
-                label: "Follow"
+                label: I18n.tr("logs.follow")
                 checked: root.follow
                 tooltipText: TooltipBus.text("logs.follow_toggle")
                 statusHint: TooltipBus.text("status.log_follow_toggle")
@@ -390,7 +397,7 @@ Item {
                 id: logShowTagToggle
                 objectName: "logShowTagToggle"
                 implicitWidth: 82
-                label: "Show Tag"
+                label: I18n.tr("logs.show_tag")
                 checked: root.showTag
                 tooltipText: TooltipBus.text("logs.show_tag_toggle")
                 statusHint: TooltipBus.text("logs.show_tag_toggle")
@@ -403,7 +410,7 @@ Item {
                 id: logRainbowColorsToggle
                 objectName: "logRainbowColorsToggle"
                 implicitWidth: 78
-                label: "Rainbow"
+                label: I18n.tr("logs.rainbow")
                 checked: root.rainbowColors
                 tooltipText: TooltipBus.text("logs.rainbow_toggle")
                 statusHint: TooltipBus.text("logs.rainbow_toggle")
@@ -501,7 +508,7 @@ Item {
                     }
                     onClicked: {
                         AppViewModel.copyToClipboard(logRowRect.content)
-                        TooltipBus.showNotice(logRowRect, "Copied", ":/ui_icons/copy.png", 1200)
+                        TooltipBus.showNotice(logRowRect, I18n.tr("common.copied"), ":/ui_icons/copy.png", 1200)
                     }
                 }
 

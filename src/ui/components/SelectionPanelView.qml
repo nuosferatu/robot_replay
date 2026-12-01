@@ -42,13 +42,13 @@ Item {
         objectName: "selectionPanel"
         anchors.fill: parent
         panelVisible: root.panelVisible
-        title: "Selection Panel"
-        windowTitle: "Selection Panel"
+        title: I18n.tr("panel.selection")
+        windowTitle: I18n.tr("panel.selection")
         detachedDefaultWidth: Math.max(300, root.defaultDetachedWidth)
         detachedDefaultHeight: 560
         uiDebugActive: root.uiDebugActive
         uiDebugShowLabels: root.uiDebugShowLabels
-        statusBarDefaultHint: "Hover over any selection control or card for details."
+        statusBarDefaultHint: I18n.tr("selection.default_hint")
 
         onHeaderContextMenuRequested: function(anchorItem, localX, localY) {
             if (!root.popupController) {
@@ -60,9 +60,9 @@ Item {
                 localX,
                 localY,
                 [
-                    { id: "float", label: "Float Window" },
+                    { id: "float", label: I18n.tr("common.float_window") },
                     { type: "separator" },
-                    { id: "close", label: "Close" }
+                    { id: "close", label: I18n.tr("common.close") }
                 ],
                 function(actionId) {
                     if (actionId === "float") {
@@ -103,7 +103,7 @@ Item {
                         anchors.left: parent.left
                         anchors.leftMargin: Theme.spacingXs
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Level"
+                        text: I18n.tr("selection.level")
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeXs
                         color: Theme.textSecondary
@@ -124,14 +124,14 @@ Item {
                         options: [
                             {
                                 value: "object",
-                                label: "Object",
+                                label: I18n.tr("selection.object"),
                                 objectName: "selectionGranularityObjectBtn",
                                 tooltip: TooltipBus.text("selection.granularity_object"),
                                 statusHint: TooltipBus.text("status.selection_granularity_object")
                             },
                             {
                                 value: "element",
-                                label: "Element",
+                                label: I18n.tr("selection.element"),
                                 objectName: "selectionGranularityElementBtn",
                                 tooltip: TooltipBus.text("selection.granularity_element"),
                                 statusHint: TooltipBus.text("status.selection_granularity_element")
@@ -154,7 +154,7 @@ Item {
                         anchors.left: parent.left
                         anchors.leftMargin: Theme.spacingXs
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Match"
+                        text: I18n.tr("selection.match")
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeXs
                         color: Theme.textSecondary
@@ -175,14 +175,14 @@ Item {
                         options: [
                             {
                                 value: "intersect",
-                                label: "Intersect",
+                                label: I18n.tr("selection.intersect"),
                                 objectName: "selectionContainmentIntersectBtn",
                                 tooltip: TooltipBus.text("selection.containment_intersect"),
                                 statusHint: TooltipBus.text("status.selection_containment_intersect")
                             },
                             {
                                 value: "contain",
-                                label: "Contain",
+                                label: I18n.tr("selection.contain"),
                                 objectName: "selectionContainmentContainBtn",
                                 tooltip: TooltipBus.text("selection.containment_contain"),
                                 statusHint: TooltipBus.text("status.selection_containment_contain")
@@ -205,7 +205,7 @@ Item {
                         anchors.left: parent.left
                         anchors.leftMargin: Theme.spacingXs
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Depth"
+                        text: I18n.tr("selection.depth")
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeXs
                         color: Theme.textSecondary
@@ -226,14 +226,14 @@ Item {
                         options: [
                             {
                                 value: "pass_through",
-                                label: "Through",
+                                label: I18n.tr("selection.through"),
                                 objectName: "selectionOcclusionPassThroughBtn",
                                 tooltip: TooltipBus.text("selection.occlusion_pass_through"),
                                 statusHint: TooltipBus.text("status.selection_occlusion_pass_through")
                             },
                             {
                                 value: "visible_only",
-                                label: "Visible",
+                                label: I18n.tr("selection.visible"),
                                 objectName: "selectionOcclusionVisibleBtn",
                                 tooltip: TooltipBus.text("selection.occlusion_visible"),
                                 statusHint: TooltipBus.text("status.selection_occlusion_visible")
@@ -260,10 +260,14 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: {
                             if (AppViewModel.selectionTotalMatchedCount > AppViewModel.selectionCount) {
-                                return "SELECTED (" + AppViewModel.selectionCount + " / " +
-                                       AppViewModel.selectionTotalMatchedCount + ")"
+                                return I18n.trFmt("selection.selected_partial", [
+                                    AppViewModel.selectionCount,
+                                    AppViewModel.selectionTotalMatchedCount
+                                ])
                             }
-                            return "SELECTED (" + AppViewModel.selectionTotalMatchedCount + ")"
+                            return I18n.trFmt("selection.selected_count", [
+                                AppViewModel.selectionTotalMatchedCount
+                            ])
                         }
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeXs
@@ -320,7 +324,7 @@ Item {
                         Rectangle {
                             id: selHeaderBar
                             width: parent.width
-                            height: 26
+                            height: Theme.trackTopicRowHeight
                             color: Theme.bgHeader
 
                             MouseArea {
@@ -414,7 +418,7 @@ Item {
                                         anchors.left: parent.left
                                         anchors.top: parent.top
                                         width: parent.keyColWidth
-                                        text: modelData.label
+                                        text: I18n.selectionPropLabel(modelData.label)
                                         elide: Text.ElideRight
                                         font.family: Theme.fontFamily
                                         font.pixelSize: Theme.fontSizeXs
@@ -427,7 +431,7 @@ Item {
                                         anchors.leftMargin: parent.keyColWidth + 4
                                         anchors.right: parent.right
                                         anchors.top: parent.top
-                                        text: modelData.value
+                                        text: I18n.selectionPropValue(modelData.value)
                                         wrapMode: Text.WrapAnywhere
                                         font.family: Theme.monoFontFamily
                                         font.pixelSize: Theme.fontSizeXs
@@ -452,8 +456,8 @@ Item {
                 font.pixelSize: Theme.fontSizeXs
                 color: Theme.textMuted
                 text: AppViewModel.selectionToolActive
-                          ? "Drag a dashed rectangle in the 3D viewport to inspect objects or elements. Click anywhere in the viewport to clear."
-                          : "Switch to Select mode in the bottom-right of the 3D viewport to box-select objects or elements."
+                          ? I18n.tr("selection.empty_active")
+                          : I18n.tr("selection.empty_inactive")
             }
         }
     }

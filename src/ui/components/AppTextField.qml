@@ -19,7 +19,7 @@ Item {
 
     signal editingCommitted(string value)
 
-    implicitWidth: 120
+    implicitWidth: Theme.fieldMinWidth
     implicitHeight: Theme.controlHeight
 
     Rectangle {
@@ -36,8 +36,8 @@ Item {
     TextInput {
         id: input
         anchors.fill: parent
-        anchors.leftMargin: root.showFrame ? 6 : 2
-        anchors.rightMargin: root.showFrame ? 6 : 2
+        anchors.leftMargin: root.showFrame ? Theme.fieldPadH : 2
+        anchors.rightMargin: root.showFrame ? Theme.fieldPadH : 2
         verticalAlignment: TextInput.AlignVCenter
         horizontalAlignment: root.horizontalAlignment
         readOnly: root.readOnly

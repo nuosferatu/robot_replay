@@ -10,6 +10,11 @@ set_source_files_properties(theme/TooltipBus.qml
         QT_QML_SINGLETON_TYPE TRUE
         QT_RESOURCE_ALIAS "TooltipBus.qml"
 )
+set_source_files_properties(theme/I18n.qml
+    PROPERTIES
+        QT_QML_SINGLETON_TYPE TRUE
+        QT_RESOURCE_ALIAS "I18n.qml"
+)
 
 set_source_files_properties(components/AppButton.qml
     PROPERTIES QT_RESOURCE_ALIAS "AppButton.qml"
@@ -106,6 +111,7 @@ qt_add_qml_module(robot_replay_ui
     QML_FILES
         theme/Theme.qml
         theme/TooltipBus.qml
+        theme/I18n.qml
         components/AppButton.qml
         components/AppTextField.qml
         components/AppToggle.qml
@@ -183,6 +189,7 @@ qt_add_resources(robot_replay_ui "ui_config"
     BASE "${CMAKE_SOURCE_DIR}/assets/config"
     FILES
         "${CMAKE_SOURCE_DIR}/assets/config/tooltips.json"
+        "${CMAKE_SOURCE_DIR}/assets/config/tooltips_zh_CN.json"
 )
 
 target_link_libraries(robot_replay_ui

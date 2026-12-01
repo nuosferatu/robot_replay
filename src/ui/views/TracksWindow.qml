@@ -21,10 +21,10 @@ Window {
     readonly property int minTimelinePaneWidth: 240
     readonly property int minPreviewPaneWidth: 210
     readonly property int maxPreviewPaneWidth: 560
-    readonly property int headerBarHeight: 28
-    readonly property int rulerBarHeight: 26
-    readonly property int groupRowHeight: 24
-    readonly property int topicRowHeight: 26
+    readonly property int headerBarHeight: Theme.trackHeaderHeight
+    readonly property int rulerBarHeight: Theme.trackRulerHeight
+    readonly property int groupRowHeight: Theme.rowHeight
+    readonly property int topicRowHeight: Theme.trackTopicRowHeight
     readonly property int minimapBarHeight: topicRowHeight * 3
     readonly property int statusBarHeight: Theme.statusBarHeight
     readonly property int timelineHorizontalPadding: 8
@@ -76,12 +76,12 @@ Window {
     function groupByDisplayLabel() {
         const mode = AppViewModel.tracksGroupBy
         if (mode === "data_type") {
-            return "Data Type"
+            return I18n.tr("tracks.group_data_type")
         }
         if (mode === "none") {
-            return "None"
+            return I18n.tr("tracks.group_none")
         }
-        return "Renderer"
+        return I18n.tr("tracks.group_renderer")
     }
 
     function openGroupByPopup() {
@@ -180,7 +180,7 @@ Window {
     minimumWidth: 800
     minimumHeight: 360
 
-    title: "Tracks"
+    title: I18n.tr("tracks.title")
     color: Theme.bgSurface
     modality: Qt.NonModal
     flags: Qt.Window | Qt.FramelessWindowHint
@@ -214,16 +214,16 @@ Window {
         }
         const rounded = Math.max(10, Math.round(cellMs))
         if (rounded >= 60000 && rounded % 60000 === 0) {
-            return Math.round(rounded / 60000) + "min/cell"
+            return Math.round(rounded / 60000) + I18n.tr("tracks.unit_min_cell")
         }
         if (rounded >= 1000) {
             const sec = rounded / 1000.0
             const text = (rounded % 1000 === 0)
                              ? String(Math.round(sec))
                              : Number(sec.toFixed(2)).toString()
-            return text + "s/cell"
+            return text + I18n.tr("tracks.unit_s_cell")
         }
-        return rounded.toString() + "ms/cell"
+        return rounded.toString() + I18n.tr("tracks.unit_ms_cell")
     }
 
     function isGroupCollapsed(groupKey) {
@@ -410,9 +410,9 @@ Window {
         showMaximize: true
         showClose: true
         titleBarContextMenuItems: [
-            { id: "minimize", label: "Minimize" },
-            { id: "maximize", label: tracksWindowFrame.isMaximized ? "Restore" : "Maximize" },
-            { id: "close", label: "Close" }
+            { id: "minimize", label: I18n.tr("common.minimize") },
+            { id: "maximize", label: tracksWindowFrame.isMaximized ? I18n.tr("common.restore") : I18n.tr("common.maximize") },
+            { id: "close", label: I18n.tr("common.close") }
         ]
         onMinimizeRequested: AppViewModel.minimizeWindow(tracksWindow)
         onMaximizeRequested: AppViewModel.zoomWindow(tracksWindow)
@@ -489,7 +489,7 @@ Window {
                             anchors.rightMargin: 6
                             anchors.verticalCenter: parent.verticalCenter
                             elide: Text.ElideRight
-                            text: "Topics (" + tracksWindow.enabledTopicCount + ")"
+                            text: I18n.trFmt("tracks.topics_count", [tracksWindow.enabledTopicCount])
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSizeSm
                             font.weight: Font.DemiBold
@@ -505,7 +505,7 @@ Window {
 
                             Text {
                                 objectName: "tracksGroupByLabel"
-                                text: "Group by"
+                                text: I18n.tr("tracks.group_by")
                                 font.family: Theme.fontFamily
                                 font.pixelSize: Theme.fontSizeXs
                                 color: Theme.textSecondary
@@ -515,8 +515,8 @@ Window {
                             AppDropdown {
                                 id: groupByDropdown
                                 objectName: "tracksGroupByDropdown"
-                                width: 92
-                                height: 20
+                                width: Theme.tracksGroupDropdownWidth
+                                height: Theme.tracksGroupDropdownHeight
                                 anchors.verticalCenter: parent.verticalCenter
                                 externalPopup: true
                                 expanded: tracksWindow.groupByPopupOpen
@@ -563,9 +563,9 @@ Window {
                             anchors.centerIn: parent
                             visible: AppViewModel.hasPlaybackData
                             text: AppViewModel.loadingData && !AppViewModel.loadingFinished
-                                      ? ("Current: " + tracksWindow.formatTs(AppViewModel.currentTsMs) +
-                                         (AppViewModel.loadingPaused ? "  (Buffered)" : "  (Loading...)"))
-                                      : ("Current: " + tracksWindow.formatTs(AppViewModel.currentTsMs))
+                                      ? (I18n.tr("tracks.current_prefix") + tracksWindow.formatTs(AppViewModel.currentTsMs) +
+                                         (AppViewModel.loadingPaused ? I18n.tr("tracks.buffered_suffix") : I18n.tr("tracks.loading_suffix")))
+                                      : (I18n.tr("tracks.current_prefix") + tracksWindow.formatTs(AppViewModel.currentTsMs))
                             font.family: Theme.monoFontFamily
                             font.pixelSize: 10
                             color: Theme.textSecondary
@@ -614,7 +614,7 @@ Window {
                             anchors.left: parent.left
                             anchors.leftMargin: 10
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Ruler"
+                            text: I18n.tr("tracks.ruler")
                             font.family: Theme.fontFamily
                             font.pixelSize: 10
                             font.weight: Font.Medium
@@ -832,7 +832,7 @@ Window {
                                     spacing: 6
 
                                     Text {
-                                        text: "Minimap"
+                                        text: I18n.tr("tracks.minimap")
                                         font.family: Theme.fontFamily
                                         font.pixelSize: Theme.fontSizeXs
                                         font.weight: Font.DemiBold
@@ -863,7 +863,7 @@ Window {
                                     horizontalPadding: 0
                                     borderless: true
                                     enabledState: tracksWindow.isZoomed
-                                    tooltipText: "Reset"
+                                    tooltipText: I18n.tr("common.reset")
                                     statusHint: TooltipBus.text("status.tracks_reset_zoom")
                                     onClicked: tracksWindow.resetViewportRange()
                                 }
@@ -871,7 +871,7 @@ Window {
 
                             Text {
                                 width: parent.width
-                                text: "Wheel: zoom  |  Drag: pan"
+                                text: I18n.tr("tracks.minimap_hint")
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10
                                 color: Theme.textMuted
@@ -1697,7 +1697,7 @@ Window {
                         anchors.left: parent.left
                         anchors.leftMargin: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        text: "Data Preview"
+                        text: I18n.tr("tracks.data_preview")
                         font.family: Theme.fontFamily
                         font.pixelSize: Theme.fontSizeSm
                         font.weight: Font.DemiBold
@@ -1718,13 +1718,13 @@ Window {
                         minWidth: 22
                         horizontalPadding: 0
                         borderless: true
-                        tooltipText: "Copy JSON"
+                        tooltipText: I18n.tr("tracks.copy_json")
                         statusHint: TooltipBus.text("status.tracks_preview_copy")
                         onClicked: {
                             const text = tracksWindow.selectedItemDetail.jsonText || ""
                             if (text.length > 0) {
                                 AppViewModel.copyToClipboard(text)
-                                TooltipBus.showNotice(copyPreviewJsonBtn, "Copied", ":/ui_icons/checked.png")
+                                TooltipBus.showNotice(copyPreviewJsonBtn, I18n.tr("common.copied"), ":/ui_icons/checked.png")
                             }
                         }
                     }
@@ -1747,7 +1747,7 @@ Window {
                     width: Math.max(120, parent.width - 32)
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
-                    text: "Click a data block on any track to inspect its details"
+                    text: I18n.tr("tracks.preview_empty")
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeXs
                     color: Theme.textMuted
@@ -1857,7 +1857,7 @@ Window {
                                         Text {
                                             id: countBadgeText
                                             anchors.centerIn: parent
-                                            text: (tracksWindow.selectedItemDetail.recordCount || 0) + " rec  |  " +
+                                            text: (tracksWindow.selectedItemDetail.recordCount || 0) + I18n.tr("tracks.rec_suffix") +
                                                   (tracksWindow.selectedItemDetail.memoryText || "0 B")
                                             font.family: Theme.monoFontFamily
                                             font.pixelSize: 10
@@ -1894,7 +1894,7 @@ Window {
                                         spacing: 6
 
                                         Text {
-                                            text: "Record #" + modelData.index
+                                            text: I18n.tr("tracks.record_prefix") + modelData.index
                                             font.family: Theme.fontFamily
                                             font.pixelSize: Theme.fontSizeXs
                                             font.weight: Font.DemiBold
@@ -1902,7 +1902,7 @@ Window {
                                         }
 
                                         Text {
-                                            text: "arrival: " + Math.round(modelData.arrivalTsMs || 0) + " ms  (" +
+                                            text: I18n.tr("tracks.arrival_prefix") + Math.round(modelData.arrivalTsMs || 0) + " ms  (" +
                                                   (modelData.memoryText || "0 B") + ")"
                                             font.family: Theme.monoFontFamily
                                             font.pixelSize: 10
@@ -2034,7 +2034,7 @@ Window {
                                             spacing: 2
 
                                             Text {
-                                                text: "Samples"
+                                                text: I18n.tr("tracks.samples")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: 10
                                                 font.weight: Font.DemiBold
@@ -2079,7 +2079,7 @@ Window {
                                 spacing: 4
 
                                 Text {
-                                    text: "Raw Summary (JSON)"
+                                    text: I18n.tr("tracks.raw_summary")
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Theme.fontSizeXs
                                     font.weight: Font.DemiBold
@@ -2251,19 +2251,19 @@ Window {
             items: [
                 {
                     id: "renderer",
-                    label: "Renderer",
+                    label: I18n.tr("tracks.group_renderer"),
                     checkable: true,
                     checked: AppViewModel.tracksGroupBy === "renderer"
                 },
                 {
                     id: "data_type",
-                    label: "Data Type",
+                    label: I18n.tr("tracks.group_data_type"),
                     checkable: true,
                     checked: AppViewModel.tracksGroupBy === "data_type"
                 },
                 {
                     id: "none",
-                    label: "None",
+                    label: I18n.tr("tracks.group_none"),
                     checkable: true,
                     checked: AppViewModel.tracksGroupBy === "none"
                 }

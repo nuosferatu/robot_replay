@@ -15,10 +15,10 @@ Window {
     property bool uiDebugShowLabels: true
 
     readonly property int contentPadding: Theme.spacingMd
-    readonly property int rowWidth: 420
-    readonly property int themeOptionWidth: 113
-    readonly property int iconOptionWidth: 113
-    readonly property int statusBarHeight: 60
+    readonly property int rowWidth: Theme.settingsRowWidth
+    readonly property int themeOptionWidth: Theme.settingsOptionWidth
+    readonly property int iconOptionWidth: Theme.settingsOptionWidth
+    readonly property int statusBarHeight: Theme.settingsStatusBarHeight
     readonly property int targetWidth: rowWidth + contentPadding * 2 + 2
     readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2 + statusBarHeight + Theme.titleBarHeight + 2
 
@@ -29,7 +29,7 @@ Window {
     maximumWidth: targetWidth
     maximumHeight: targetHeight
 
-    title: "Preferences"
+    title: I18n.tr("pref.title")
     color: Theme.bgSurface
     modality: Qt.ApplicationModal
     flags: Qt.Dialog | Qt.FramelessWindowHint
@@ -64,7 +64,7 @@ Window {
         resizable: false
         showClose: true
         titleBarContextMenuItems: [
-            { id: "close", label: "Close" }
+            { id: "close", label: I18n.tr("common.close") }
         ]
         onCloseRequested: AppViewModel.setSettingsWindowOpen(false)
         onContextMenuActionTriggered: function(actionId) {
@@ -82,7 +82,49 @@ Window {
             anchors.margins: settingsWindow.contentPadding
             spacing: Theme.spacingSm
 
-        // 设置项 1：主题模式（左标签，右可选项：Dark / Light）
+        // 设置项 1：界面语言（English / 简体中文）
+        Item {
+            objectName: "settingsRowLanguage"
+            width: parent.width
+            height: Theme.controlHeight
+
+            AppTooltipArea {
+                statusHint: TooltipBus.text("preferences.language_label")
+            }
+
+            Text {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                text: I18n.tr("pref.language")
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSm
+                color: Theme.textPrimary
+            }
+
+            AppRadioGroup {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                itemWidth: settingsWindow.themeOptionWidth
+                currentValue: AppViewModel.language
+                options: [
+                    {
+                        value: "en",
+                        label: "English",
+                        objectName: "prefLanguageEn",
+                        statusHint: TooltipBus.text("preferences.language_en")
+                    },
+                    {
+                        value: "zh_CN",
+                        label: "简体中文",
+                        objectName: "prefLanguageZhCn",
+                        statusHint: TooltipBus.text("preferences.language_zh_cn")
+                    }
+                ]
+                onSelected: function(val) { AppViewModel.setLanguage(val) }
+            }
+        }
+
+        // 设置项 2：主题模式（左标签，右可选项：Dark / Light）
         Item {
             objectName: "settingsRowTheme"
             width: parent.width
@@ -95,7 +137,7 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Theme"
+                text: I18n.tr("pref.theme")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
                 color: Theme.textPrimary
@@ -109,12 +151,12 @@ Window {
                 options: [
                     {
                         value: "dark",
-                        label: "Dark",
+                        label: I18n.tr("pref.theme_dark"),
                         statusHint: TooltipBus.text("preferences.theme_dark")
                     },
                     {
                         value: "light",
-                        label: "Light",
+                        label: I18n.tr("pref.theme_light"),
                         statusHint: TooltipBus.text("preferences.theme_light")
                     }
                 ]
@@ -122,7 +164,49 @@ Window {
             }
         }
 
-        // 设置项 2：应用图标风格（左标签，右可选项）
+        // 设置项 3：界面布局密度（Compact 紧凑 / Comfortable 宽松）
+        Item {
+            objectName: "settingsRowLayoutDensity"
+            width: parent.width
+            height: Theme.controlHeight
+
+            AppTooltipArea {
+                statusHint: TooltipBus.text("preferences.layout_density_label")
+            }
+
+            Text {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                text: I18n.tr("pref.layout_density")
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSm
+                color: Theme.textPrimary
+            }
+
+            AppRadioGroup {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                itemWidth: settingsWindow.themeOptionWidth
+                currentValue: AppViewModel.layoutDensity
+                options: [
+                    {
+                        value: "compact",
+                        label: I18n.tr("pref.layout_compact"),
+                        objectName: "prefLayoutDensityCompact",
+                        statusHint: TooltipBus.text("preferences.layout_density_compact")
+                    },
+                    {
+                        value: "comfortable",
+                        label: I18n.tr("pref.layout_comfortable"),
+                        objectName: "prefLayoutDensityComfortable",
+                        statusHint: TooltipBus.text("preferences.layout_density_comfortable")
+                    }
+                ]
+                onSelected: function(val) { AppViewModel.setLayoutDensity(val) }
+            }
+        }
+
+        // 设置项 4：应用图标风格（左标签，右可选项）
         Item {
             objectName: "settingsRowAppIcon"
             width: parent.width
@@ -135,7 +219,7 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: "App Icon"
+                text: I18n.tr("pref.app_icon")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
                 color: Theme.textPrimary
@@ -149,12 +233,12 @@ Window {
                 options: [
                     {
                         value: "rounded",
-                        label: "Rounded",
+                        label: I18n.tr("pref.icon_rounded"),
                         statusHint: TooltipBus.text("preferences.app_icon_rounded")
                     },
                     {
                         value: "borderless",
-                        label: "Borderless",
+                        label: I18n.tr("pref.icon_borderless"),
                         statusHint: TooltipBus.text("preferences.app_icon_borderless")
                     }
                 ]
@@ -162,7 +246,7 @@ Window {
             }
         }
 
-        // 设置项 3：工作区存在未保存变更时，切换工作区或关闭窗口是否弹窗提示（默认关闭）
+        // 设置项 5：工作区存在未保存变更时，切换工作区或关闭窗口是否弹窗提示（默认关闭）
         Item {
             objectName: "settingsRowUnsavedPrompt"
             width: parent.width
@@ -175,7 +259,7 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Unsaved Prompt"
+                text: I18n.tr("pref.unsaved_prompt")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
                 color: Theme.textPrimary
@@ -189,13 +273,13 @@ Window {
                 options: [
                     {
                         value: "off",
-                        label: "Off",
+                        label: I18n.tr("common.off"),
                         objectName: "prefUnsavedPromptOff",
                         statusHint: TooltipBus.text("preferences.unsaved_prompt_off")
                     },
                     {
                         value: "on",
-                        label: "On",
+                        label: I18n.tr("common.on"),
                         objectName: "prefUnsavedPromptOn",
                         statusHint: TooltipBus.text("preferences.unsaved_prompt_on")
                     }
@@ -204,7 +288,7 @@ Window {
             }
         }
 
-        // 设置项 4：异步增量数据加载模式（Full Speed 全速加载 / Adaptive 自适应按需加载）
+        // 设置项 6：异步增量数据加载模式（Full Speed 全速加载 / Adaptive 自适应按需加载）
         Item {
             objectName: "settingsRowAsyncLoadMode"
             width: parent.width
@@ -217,7 +301,7 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Async Loading"
+                text: I18n.tr("pref.async_loading")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
                 color: Theme.textPrimary
@@ -231,13 +315,13 @@ Window {
                 options: [
                     {
                         value: "full_speed",
-                        label: "Full Speed",
+                        label: I18n.tr("pref.async_full_speed"),
                         objectName: "prefAsyncLoadFullSpeed",
                         statusHint: TooltipBus.text("preferences.async_load_full_speed")
                     },
                     {
                         value: "adaptive",
-                        label: "Adaptive",
+                        label: I18n.tr("pref.async_adaptive"),
                         objectName: "prefAsyncLoadAdaptive",
                         statusHint: TooltipBus.text("preferences.async_load_adaptive")
                     }

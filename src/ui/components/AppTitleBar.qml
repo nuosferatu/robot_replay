@@ -32,7 +32,7 @@ Rectangle {
     property string restoreIconSource: ":/ui_icons/restore.png"
 
     property string headerStatusHint: ""
-    property int buttonWidth: 30
+    property int buttonWidth: Theme.titleBarButtonWidth
 
     readonly property bool hasMenus: Boolean(menus && menus.length > 0)
     readonly property bool isMaximized: {
@@ -316,7 +316,7 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onContainsMouseChanged: TooltipBus.handleHover(minimizeBtn, containsMouse, "Minimize")
+                onContainsMouseChanged: TooltipBus.handleHover(minimizeBtn, containsMouse, I18n.tr("common.minimize"))
                 onPressed: TooltipBus.hideAll()
                 onClicked: root.minimizeRequested()
             }
@@ -396,7 +396,7 @@ Rectangle {
                 onContainsMouseChanged: TooltipBus.handleHover(
                     maximizeBtn,
                     containsMouse,
-                    root.isMaximized ? "Restore" : "Maximize"
+                    root.isMaximized ? I18n.tr("common.restore") : I18n.tr("common.maximize")
                 )
                 onPressed: TooltipBus.hideAll()
                 onClicked: root.maximizeRequested()
@@ -430,7 +430,7 @@ Rectangle {
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
-                onContainsMouseChanged: TooltipBus.handleHover(closeBtn, containsMouse, "Close")
+                onContainsMouseChanged: TooltipBus.handleHover(closeBtn, containsMouse, I18n.tr("common.close"))
                 onPressed: TooltipBus.hideAll()
                 onClicked: root.closeRequested()
             }

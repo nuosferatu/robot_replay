@@ -16,9 +16,9 @@ Window {
     property bool uiDebugShowLabels: true
 
     readonly property int contentPadding: Theme.spacingMd
-    readonly property int rowWidth: 440
-    readonly property int controlColWidth: 188
-    readonly property int statusBarHeight: 60
+    readonly property int rowWidth: Theme.configRowWidth
+    readonly property int controlColWidth: Theme.configControlWidth
+    readonly property int statusBarHeight: Theme.settingsStatusBarHeight
     readonly property int targetWidth: rowWidth + contentPadding * 2 + 2
     readonly property int maxWindowHeight: 580
     readonly property int targetHeight: Math.min(
@@ -42,7 +42,7 @@ Window {
     minimumWidth: targetWidth
     minimumHeight: Math.min(260, targetHeight)
 
-    title: "Configuration - " + AppViewModel.activeWorkspace
+    title: I18n.tr("config.title_prefix") + AppViewModel.activeWorkspace
     color: Theme.bgSurface
     modality: Qt.ApplicationModal
     flags: Qt.Window | Qt.FramelessWindowHint
@@ -64,11 +64,11 @@ Window {
         let items = []
         for (let i = 0; i < options.length; ++i) {
             const opt = options[i]
-            items.push({ id: opt, label: opt, checked: opt === currentVal })
+            items.push({ id: opt, label: I18n.configOptionLabel(opt), checked: opt === currentVal })
         }
 
         const w = Math.max(120, Math.round(anchorItem.width))
-        const actualHeight = items.length > 0 ? Math.min(240, items.length * 24 + 4) : 4
+        const actualHeight = items.length > 0 ? Math.min(240, items.length * Theme.menuItemHeight + 4) : 4
         const bottomPt = anchorItem.mapToItem(configPopupOverlay, 0, anchorItem.height)
         const topPt = anchorItem.mapToItem(configPopupOverlay, 0, 0)
 
@@ -124,8 +124,8 @@ Window {
         showMaximize: true
         showClose: true
         titleBarContextMenuItems: [
-            { id: "maximize", label: configWindowFrame.isMaximized ? "Restore" : "Maximize" },
-            { id: "close", label: "Close" }
+            { id: "maximize", label: configWindowFrame.isMaximized ? I18n.tr("common.restore") : I18n.tr("common.maximize") },
+            { id: "close", label: I18n.tr("common.close") }
         ]
         onTitleBarContextMenuAboutToOpen: configWindow.closePopup()
         onMaximizeRequested: AppViewModel.zoomWindow(configWindow)
@@ -167,7 +167,10 @@ Window {
                     // 第一层分组名：加大加粗显示
                     Text {
                         objectName: "configGroupHeader_" + groupBlock.modelData.groupName
-                        text: groupBlock.modelData.title || groupBlock.modelData.groupName
+                        text: I18n.configGroupTitle(
+                                  groupBlock.modelData.groupName,
+                                  groupBlock.modelData.title || groupBlock.modelData.groupName
+                              )
                         font.family: Theme.fontFamily
                         font.pixelSize: 15
                         font.weight: Font.Bold
@@ -193,10 +196,16 @@ Window {
                                 required property var modelData
                                 readonly property string widgetKind: paramRow.modelData.widget || "checkbox"
                                 readonly property string popupTag: groupBlock.modelData.groupName + "." + paramRow.modelData.key
-                                // 参数详细说明优先读取 Schema 字段，其次从外部 tooltips.json（config.<group>.<key>）读取，实时展示在底部 4 行状态栏
-                                readonly property string resolvedHint: (paramRow.modelData.tooltip && paramRow.modelData.tooltip.length > 0)
-                                                                           ? paramRow.modelData.tooltip
-                                                                           : TooltipBus.text("config." + groupBlock.modelData.groupName + "." + paramRow.modelData.key)
+                                // 参数详细说明优先从外部多语言 tooltips 词典读取（config.<group>.<key>），其次回退 Schema 文本，实时展示在底部状态栏
+                                readonly property string catalogHint: TooltipBus.text("config." + groupBlock.modelData.groupName + "." + paramRow.modelData.key)
+                                readonly property string resolvedHint: catalogHint.length > 0
+                                                                           ? catalogHint
+                                                                           : (paramRow.modelData.tooltip || "")
+                                readonly property string resolvedLabel: I18n.configFieldLabel(
+                                                                            groupBlock.modelData.groupName,
+                                                                            paramRow.modelData.key,
+                                                                            paramRow.modelData.label || paramRow.modelData.key
+                                                                        )
                                 objectName: "configItem_" + groupBlock.modelData.groupName + "_" + paramRow.modelData.key
                                 visible: paramRow.modelData.visible !== false
                                 width: parent.width
@@ -224,7 +233,7 @@ Window {
                                         anchors.rightMargin: Theme.spacingSm
                                         anchors.verticalCenter: parent.verticalCenter
                                         elide: Text.ElideRight
-                                        text: paramRow.modelData.label || paramRow.modelData.key
+                                        text: paramRow.resolvedLabel
                                         font.family: Theme.fontFamily
                                         font.pixelSize: Theme.fontSizeSm
                                         color: Boolean(paramRow.modelData.value)
@@ -285,7 +294,7 @@ Window {
                                         anchors.rightMargin: Theme.spacingSm
                                         anchors.verticalCenter: parent.verticalCenter
                                         elide: Text.ElideRight
-                                        text: paramRow.modelData.label || paramRow.modelData.key
+                                        text: paramRow.resolvedLabel
                                         font.family: Theme.fontFamily
                                         font.pixelSize: Theme.fontSizeSm
                                         color: Theme.textPrimary
@@ -300,6 +309,9 @@ Window {
                                         currentValue: paramRow.modelData.value !== undefined
                                                           ? paramRow.modelData.value.toString()
                                                           : ""
+                                        displayTextOverride: paramRow.modelData.value !== undefined
+                                                                 ? I18n.configOptionLabel(paramRow.modelData.value.toString())
+                                                                 : ""
                                         statusHint: paramRow.resolvedHint
                                         externalPopup: true
                                         expanded: configWindow.popupOpen &&
@@ -334,7 +346,7 @@ Window {
                                         anchors.rightMargin: Theme.spacingSm
                                         anchors.verticalCenter: parent.verticalCenter
                                         elide: Text.ElideRight
-                                        text: paramRow.modelData.label || paramRow.modelData.key
+                                        text: paramRow.resolvedLabel
                                         font.family: Theme.fontFamily
                                         font.pixelSize: Theme.fontSizeSm
                                         color: Theme.textPrimary
@@ -346,7 +358,16 @@ Window {
                                         anchors.verticalCenter: parent.verticalCenter
                                         horizontalPadding: 6
                                         statusHint: paramRow.resolvedHint
-                                        options: paramRow.modelData.options || []
+                                        options: {
+                                            void I18n.language
+                                            const raw = paramRow.modelData.options || []
+                                            let mapped = []
+                                            for (let i = 0; i < raw.length; ++i) {
+                                                const v = String(raw[i])
+                                                mapped.push({ value: v, label: I18n.configOptionLabel(v) })
+                                            }
+                                            return mapped
+                                        }
                                         currentValue: paramRow.modelData.value !== undefined
                                                           ? paramRow.modelData.value.toString()
                                                           : ""
@@ -372,7 +393,7 @@ Window {
                                         anchors.rightMargin: Theme.spacingSm
                                         anchors.verticalCenter: parent.verticalCenter
                                         elide: Text.ElideRight
-                                        text: paramRow.modelData.label || paramRow.modelData.key
+                                        text: paramRow.resolvedLabel
                                         font.family: Theme.fontFamily
                                         font.pixelSize: Theme.fontSizeSm
                                         color: Theme.textPrimary
@@ -406,7 +427,7 @@ Window {
                 visible: AppViewModel.workspaceConfigGroups.length === 0
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter
-                text: "No configurable parameters for this workspace"
+                text: I18n.tr("config.empty")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
                 color: Theme.textMuted

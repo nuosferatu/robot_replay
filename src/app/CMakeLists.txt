@@ -82,6 +82,18 @@ target_link_libraries(robot_replay_app
         Qt6::OpenGL
 )
 
+if(ROBOT_REPLAY_GRPC_AVAILABLE)
+    target_compile_definitions(robot_replay_app
+        PRIVATE
+            ROBOT_REPLAY_ENABLE_GRPC=1
+    )
+    target_link_libraries(robot_replay_app
+        PRIVATE
+            robot_replay_rpc
+    )
+    add_dependencies(robot_replay_app echo_algo_server)
+endif()
+
 if(APPLE)
     target_link_libraries(robot_replay_app PRIVATE "-framework AppKit")
     # 构建后将绑定字体目录同步进 macOS .app Bundle Resources/fonts（避免编译巨大 qrc C++ 数组）

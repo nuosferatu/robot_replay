@@ -50,7 +50,7 @@ Item {
         anchors.right: rightSection.left
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        width: 168
+        width: Theme.statusMiddleWidth
 
         Rectangle {
             anchors.left: parent.left

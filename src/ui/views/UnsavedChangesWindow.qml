@@ -30,7 +30,7 @@ Window {
     maximumWidth: targetWidth
     maximumHeight: targetHeight
 
-    title: "Unsaved Changes"
+    title: I18n.tr("unsaved.title")
     color: Theme.bgSurface
     modality: Qt.ApplicationModal
     flags: Qt.Dialog | Qt.FramelessWindowHint
@@ -63,7 +63,7 @@ Window {
         resizable: false
         showClose: true
         titleBarContextMenuItems: [
-            { id: "close", label: "Close" }
+            { id: "close", label: I18n.tr("common.close") }
         ]
         onCloseRequested: unsavedWindow.cancelRequested()
         onContextMenuActionTriggered: function(actionId) {
@@ -84,8 +84,7 @@ Window {
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
-                text: "Workspace '" + unsavedWindow.workspaceName +
-                      "' has unsaved layout or configuration changes."
+                text: I18n.trFmt("unsaved.message", [unsavedWindow.workspaceName])
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
                 color: Theme.textPrimary
@@ -103,7 +102,7 @@ Window {
 
                     AppButton {
                         objectName: "unsavedDiscardButton"
-                        text: "Discard"
+                        text: I18n.tr("common.discard")
                         implicitWidth: 78
                         tooltipText: TooltipBus.text("dialog.unsaved_discard")
                         onClicked: unsavedWindow.discardRequested()
@@ -111,7 +110,7 @@ Window {
 
                     AppButton {
                         objectName: "unsavedSaveButton"
-                        text: "Save"
+                        text: I18n.tr("common.save")
                         primary: true
                         implicitWidth: 78
                         tooltipText: TooltipBus.text("dialog.unsaved_save")

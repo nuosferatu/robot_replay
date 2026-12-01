@@ -220,6 +220,18 @@ bool ConfigStore::LoadPreferences(AppPreferences& out_prefs) const {
             out_prefs.icon_style = style;
         }
     }
+    if (const auto* v = parsed->FindField("layout_density"); v && v->AsString()) {
+        LayoutDensity density = LayoutDensity::Compact;
+        if (TryParseLayoutDensity(*v->AsString(), density)) {
+            out_prefs.layout_density = density;
+        }
+    }
+    if (const auto* v = parsed->FindField("language"); v && v->AsString()) {
+        UiLanguage lang = UiLanguage::En;
+        if (TryParseUiLanguage(*v->AsString(), lang)) {
+            out_prefs.language = lang;
+        }
+    }
     if (const auto* v = parsed->FindField("async_load_mode"); v && v->AsString()) {
         AsyncLoadMode load_mode = AsyncLoadMode::FullSpeed;
         if (TryParseAsyncLoadMode(*v->AsString(), load_mode)) {
@@ -294,6 +306,8 @@ bool ConfigStore::SavePreferences(const AppPreferences& prefs) const {
     JsonValue root = JsonValue::MakeObject();
     root.SetField("theme", ThemeModeToString(prefs.theme));
     root.SetField("icon_style", IconStyleToString(prefs.icon_style));
+    root.SetField("layout_density", LayoutDensityToString(prefs.layout_density));
+    root.SetField("language", UiLanguageToString(prefs.language));
     root.SetField("async_load_mode", AsyncLoadModeToString(prefs.async_load_mode));
     root.SetField("confirm_unsaved_workspace", prefs.confirm_unsaved_workspace);
     root.SetField("last_workspace", prefs.last_workspace);

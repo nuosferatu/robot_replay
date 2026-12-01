@@ -12,7 +12,7 @@ Item {
 
     signal toggled(bool nextChecked)
 
-    implicitHeight: 24
+    implicitHeight: Theme.controlHeight
     implicitWidth: 180
 
     Rectangle {

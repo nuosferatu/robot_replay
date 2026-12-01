@@ -100,13 +100,13 @@ Item {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        title: "Details Panel"
-        windowTitle: "Details Panel"
+        title: I18n.tr("panel.details")
+        windowTitle: I18n.tr("panel.details")
         detachedDefaultWidth: Math.max(320, root.defaultDetachedWidth)
         detachedDefaultHeight: 520
         uiDebugActive: root.uiDebugActive
         uiDebugShowLabels: root.uiDebugShowLabels
-        statusBarDefaultHint: "Hover over details controls or cards for information."
+        statusBarDefaultHint: I18n.tr("details.default_hint")
 
         onHeaderContextMenuRequested: function(anchorItem, localX, localY) {
             if (!root.popupController) {
@@ -118,9 +118,9 @@ Item {
                 localX,
                 localY,
                 [
-                    { id: "float", label: "Float Window" },
+                    { id: "float", label: I18n.tr("common.float_window") },
                     { type: "separator" },
-                    { id: "close", label: "Close" }
+                    { id: "close", label: I18n.tr("common.close") }
                 ],
                 function(actionId) {
                     if (actionId === "float") {
@@ -155,7 +155,7 @@ Item {
                     id: decayLabel
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "Decay (ms)"
+                    text: I18n.tr("displays.prop_decay_ms")
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeXs
                     color: Theme.textSecondary
@@ -362,7 +362,7 @@ Item {
                                                 Rectangle {
                                                     id: kvHeader
                                                     width: parent.width
-                                                    height: 24
+                                                    height: Theme.rowHeight
                                                     color: kvHeaderMouse.containsMouse ? Theme.bgHover : Theme.bgHeader
 
                                                     MouseArea {
@@ -431,7 +431,7 @@ Item {
                                                         onClicked: {
                                                             AppViewModel.copyToClipboard(kvCard.valueText)
                                                             TooltipBus.showNotice(
-                                                                kvBody, "Copied", ":/ui_icons/copy.png", 1200)
+                                                                kvBody, I18n.tr("common.copied"), ":/ui_icons/copy.png", 1200)
                                                         }
                                                     }
 
@@ -470,8 +470,8 @@ Item {
                 font.pixelSize: Theme.fontSizeXs
                 color: Theme.textMuted
                 text: AppViewModel.hasPlaybackData
-                          ? "No active details within the current decay window."
-                          : "Start playback and bind a Details topic in Displays to inspect key-value entries."
+                          ? I18n.tr("details.empty_active")
+                          : I18n.tr("details.empty_idle")
             }
 
             // 极简竖向滚动条

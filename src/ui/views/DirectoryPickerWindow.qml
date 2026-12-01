@@ -72,7 +72,7 @@ Window {
     minimumWidth: 580
     minimumHeight: 360
 
-    title: "Select Log Directory"
+    title: I18n.tr("dir_picker.title")
     color: Theme.bgSurface
     modality: Qt.ApplicationModal
     flags: Qt.Window | Qt.FramelessWindowHint
@@ -83,7 +83,7 @@ Window {
 
     function applyBrowseResult(res, preserveScroll) {
         if (!res || !res.ok) {
-            errorMessage = (res && res.error) ? res.error : "Failed to open directory"
+            errorMessage = (res && res.error) ? res.error : I18n.tr("dir_picker.failed_open")
             return false
         }
 
@@ -292,8 +292,8 @@ Window {
         showMaximize: true
         showClose: true
         titleBarContextMenuItems: [
-            { id: "maximize", label: pickerWindowFrame.isMaximized ? "Restore" : "Maximize" },
-            { id: "close", label: "Close" }
+            { id: "maximize", label: pickerWindowFrame.isMaximized ? I18n.tr("common.restore") : I18n.tr("common.maximize") },
+            { id: "close", label: I18n.tr("common.close") }
         ]
         onMaximizeRequested: AppViewModel.zoomWindow(pickerWindow)
         onCloseRequested: pickerWindow.cancelRequested()
@@ -522,7 +522,7 @@ Window {
                         spacing: 4
 
                         Text {
-                            text: "Name"
+                            text: I18n.tr("dir_picker.col_name")
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSizeXs
                             font.weight: Font.Medium
@@ -572,7 +572,7 @@ Window {
                         spacing: 4
 
                         Text {
-                            text: "Type"
+                            text: I18n.tr("dir_picker.col_type")
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSizeXs
                             font.weight: Font.Medium
@@ -623,7 +623,7 @@ Window {
                         spacing: 4
 
                         Text {
-                            text: "Modified"
+                            text: I18n.tr("dir_picker.col_modified")
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSizeXs
                             font.weight: Font.Medium
@@ -1017,7 +1017,7 @@ Window {
 
                 AppToggle {
                     objectName: "dirPickerShowFilesToggle"
-                    label: "Show Files"
+                    label: I18n.tr("dir_picker.show_files")
                     implicitWidth: 96
                     checked: pickerWindow.showFiles
                     tooltipText: TooltipBus.text("dir_picker.show_files")
@@ -1029,7 +1029,7 @@ Window {
 
                 AppToggle {
                     objectName: "dirPickerShowHiddenToggle"
-                    label: "Show Hidden"
+                    label: I18n.tr("dir_picker.show_hidden")
                     implicitWidth: 112
                     checked: pickerWindow.showHidden
                     tooltipText: TooltipBus.text("dir_picker.show_hidden")
@@ -1049,14 +1049,14 @@ Window {
 
                 AppButton {
                     objectName: "dirPickerCancelButton"
-                    text: "Cancel"
+                    text: I18n.tr("common.cancel")
                     implicitWidth: 74
                     onClicked: pickerWindow.cancelRequested()
                 }
 
                 AppButton {
                     objectName: "dirPickerSelectButton"
-                    text: "Select"
+                    text: I18n.tr("common.select")
                     implicitWidth: 80
                     primary: true
                     enabledState: pickerWindow.effectiveSelectedPath.length > 0

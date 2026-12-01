@@ -51,7 +51,7 @@ Window {
 
     // 手动输入自定义 Topic 弹窗状态
     property bool customTopicModalOpen: false
-    property string customTopicTitle: "Add Custom Topic"
+    property string customTopicTitle: I18n.tr("displays.add_custom_topic")
     property string customTopicValue: ""
     property var customTopicCallback: null
     onCustomTopicModalOpenChanged: {
@@ -182,7 +182,7 @@ Window {
             const v = colorPresets[i]
             list.push({
                 id: v,
-                label: v,
+                label: I18n.colorLabel(v),
                 swatchColor: resolvePresetSwatchColor(v),
                 checked: v === currentVal
             })
@@ -560,34 +560,35 @@ Window {
         customMenuRevision++
     }
 
-    function buildCustomMenuBarModel(rev, wsModified, leftVis, selVis, detailsVis, imagesVis, debugVis, tracksVis, statusVis, dispPos, selPos, detPos, imgPos, dbgPos, dispStatusVis, selStatusVis, detStatusVis, imgStatusVis, dbgStatusVis, actWin, isStopped) {
+    function buildCustomMenuBarModel(rev, wsModified, leftVis, selVis, detailsVis, imagesVis, debugVis, tracksVis, statusVis, dispPos, selPos, detPos, imgPos, dbgPos, dispStatusVis, selStatusVis, detStatusVis, imgStatusVis, dbgStatusVis, actWin, isStopped, langCode) {
         void rev
         void actWin
+        void langCode
 
         // 1. View 第一组：Layout（各窗口与主状态栏的显示/隐藏勾选开关）
         let viewItems = [
-            { type: "section", id: "view_layout", label: "Layout" },
+            { type: "section", id: "view_layout", label: I18n.tr("menu.view_layout") },
             {
                 id: "view_toggle_displays",
-                label: "Displays Panel",
+                label: I18n.tr("panel.displays"),
                 checkable: true,
                 checked: Boolean(leftVis)
             },
             {
                 id: "view_toggle_selection",
-                label: "Selection Panel",
+                label: I18n.tr("panel.selection"),
                 checkable: true,
                 checked: Boolean(selVis)
             },
             {
                 id: "view_toggle_details",
-                label: "Details Panel",
+                label: I18n.tr("panel.details"),
                 checkable: true,
                 checked: Boolean(detailsVis)
             },
             {
                 id: "view_toggle_images",
-                label: "Images Panel",
+                label: I18n.tr("panel.images"),
                 checkable: true,
                 checked: Boolean(imagesVis)
             }
@@ -596,7 +597,7 @@ Window {
             const entry = logViewsListModel.get(i)
             viewItems.push({
                 id: "view_toggle_log_" + entry.rendererId,
-                label: "Logs Panel - " + entry.logName,
+                label: I18n.tr("panel.logs_prefix") + entry.logName,
                 checkable: true,
                 checked: Boolean(entry.logEnabled)
             })
@@ -610,39 +611,39 @@ Window {
             },
             {
                 id: "view_toggle_tracks",
-                label: "Tracks Window",
+                label: I18n.tr("panel.tracks_window"),
                 checkable: true,
                 checked: Boolean(tracksVis)
             },
             {
                 id: "view_toggle_main_status_bar",
-                label: "Main Status Bar",
+                label: I18n.tr("common.main_status_bar"),
                 checkable: true,
                 checked: Boolean(statusVis)
             },
             { type: "separator" },
-            { type: "section", id: "view_options", label: "Options" },
+            { type: "section", id: "view_options", label: I18n.tr("menu.view_options") },
             // 2. View 第二组：各窗口选项（Dock Window / Float Window）与仅浮动态可用的 Status Bar
             {
                 id: "view_pos_displays",
-                label: "Displays Panel",
+                label: I18n.tr("panel.displays"),
                 submenu: [
                     {
                         id: "view_pos_displays_dock",
-                        label: "Dock Window",
+                        label: I18n.tr("common.dock_window"),
                         checkable: true,
                         checked: dispPos !== "float"
                     },
                     {
                         id: "view_pos_displays_float",
-                        label: "Float Window",
+                        label: I18n.tr("common.float_window"),
                         checkable: true,
                         checked: dispPos === "float"
                     },
                     { type: "separator" },
                     {
                         id: "view_pos_displays_status_bar",
-                        label: "Status Bar",
+                        label: I18n.tr("common.status_bar"),
                         checkable: true,
                         checked: Boolean(dispStatusVis),
                         enabled: dispPos === "float"
@@ -651,24 +652,24 @@ Window {
             },
             {
                 id: "view_pos_selection",
-                label: "Selection Panel",
+                label: I18n.tr("panel.selection"),
                 submenu: [
                     {
                         id: "view_pos_selection_dock",
-                        label: "Dock Window",
+                        label: I18n.tr("common.dock_window"),
                         checkable: true,
                         checked: selPos !== "float"
                     },
                     {
                         id: "view_pos_selection_float",
-                        label: "Float Window",
+                        label: I18n.tr("common.float_window"),
                         checkable: true,
                         checked: selPos === "float"
                     },
                     { type: "separator" },
                     {
                         id: "view_pos_selection_status_bar",
-                        label: "Status Bar",
+                        label: I18n.tr("common.status_bar"),
                         checkable: true,
                         checked: Boolean(selStatusVis),
                         enabled: selPos === "float"
@@ -677,24 +678,24 @@ Window {
             },
             {
                 id: "view_pos_details",
-                label: "Details Panel",
+                label: I18n.tr("panel.details"),
                 submenu: [
                     {
                         id: "view_pos_details_dock",
-                        label: "Dock Window",
+                        label: I18n.tr("common.dock_window"),
                         checkable: true,
                         checked: detPos !== "float"
                     },
                     {
                         id: "view_pos_details_float",
-                        label: "Float Window",
+                        label: I18n.tr("common.float_window"),
                         checkable: true,
                         checked: detPos === "float"
                     },
                     { type: "separator" },
                     {
                         id: "view_pos_details_status_bar",
-                        label: "Status Bar",
+                        label: I18n.tr("common.status_bar"),
                         checkable: true,
                         checked: Boolean(detStatusVis),
                         enabled: detPos === "float"
@@ -703,24 +704,24 @@ Window {
             },
             {
                 id: "view_pos_images",
-                label: "Images Panel",
+                label: I18n.tr("panel.images"),
                 submenu: [
                     {
                         id: "view_pos_images_dock",
-                        label: "Dock Window",
+                        label: I18n.tr("common.dock_window"),
                         checkable: true,
                         checked: imgPos !== "float"
                     },
                     {
                         id: "view_pos_images_float",
-                        label: "Float Window",
+                        label: I18n.tr("common.float_window"),
                         checkable: true,
                         checked: imgPos === "float"
                     },
                     { type: "separator" },
                     {
                         id: "view_pos_images_status_bar",
-                        label: "Status Bar",
+                        label: I18n.tr("common.status_bar"),
                         checkable: true,
                         checked: Boolean(imgStatusVis),
                         enabled: imgPos === "float"
@@ -733,24 +734,24 @@ Window {
             const logPos = getLogViewPosition(entry.rendererId)
             viewItems.push({
                 id: "view_pos_log_" + entry.rendererId,
-                label: "Logs Panel - " + entry.logName,
+                label: I18n.tr("panel.logs_prefix") + entry.logName,
                 submenu: [
                     {
                         id: "view_pos_log_" + entry.rendererId + "_dock",
-                        label: "Dock Window",
+                        label: I18n.tr("common.dock_window"),
                         checkable: true,
                         checked: logPos !== "float"
                     },
                     {
                         id: "view_pos_log_" + entry.rendererId + "_float",
-                        label: "Float Window",
+                        label: I18n.tr("common.float_window"),
                         checkable: true,
                         checked: logPos === "float"
                     },
                     { type: "separator" },
                     {
                         id: "view_pos_log_" + entry.rendererId + "_status_bar",
-                        label: "Status Bar",
+                        label: I18n.tr("common.status_bar"),
                         checkable: true,
                         checked: isLogViewStatusBarVisible(entry.rendererId),
                         enabled: logPos === "float"
@@ -811,31 +812,31 @@ Window {
                 iconSource: "qrc:/ui_icons/robot-replay.png",
                 iconSize: 17,
                 items: [
-                    { id: "app_about", label: "About" },
+                    { id: "app_about", label: I18n.tr("menu.about") },
                     { type: "separator" },
-                    { id: "app_preferences", label: "Preferences..." },
+                    { id: "app_preferences", label: I18n.tr("menu.preferences") },
                     { type: "separator" },
-                    { id: "app_quit", label: "Quit" }
+                    { id: "app_quit", label: I18n.tr("menu.quit") }
                 ]
             },
             {
                 id: "file",
-                title: "File",
+                title: I18n.tr("menu.file"),
                 items: [
-                    { id: "file_open_log_dir", label: "Open Log Directory...", enabled: Boolean(isStopped) },
+                    { id: "file_open_log_dir", label: I18n.tr("menu.open_log_dir"), enabled: Boolean(isStopped) },
                     { type: "separator" },
-                    { id: "file_save_layout", label: "Save Layout", enabled: Boolean(wsModified) },
-                    { id: "file_revert_layout", label: "Revert Layout Changes", enabled: Boolean(wsModified) }
+                    { id: "file_save_layout", label: I18n.tr("menu.save_layout"), enabled: Boolean(wsModified) },
+                    { id: "file_revert_layout", label: I18n.tr("menu.revert_layout"), enabled: Boolean(wsModified) }
                 ]
             },
             {
                 id: "view",
-                title: "View",
+                title: I18n.tr("menu.view"),
                 items: viewItems
             },
             {
                 id: "window",
-                title: "Window",
+                title: I18n.tr("menu.window"),
                 items: windowItems
             }
         ]
@@ -1675,10 +1676,10 @@ Window {
         let list = []
         for (let i = 0; i < options.length; ++i) {
             const v = options[i]
-            list.push({ id: v, label: v, checked: v === currentVal })
+            list.push({ id: v, label: I18n.topicLabel(v), checked: v === currentVal })
         }
         if (includeCustomAdd) {
-            list.push({ id: customSentinel, label: "Custom...", checked: false })
+            list.push({ id: customSentinel, label: I18n.tr("common.custom_ellipsis"), checked: false })
         }
         return list
     }
@@ -1715,7 +1716,7 @@ Window {
                                   : (optType === curType && optTopic === curTopic)
             list.push({
                 id: opt.id || (optType + "|" + optTopic),
-                label: opt.label || optTopic,
+                label: I18n.topicLabel(opt.label || optTopic),
                 badge: opt.badge || "",
                 checked: isChecked
             })
@@ -1727,6 +1728,12 @@ Window {
         target: Theme
         property: "isLight"
         value: AppViewModel.isLightTheme
+    }
+
+    Binding {
+        target: Theme
+        property: "density"
+        value: AppViewModel.layoutDensity
     }
 
     Binding {
@@ -1746,6 +1753,23 @@ Window {
         target: TooltipBus
         property: "catalog"
         value: AppViewModel.tooltipsCatalog
+    }
+
+    // 将核心语言偏好注入全局 I18n 单例（支持实时无重启切换）
+    Binding {
+        target: I18n
+        property: "language"
+        value: AppViewModel.language
+    }
+
+    Connections {
+        target: I18n
+        function onLanguageChanged() {
+            Qt.callLater(function() {
+                mainWindow.syncOpenDetachedWindowsModel()
+                mainWindow.customMenuRevision++
+            })
+        }
     }
 
     // 全局常用快捷键（跨平台统一绑定，替代原生 MenuBar 快捷键）
@@ -2057,7 +2081,7 @@ Window {
 
                         AppButton {
                             id: customTopicCancelBtn
-                            text: "Cancel"
+                            text: I18n.tr("common.cancel")
                             implicitWidth: 64
                             tooltipText: TooltipBus.text("dialog.custom_topic_cancel")
                             onClicked: mainWindow.customTopicModalOpen = false
@@ -2065,7 +2089,7 @@ Window {
 
                         AppButton {
                             id: customTopicApplyBtn
-                            text: "Apply"
+                            text: I18n.tr("common.apply")
                             primary: true
                             implicitWidth: 64
                             tooltipText: TooltipBus.text("dialog.custom_topic_apply")
@@ -2110,14 +2134,15 @@ Window {
                    imagesPanel.statusBarVisible,
                    probeDrawer.statusBarVisible,
                    AppViewModel.activeAppWindow,
-                   mainWindow.playbackStopped
+                   mainWindow.playbackStopped,
+                   I18n.language
                )
         titleBarContextMenuItems: [
-            { id: "toggle_status_bar", label: "Main Status Bar", checked: AppViewModel.statusBarVisible },
+            { id: "toggle_status_bar", label: I18n.tr("common.main_status_bar"), checked: AppViewModel.statusBarVisible },
             { type: "separator" },
-            { id: "minimize", label: "Minimize" },
-            { id: "maximize", label: mainWindowFrame.isMaximized ? "Restore" : "Maximize" },
-            { id: "close", label: "Close" }
+            { id: "minimize", label: I18n.tr("common.minimize") },
+            { id: "maximize", label: mainWindowFrame.isMaximized ? I18n.tr("common.restore") : I18n.tr("common.maximize") },
+            { id: "close", label: I18n.tr("common.close") }
         ]
         onMenuAboutToOpen: mainWindow.closePopup()
         onTitleBarContextMenuAboutToOpen: mainWindow.closePopup()
@@ -2153,7 +2178,7 @@ Window {
             anchors.left: parent.left
             anchors.leftMargin: Theme.spacingSm
             anchors.verticalCenter: parent.verticalCenter
-            text: "Log Directory"
+            text: I18n.tr("topbar.log_directory")
             font.family: Theme.fontFamily
             font.pixelSize: Theme.fontSizeXs
             color: Theme.textSecondary
@@ -2197,7 +2222,7 @@ Window {
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: "Workspace"
+                text: I18n.tr("topbar.workspace")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeXs
                 color: Theme.textSecondary
@@ -2289,7 +2314,7 @@ Window {
                 elide: Text.ElideMiddle
                 text: AppViewModel.logDirectory.length > 0
                           ? AppViewModel.logDirectory
-                          : "No log directory selected"
+                          : I18n.tr("topbar.no_log_dir")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeXs
                 color: (logDirDropdown.enabledState && AppViewModel.logDirectory.length > 0)
@@ -2573,8 +2598,8 @@ Window {
                                   (leftDockArea.displaysSlot > 0 ? 1 : 0)
                               )
                             : 0
-                title: "Displays Panel"
-                windowTitle: "Displays Panel"
+                title: I18n.tr("panel.displays")
+                windowTitle: I18n.tr("panel.displays")
                 detachedDefaultWidth: Math.max(300, mainWindow.leftPanelWidth)
                 detachedDefaultHeight: 620
                 uiDebugActive: mainWindow.uiDebugSecondaryActive
@@ -2586,9 +2611,9 @@ Window {
                     localX,
                     localY,
                     [
-                        { id: "float", label: "Float Window" },
+                        { id: "float", label: I18n.tr("common.float_window") },
                         { type: "separator" },
-                        { id: "close", label: "Close" }
+                        { id: "close", label: I18n.tr("common.close") }
                     ],
                     function(actionId) {
                         if (actionId === "float") {
@@ -2644,7 +2669,7 @@ Window {
                             anchors.left: parent.left
                             anchors.leftMargin: Theme.spacingXs
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "Frame"
+                            text: I18n.tr("displays.frame")
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSizeSm
                             color: Theme.textSecondary
@@ -2700,7 +2725,7 @@ Window {
                                     anchors.left: parent.left
                                     anchors.leftMargin: Theme.spacingSm
                                     anchors.verticalCenter: parent.verticalCenter
-                                    text: "Camera"
+                                    text: I18n.tr("displays.camera")
                                     font.family: Theme.fontFamily
                                     font.pixelSize: Theme.fontSizeSm
                                     color: Theme.textPrimary
@@ -2745,15 +2770,15 @@ Window {
                                     font.pixelSize: Theme.fontSizeXs
                                     color: Theme.textSecondary
                                     lineHeight: 1.45
-                                    text: "Mode  " + (AppViewModel.cameraViewMode === "top_ortho"
-                                                          ? "Top (Ortho)"
+                                    text: I18n.tr("displays.camera_mode") + (AppViewModel.cameraViewMode === "top_ortho"
+                                                          ? I18n.tr("displays.camera_mode_top")
                                                           : (AppViewModel.cameraViewMode === "side_ortho"
-                                                                 ? "Side (Ortho)"
-                                                                 : "Perspective")) + "\n"
-                                        + "Yaw   " + AppViewModel.cameraYawDeg.toFixed(1) + "\n"
-                                        + "Pitch " + AppViewModel.cameraPitchDeg.toFixed(1) + "\n"
-                                        + "Dist  " + AppViewModel.cameraDistance.toFixed(2) + "\n"
-                                        + "Focus "
+                                                                 ? I18n.tr("displays.camera_mode_side")
+                                                                 : I18n.tr("displays.camera_mode_persp"))) + "\n"
+                                        + I18n.tr("displays.camera_yaw") + AppViewModel.cameraYawDeg.toFixed(1) + "\n"
+                                        + I18n.tr("displays.camera_pitch") + AppViewModel.cameraPitchDeg.toFixed(1) + "\n"
+                                        + I18n.tr("displays.camera_dist") + AppViewModel.cameraDistance.toFixed(2) + "\n"
+                                        + I18n.tr("displays.camera_focus")
                                         + AppViewModel.cameraTargetX.toFixed(2) + ", "
                                         + AppViewModel.cameraTargetY.toFixed(2) + ", "
                                         + AppViewModel.cameraTargetZ.toFixed(2)
@@ -2772,7 +2797,7 @@ Window {
                             anchors.left: parent.left
                             anchors.leftMargin: Theme.spacingXs
                             anchors.verticalCenter: parent.verticalCenter
-                            text: "RENDERERS"
+                            text: I18n.tr("displays.renderers")
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSizeXs
                             font.weight: Font.DemiBold
@@ -2885,29 +2910,29 @@ Window {
                                                     [
                                                         {
                                                             id: "toggle_expand",
-                                                            label: isExp ? "Collapse" : "Expand",
+                                                            label: isExp ? I18n.tr("displays.ctx_collapse") : I18n.tr("displays.ctx_expand"),
                                                             checked: false
                                                         },
                                                         {
                                                             id: "move_up",
-                                                            label: "Move Up",
+                                                            label: I18n.tr("displays.ctx_move_up"),
                                                             checked: false,
                                                             enabled: canUp
                                                         },
                                                         {
                                                             id: "move_down",
-                                                            label: "Move Down",
+                                                            label: I18n.tr("displays.ctx_move_down"),
                                                             checked: false,
                                                             enabled: canDown
                                                         },
                                                         {
                                                             id: "duplicate",
-                                                            label: "Duplicate",
+                                                            label: I18n.tr("displays.ctx_duplicate"),
                                                             checked: false
                                                         },
                                                         {
                                                             id: "remove",
-                                                            label: "Remove",
+                                                            label: I18n.tr("displays.ctx_remove"),
                                                             checked: false
                                                         }
                                                     ],
@@ -3049,7 +3074,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Renderer"
+                                                text: I18n.tr("displays.prop_renderer")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3080,7 +3105,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Name"
+                                                text: I18n.tr("displays.prop_name")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3136,7 +3161,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Resolution (m)"
+                                                text: I18n.tr("displays.prop_resolution")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3170,7 +3195,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Subdivisions"
+                                                text: I18n.tr("displays.prop_subdivisions")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3207,7 +3232,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Major Cells"
+                                                text: I18n.tr("displays.prop_major_cells")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3245,7 +3270,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Style"
+                                                text: I18n.tr("displays.prop_style")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3264,7 +3289,10 @@ Window {
                                                 fontSize: Theme.fontSizeXs
                                                 horizontalPadding: 4
                                                 currentValue: modelData.shapeStyle
-                                                options: ["flat", "arrow"]
+                                                options: [
+                                                    { value: "flat", label: I18n.tr("displays.opt_flat") },
+                                                    { value: "arrow", label: I18n.tr("displays.opt_arrow") }
+                                                ]
                                                 onSelected: function(val) {
                                                     AppViewModel.setRendererAxesShapeStyle(modelData.id, val)
                                                 }
@@ -3279,7 +3307,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Color"
+                                                text: I18n.tr("displays.prop_color")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3298,7 +3326,11 @@ Window {
                                                 fontSize: Theme.fontSizeXs
                                                 horizontalPadding: 4
                                                 currentValue: modelData.axesStyle
-                                                options: ["rgb", "solid", "custom"]
+                                                options: [
+                                                    { value: "rgb", label: I18n.tr("displays.opt_rgb") },
+                                                    { value: "solid", label: I18n.tr("displays.opt_solid") },
+                                                    { value: "custom", label: I18n.tr("displays.opt_custom") }
+                                                ]
                                                 onSelected: function(val) {
                                                     AppViewModel.setRendererAxesStyle(modelData.id, val)
                                                 }
@@ -3314,7 +3346,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "X Color"
+                                                text: I18n.tr("displays.prop_x_color")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3330,6 +3362,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.axisXColor
+                                                displayTextOverride: I18n.colorLabel(modelData.axisXColor)
                                                 currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.axisXColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("ax_" + modelData.id)
@@ -3355,7 +3388,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Y Color"
+                                                text: I18n.tr("displays.prop_y_color")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3371,6 +3404,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.axisYColor
+                                                displayTextOverride: I18n.colorLabel(modelData.axisYColor)
                                                 currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.axisYColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("ay_" + modelData.id)
@@ -3396,7 +3430,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Z Color"
+                                                text: I18n.tr("displays.prop_z_color")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3412,6 +3446,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.axisZColor
+                                                displayTextOverride: I18n.colorLabel(modelData.axisZColor)
                                                 currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.axisZColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("az_" + modelData.id)
@@ -3463,6 +3498,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.topic
+                                                displayTextOverride: I18n.topicLabel(modelData.topic)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("topic_" + modelData.id)
                                                 onToggleRequested: {
@@ -3475,7 +3511,7 @@ Window {
                                                         function(val) {
                                                             if (val === mainWindow.customSentinel) {
                                                                 mainWindow.openCustomTopicPrompt(
-                                                                    "Custom Topic",
+                                                                    I18n.tr("displays.custom_topic_title"),
                                                                     curTopic === "None" ? "" : curTopic,
                                                                     function(customVal) {
                                                                         AppViewModel.setRendererTopic(rid, customVal)
@@ -3507,7 +3543,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Decay (ms)"
+                                                text: I18n.tr("displays.prop_decay_ms")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3549,7 +3585,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Pose Topic"
+                                                text: I18n.tr("displays.prop_pose_topic")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3566,6 +3602,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.syncPoseTopic
+                                                displayTextOverride: I18n.topicLabel(modelData.syncPoseTopic)
                                                 currentBadge: modelData.syncPoseBadge || ""
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("stopic_" + modelData.id)
@@ -3604,7 +3641,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Mode"
+                                                text: I18n.tr("displays.prop_mode")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3623,7 +3660,10 @@ Window {
                                                 fontSize: Theme.fontSizeXs
                                                 horizontalPadding: 4
                                                 currentValue: modelData.colorMode
-                                                options: ["solid", "colormap"]
+                                                options: [
+                                                    { value: "solid", label: I18n.tr("displays.opt_solid") },
+                                                    { value: "colormap", label: I18n.tr("displays.opt_colormap") }
+                                                ]
                                                 onSelected: function(val) {
                                                     AppViewModel.setRendererColorMode(modelData.id, val)
                                                 }
@@ -3639,7 +3679,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Channel"
+                                                text: I18n.tr("displays.prop_channel")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3681,7 +3721,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Colormap"
+                                                text: I18n.tr("displays.prop_colormap")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3723,7 +3763,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Min"
+                                                text: I18n.tr("displays.prop_min")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3757,7 +3797,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Max"
+                                                text: I18n.tr("displays.prop_max")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3792,7 +3832,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Style"
+                                                text: I18n.tr("displays.prop_style")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3811,7 +3851,11 @@ Window {
                                                 fontSize: Theme.fontSizeXs
                                                 horizontalPadding: 4
                                                 currentValue: modelData.poseStyle
-                                                options: ["arrow", "ray", "robot"]
+                                                options: [
+                                                    { value: "arrow", label: I18n.tr("displays.opt_arrow") },
+                                                    { value: "ray", label: I18n.tr("displays.opt_ray") },
+                                                    { value: "robot", label: I18n.tr("displays.opt_robot") }
+                                                ]
                                                 onSelected: function(val) {
                                                     AppViewModel.setRendererPoseStyle(modelData.id, val)
                                                 }
@@ -3828,7 +3872,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Robot Color"
+                                                text: I18n.tr("displays.prop_robot_color")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3846,6 +3890,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.robotColor
+                                                displayTextOverride: I18n.colorLabel(modelData.robotColor)
                                                 currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.robotColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("rcolor_" + modelData.id)
@@ -3872,7 +3917,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Robot Radius"
+                                                text: I18n.tr("displays.prop_robot_radius")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3908,7 +3953,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Robot Height"
+                                                text: I18n.tr("displays.prop_robot_height")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3942,7 +3987,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Color Mode"
+                                                text: I18n.tr("displays.prop_color_mode")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -3961,7 +4006,10 @@ Window {
                                                 fontSize: Theme.fontSizeXs
                                                 horizontalPadding: 4
                                                 currentValue: modelData.colorMode
-                                                options: ["per_layer", "uniform"]
+                                                options: [
+                                                    { value: "per_layer", label: I18n.tr("displays.opt_per_layer") },
+                                                    { value: "uniform", label: I18n.tr("displays.opt_uniform") }
+                                                ]
                                                 onSelected: function(val) {
                                                     AppViewModel.setRendererColorMode(modelData.id, val)
                                                 }
@@ -3976,7 +4024,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Layer Step"
+                                                text: I18n.tr("displays.prop_layer_step")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4018,11 +4066,11 @@ Window {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 text: (modelData.kind === "axes")
-                                                          ? "Solid Color"
+                                                          ? I18n.tr("displays.prop_solid_color")
                                                           : (((modelData.kind === "pose_2d" || modelData.kind === "pose_3d") &&
                                                               modelData.poseStyle === "robot")
-                                                                 ? "Arrow Color"
-                                                                 : "Color")
+                                                                 ? I18n.tr("displays.prop_arrow_color")
+                                                                 : I18n.tr("displays.prop_color"))
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4041,6 +4089,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.colorName
+                                                displayTextOverride: I18n.colorLabel(modelData.colorName)
                                                 currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.colorName)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("color_" + modelData.id)
@@ -4067,7 +4116,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Top Color"
+                                                text: I18n.tr("displays.prop_top_color")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4083,6 +4132,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.topColor
+                                                displayTextOverride: I18n.colorLabel(modelData.topColor)
                                                 currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.topColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("tof_top_" + modelData.id)
@@ -4108,7 +4158,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Rear Color"
+                                                text: I18n.tr("displays.prop_rear_color")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4124,6 +4174,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.rearColor
+                                                displayTextOverride: I18n.colorLabel(modelData.rearColor)
                                                 currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.rearColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("tof_rear_" + modelData.id)
@@ -4149,7 +4200,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Bottom Color"
+                                                text: I18n.tr("displays.prop_bottom_color")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4165,6 +4216,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 currentValue: modelData.bottomColor
+                                                displayTextOverride: I18n.colorLabel(modelData.bottomColor)
                                                 currentSwatchColor: mainWindow.resolvePresetSwatchColor(modelData.bottomColor)
                                                 externalPopup: true
                                                 expanded: mainWindow.isPopupActive("tof_bottom_" + modelData.id)
@@ -4193,7 +4245,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Point Size"
+                                                text: I18n.tr("displays.prop_point_size")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4230,7 +4282,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Length"
+                                                text: I18n.tr("displays.prop_length")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4271,7 +4323,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Line Radius"
+                                                text: I18n.tr("displays.prop_line_radius")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4306,7 +4358,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Head Ratio"
+                                                text: I18n.tr("displays.prop_head_ratio")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4341,7 +4393,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Head Radius"
+                                                text: I18n.tr("displays.prop_head_radius")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4375,7 +4427,9 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: (modelData.kind === "pose_2d") ? "Circle Radius" : "Sphere Radius"
+                                                text: (modelData.kind === "pose_2d")
+                                                          ? I18n.tr("displays.prop_circle_radius")
+                                                          : I18n.tr("displays.prop_sphere_radius")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4411,7 +4465,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Render Mode"
+                                                text: I18n.tr("displays.prop_render_mode")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4430,7 +4484,10 @@ Window {
                                                 fontSize: Theme.fontSizeXs
                                                 horizontalPadding: 4
                                                 currentValue: modelData.renderMode
-                                                options: ["fill", "wireframe"]
+                                                options: [
+                                                    { value: "fill", label: I18n.tr("displays.opt_fill") },
+                                                    { value: "wireframe", label: I18n.tr("displays.opt_wireframe") }
+                                                ]
                                                 onSelected: function(val) {
                                                     AppViewModel.setRendererRenderMode(modelData.id, val)
                                                 }
@@ -4445,7 +4502,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Alpha"
+                                                text: I18n.tr("displays.prop_alpha")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4480,7 +4537,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Line Width"
+                                                text: I18n.tr("displays.prop_line_width")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4514,7 +4571,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Orientation"
+                                                text: I18n.tr("displays.prop_orientation")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4529,7 +4586,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 width: parent.width - parent.parent.labelColWidth
                                                 height: Theme.controlHeight
-                                                label: modelData.showOrientation ? "On" : "Off"
+                                                label: modelData.showOrientation ? I18n.tr("common.on") : I18n.tr("common.off")
                                                 checked: modelData.showOrientation
                                                 tooltipText: TooltipBus.text("layers.path_show_orientation_label")
                                                 onToggled: function(nextChecked) {
@@ -4546,7 +4603,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Arrow Length"
+                                                text: I18n.tr("displays.prop_arrow_length")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4579,7 +4636,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Line Radius"
+                                                text: I18n.tr("displays.prop_line_radius")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4612,7 +4669,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Head Ratio"
+                                                text: I18n.tr("displays.prop_head_ratio")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4645,7 +4702,7 @@ Window {
                                             Text {
                                                 anchors.left: parent.left
                                                 anchors.verticalCenter: parent.verticalCenter
-                                                text: "Head Radius"
+                                                text: I18n.tr("displays.prop_head_radius")
                                                 font.family: Theme.fontFamily
                                                 font.pixelSize: Theme.fontSizeXs
                                                 color: Theme.textSecondary
@@ -4946,21 +5003,21 @@ Window {
                 options: [
                     {
                         value: "perspective",
-                        label: "Persp",
+                        label: I18n.tr("viewport.persp"),
                         objectName: "perspViewButton",
                         tooltip: TooltipBus.text("viewport.persp_view_button"),
                         statusHint: TooltipBus.text("status.persp_view_button")
                     },
                     {
                         value: "top_ortho",
-                        label: "Top",
+                        label: I18n.tr("viewport.top"),
                         objectName: "topViewButton",
                         tooltip: TooltipBus.text("viewport.top_view_button"),
                         statusHint: TooltipBus.text("status.top_view_button")
                     },
                     {
                         value: "side_ortho",
-                        label: "Side",
+                        label: I18n.tr("viewport.side"),
                         objectName: "sideViewButton",
                         tooltip: TooltipBus.text("viewport.side_view_button"),
                         statusHint: TooltipBus.text("status.side_view_button")
@@ -4985,14 +5042,14 @@ Window {
                 options: [
                     {
                         value: "play",
-                        label: "Play",
+                        label: I18n.tr("viewport.play"),
                         objectName: "viewportPlayButton",
                         tooltip: TooltipBus.text("viewport.play_mode_button"),
                         statusHint: TooltipBus.text("status.viewport_play_mode")
                     },
                     {
                         value: "select",
-                        label: "Select",
+                        label: I18n.tr("viewport.select"),
                         objectName: "viewportSelectButton",
                         tooltip: TooltipBus.text("viewport.select_tool_button"),
                         statusHint: TooltipBus.text("status.viewport_select_tool")
@@ -5449,6 +5506,7 @@ Window {
                 )
                 title: "Debug Panel"
                 windowTitle: "Debug Panel"
+                localizeChrome: false
                 detachedDefaultWidth: Math.max(420, mainWindow.rightPanelWidth)
                 detachedDefaultHeight: 560
                 uiDebugActive: mainWindow.uiDebugSecondaryActive
@@ -6116,7 +6174,7 @@ Window {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: statusStrip.visible ? statusStrip.top : parent.bottom
-        height: 116
+        height: Theme.playbackBarHeight
         color: Theme.bgSurface
 
         Rectangle {
@@ -6153,7 +6211,7 @@ Window {
                 id: playbackControlRow
                 objectName: "playbackControlRow"
                 width: parent.width
-                height: 62
+                height: Theme.playbackControlRowHeight
 
                 Row {
                     anchors.left: parent.left

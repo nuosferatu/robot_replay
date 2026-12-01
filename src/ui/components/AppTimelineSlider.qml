@@ -16,7 +16,7 @@ Item {
 
     signal seekRequested(double timestampMs)
 
-    implicitHeight: 38
+    implicitHeight: Theme.timelineHeight
 
     readonly property double totalSpanMs: Math.max(1, loadedEndTsMs - startTsMs)
     readonly property double playedRatio: hasData

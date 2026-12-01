@@ -195,9 +195,15 @@
   },
   "preferences": {
     "default_hint": "Hover over any preference option to view its detailed description.",
+    "language_label": "Choose the interface display language. Technical terms (renderer names, message types, parser types) and Debug stay in English.",
+    "language_en": "Display the user interface in English.",
+    "language_zh_cn": "Display the user interface in Simplified Chinese (proper nouns and Debug stay in English).",
     "theme_label": "Choose the application color appearance. Manually switch between 'Dark' and 'Light' themes for the interface and 3D viewport.",
     "theme_dark": "Always use the dark industrial color theme for UI panels and the 3D viewport.",
     "theme_light": "Always use the light industrial color theme for UI panels and the 3D viewport.",
+    "layout_density_label": "Choose UI layout density: 'Compact' maximizes information density, while 'Comfortable' increases control sizes and spacing.",
+    "layout_density_compact": "Compact: traditional high-density industrial layout with tight control heights and spacing.",
+    "layout_density_comfortable": "Comfortable: relaxed layout with taller controls, wider click targets, and more breathing room between elements.",
     "app_icon_label": "Choose how the Robot Replay application icon is presented in the macOS Dock and app switcher.",
     "app_icon_rounded": "Display the Robot Replay icon inside a rounded dark tile background.",
     "app_icon_borderless": "Display the Robot Replay icon directly without a surrounding background tile.",
@@ -227,6 +233,12 @@
     "simulation": {
       "feed_mode": "Controls how staged timeline data is dispatched to the simulation workspace: 'Follow Playback' advances strictly with the viewer cursor; 'Fixed Speed' dispatches independently in the background at the configured rate.",
       "sim_speed": "Target background dispatch multiplier used when Feed Mode is set to 'Fixed Speed'. Set to MAX for unthrottled simulation processing."
+    },
+    "algorithm": {
+      "mode": "Managed launches echo_algo_server automatically; Attach connects to an already running server.",
+      "server_binary": "Path to the standalone gRPC algorithm server executable.",
+      "endpoint": "gRPC server address for Attach mode (e.g. 127.0.0.1:50051 or unix:///tmp/echo.sock).",
+      "output_prefix": "Prefix added to echoed topics so they appear cleanly in renderers."
     }
   },
   "dir_picker": {

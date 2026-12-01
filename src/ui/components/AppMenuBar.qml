@@ -413,7 +413,7 @@ Rectangle {
                                                    ? (itemId.length > 0 ? ("appMenuSection_" + itemId) : "")
                                                    : ("appMenuItem_" + itemId))
                             width: primaryColumn.width
-                            height: isSeparator ? 7 : (isSection ? 20 : 24)
+                            height: isSeparator ? 7 : (isSection ? Math.max(20, Theme.menuItemHeight - 4) : Theme.menuItemHeight)
 
                             // 分隔线条目
                             Rectangle {
@@ -614,7 +614,7 @@ Rectangle {
                                                    ? (itemId.length > 0 ? ("appMenuSection_" + itemId) : "")
                                                    : ("appMenuItem_" + itemId))
                             width: subColumn.width
-                            height: isSeparator ? 7 : (isSection ? 20 : 24)
+                            height: isSeparator ? 7 : (isSection ? Math.max(20, Theme.menuItemHeight - 4) : Theme.menuItemHeight)
 
                             Rectangle {
                                 visible: subEntryHost.isSeparator

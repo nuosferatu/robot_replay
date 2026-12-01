@@ -40,6 +40,12 @@ enum class ThemeMode { Dark, Light };
 // 应用图标表现形式枚举（圆角矩形底板 / 无边界悬浮）
 enum class IconStyle { Rounded, Borderless };
 
+// 界面布局密度枚举（紧凑工业风 / 宽松舒适布局）
+enum class LayoutDensity { Compact, Comfortable };
+
+// 界面语言枚举（英文 / 简体中文）
+enum class UiLanguage { En, ZhCn };
+
 // 面板停靠/独立窗口模式枚举
 enum class PanelDockMode { Dock, Float };
 
@@ -232,6 +238,50 @@ inline bool TryParseIconStyle(const std::string& text, IconStyle& out_style) {
     return false;
 }
 
+inline std::string LayoutDensityToString(LayoutDensity density) {
+    switch (density) {
+        case LayoutDensity::Compact:
+            return "compact";
+        case LayoutDensity::Comfortable:
+            return "comfortable";
+    }
+    return "compact";
+}
+
+inline bool TryParseLayoutDensity(const std::string& text, LayoutDensity& out_density) {
+    if (text == "compact") {
+        out_density = LayoutDensity::Compact;
+        return true;
+    }
+    if (text == "comfortable") {
+        out_density = LayoutDensity::Comfortable;
+        return true;
+    }
+    return false;
+}
+
+inline std::string UiLanguageToString(UiLanguage lang) {
+    switch (lang) {
+        case UiLanguage::En:
+            return "en";
+        case UiLanguage::ZhCn:
+            return "zh_CN";
+    }
+    return "en";
+}
+
+inline bool TryParseUiLanguage(const std::string& text, UiLanguage& out_lang) {
+    if (text == "en" || text == "en_US") {
+        out_lang = UiLanguage::En;
+        return true;
+    }
+    if (text == "zh_CN" || text == "zh-CN" || text == "zh") {
+        out_lang = UiLanguage::ZhCn;
+        return true;
+    }
+    return false;
+}
+
 // 3D 轨道相机状态（透视、俯视正交、侧视正交共享同一套焦点、方位角与缩放距离）
 struct CameraState {
     double target_x = 0.0;
@@ -304,6 +354,8 @@ struct AppState {
     // 1. 全局偏好与记忆状态（独立于具体 Workspace，持久化至 config/preferences.json）
     ThemeMode theme = ThemeMode::Dark;
     IconStyle icon_style = IconStyle::Rounded;
+    LayoutDensity layout_density = LayoutDensity::Compact;
+    UiLanguage language = UiLanguage::En;
     AsyncLoadMode async_load_mode = AsyncLoadMode::FullSpeed;
     std::string active_workspace = "default";
     std::vector<std::string> available_workspaces = {"default"};
@@ -353,6 +405,8 @@ struct AppState {
         JsonValue root = JsonValue::MakeObject();
         root.SetField("theme", ThemeModeToString(theme));
         root.SetField("icon_style", IconStyleToString(icon_style));
+        root.SetField("layout_density", LayoutDensityToString(layout_density));
+        root.SetField("language", UiLanguageToString(language));
         root.SetField("async_load_mode", AsyncLoadModeToString(async_load_mode));
         root.SetField("active_workspace", active_workspace);
 

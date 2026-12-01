@@ -42,10 +42,12 @@ class AppViewModel : public QObject {
     Q_PROPERTY(QString themeMode READ ThemeModeString NOTIFY stateChanged)
     Q_PROPERTY(bool isLightTheme READ IsLightTheme NOTIFY stateChanged)
     Q_PROPERTY(QString iconStyle READ IconStyleString NOTIFY stateChanged)
+    Q_PROPERTY(QString layoutDensity READ LayoutDensityString NOTIFY stateChanged)
+    Q_PROPERTY(QString language READ LanguageString NOTIFY stateChanged)
     Q_PROPERTY(QString asyncLoadMode READ AsyncLoadModeString NOTIFY stateChanged)
     Q_PROPERTY(QString uiFontFamily READ UiFontFamily CONSTANT)
     Q_PROPERTY(QString monoFontFamily READ MonoFontFamily CONSTANT)
-    Q_PROPERTY(QVariantMap tooltipsCatalog READ TooltipsCatalog CONSTANT)
+    Q_PROPERTY(QVariantMap tooltipsCatalog READ TooltipsCatalog NOTIFY stateChanged)
 
     Q_PROPERTY(bool showGrid READ ShowGrid NOTIFY stateChanged)
     Q_PROPERTY(bool showAxes READ ShowAxes NOTIFY stateChanged)
@@ -169,6 +171,8 @@ public:
     QString ThemeModeString() const;
     bool IsLightTheme() const;
     QString IconStyleString() const;
+    QString LayoutDensityString() const;
+    QString LanguageString() const;
     QString AsyncLoadModeString() const;
     QString UiFontFamily() const { return ui_font_family_; }
     QString MonoFontFamily() const { return mono_font_family_; }
@@ -303,6 +307,8 @@ public:
     // 原有基础 UI 与视口命令入口
     Q_INVOKABLE void setTheme(const QString& theme);
     Q_INVOKABLE void setIconStyle(const QString& style);
+    Q_INVOKABLE void setLayoutDensity(const QString& density);
+    Q_INVOKABLE void setLanguage(const QString& language);
     Q_INVOKABLE void setAsyncLoadMode(const QString& mode);
     Q_INVOKABLE void setGridVisible(bool visible);
     Q_INVOKABLE void setAxesVisible(bool visible);
@@ -490,6 +496,7 @@ private:
     QVariantMap tooltips_catalog_;
     IconStyle applied_icon_style_ = IconStyle::Rounded;
     ThemeMode applied_theme_mode_ = ThemeMode::Dark;
+    UiLanguage applied_language_ = UiLanguage::En;
     bool applied_settings_open_ = false;
     bool applied_config_open_ = false;
     int scene_revision_ = 0;

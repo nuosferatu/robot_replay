@@ -18,8 +18,8 @@ Item {
     property int minItemWidth: 32
     property int horizontalPadding: Theme.spacingSm
     property int fontSize: Theme.fontSizeSm
-    property int spacing: 2
-    property int framePadding: 2
+    property int spacing: Theme.radioItemSpacing
+    property int framePadding: Theme.radioFramePadding
     property bool showFrame: true
     property bool enabledState: true
     property string tooltipText: ""

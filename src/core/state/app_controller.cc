@@ -35,6 +35,19 @@ void AppController::TickPlayback(int64_t wall_dt_ms) {
     playback_.Tick(wall_dt_ms);
 }
 
+void AppController::RegisterWorkspace(const std::string& name, WorkspaceRegistry::Factory factory) {
+    if (name.empty() || !factory) {
+        return;
+    }
+    workspace_registry_.Register(name, std::move(factory));
+    RefreshAvailableWorkspaces();
+    if (state_.active_workspace == name) {
+        LoadActiveWorkspaceParams();
+        CaptureSavedWorkspaceBaseline();
+    }
+    NotifyStateChanged();
+}
+
 WorkspaceConfigSchema AppController::ActiveWorkspaceSchema() const {
     auto ws_instance = workspace_registry_.Create(state_.active_workspace);
     return ws_instance ? ws_instance->ConfigSchema() : BuildDefaultWorkspaceSchema();
@@ -47,6 +60,8 @@ void AppController::InitializeFromConfigStore() {
     state_.theme = prefs.theme;
     state_.viewport.theme = prefs.theme;
     state_.icon_style = prefs.icon_style;
+    state_.layout_density = prefs.layout_density;
+    state_.language = prefs.language;
     state_.async_load_mode = prefs.async_load_mode;
     playback_.SetAsyncLoadMode(prefs.async_load_mode);
     state_.active_workspace = prefs.last_workspace.empty() ? "default" : prefs.last_workspace;
@@ -211,6 +226,8 @@ AppPreferences AppController::CapturePreferences() const {
     AppPreferences prefs;
     prefs.theme = state_.theme;
     prefs.icon_style = state_.icon_style;
+    prefs.layout_density = state_.layout_density;
+    prefs.language = state_.language;
     prefs.async_load_mode = state_.async_load_mode;
     prefs.normal_speed = playback_.GetState().last_normal_speed;
     prefs.max_speed_mode = (playback_.GetState().target_speed == "MAX");
@@ -302,6 +319,8 @@ CommandResult AppController::ExecuteCommand(const std::string& name, const JsonV
     if (result.ok) {
         // 全局偏好记忆项实时落盘至 preferences.json
         if (name == "ui.set_theme" || name == "ui.set_icon_style" ||
+            name == "ui.set_layout_density" ||
+            name == "ui.set_language" ||
             name == "ui.set_async_load_mode" ||
             name == "ui.set_confirm_unsaved_workspace" ||
             name == "playback.set_speed" || name == "data.set_directory" ||
@@ -627,6 +646,58 @@ void AppController::RegisterBuiltinCommands() {
 
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("icon_style", IconStyleToString(parsed));
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // 切换全局界面布局密度（compact 紧凑工业风 / comfortable 宽松舒适布局）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_layout_density",
+            "Switch UI layout density between 'compact' and 'comfortable'.",
+            {{"density", "string", "Target layout density: 'compact' or 'comfortable'.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("density");
+            if (field == nullptr || !field->AsString().has_value()) {
+                return CommandResult::Failure("Missing string parameter: density");
+            }
+
+            LayoutDensity parsed = LayoutDensity::Compact;
+            if (!TryParseLayoutDensity(*field->AsString(), parsed)) {
+                return CommandResult::Failure("Invalid layout density: " + *field->AsString());
+            }
+
+            state_.layout_density = parsed;
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("layout_density", LayoutDensityToString(parsed));
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // 切换全局界面语言（en 英文 / zh_CN 简体中文）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_language",
+            "Switch UI language between 'en' and 'zh_CN'.",
+            {{"language", "string", "Target language code: 'en' or 'zh_CN'.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("language");
+            if (field == nullptr || !field->AsString().has_value()) {
+                return CommandResult::Failure("Missing string parameter: language");
+            }
+
+            UiLanguage parsed = UiLanguage::En;
+            if (!TryParseUiLanguage(*field->AsString(), parsed)) {
+                return CommandResult::Failure("Invalid language: " + *field->AsString());
+            }
+
+            state_.language = parsed;
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("language", UiLanguageToString(parsed));
             return CommandResult::Success(std::move(payload));
         }
     );

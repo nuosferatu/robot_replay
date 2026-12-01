@@ -26,6 +26,7 @@ Rectangle {
     property int detachedMinHeight: 240
     property bool uiDebugActive: false
     property bool uiDebugShowLabels: true
+    property bool localizeChrome: true
 
     readonly property int detachedStatusBarHeight: 60
     readonly property bool isDockedVisible: panelVisible && !detached
@@ -268,13 +269,13 @@ Rectangle {
             showMaximize: true
             showClose: true
             titleBarContextMenuItems: [
-                { id: "dock", label: "Dock Window" },
+                { id: "dock", label: root.localizeChrome ? I18n.tr("common.dock_window") : "Dock Window" },
                 { type: "separator" },
-                { id: "toggle_status_bar", label: "Status Bar", checked: root.statusBarVisible },
+                { id: "toggle_status_bar", label: root.localizeChrome ? I18n.tr("common.status_bar") : "Status Bar", checked: root.statusBarVisible },
                 { type: "separator" },
-                { id: "minimize", label: "Minimize" },
-                { id: "maximize", label: detachedWindowFrame.isMaximized ? "Restore" : "Maximize" },
-                { id: "close", label: "Close" }
+                { id: "minimize", label: root.localizeChrome ? I18n.tr("common.minimize") : "Minimize" },
+                { id: "maximize", label: detachedWindowFrame.isMaximized ? (root.localizeChrome ? I18n.tr("common.restore") : "Restore") : (root.localizeChrome ? I18n.tr("common.maximize") : "Maximize") },
+                { id: "close", label: root.localizeChrome ? I18n.tr("common.close") : "Close" }
             ]
             onTitleBarContextMenuAboutToOpen: detachedWindow.closeHostedPopup()
             onDockRequested: root.dockToSidebar()

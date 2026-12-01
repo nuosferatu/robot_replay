@@ -4516,6 +4516,96 @@ int main(int argc, char* argv[]) {
                           << ", sel_h=" << sel2->height() << ", left_h=" << left2->height() << ")\n";
                 return 1;
             }
+            // 验证 SettingsWindow 切换 Layout Density（Compact <-> Comfortable）后界面控件实时热重排
+            {
+                auto* pb_row2 = FindItemByObjectName(win2->contentItem(), QStringLiteral("playbackControlRow"));
+                auto* speed2 = FindItemByObjectName(win2->contentItem(), QStringLiteral("speedController"));
+                auto* settings2 = win2->findChild<QQuickWindow*>(QStringLiteral("settingsWindow"));
+                if (pb_row2 == nullptr || speed2 == nullptr || settings2 == nullptr) {
+                    std::cerr << "[FAIL] Missing playbackControlRow/speedController/settingsWindow for layout density check\n";
+                    return 1;
+                }
+                const qreal compact_pb_h = pb_row2->height();
+                vm_load.setSettingsWindowOpen(true);
+                QTest::qWait(50);
+                auto* density_row = FindItemByObjectName(
+                    settings2->contentItem(), QStringLiteral("settingsRowLayoutDensity"));
+                auto* comfortable_btn = FindItemByObjectName(
+                    settings2->contentItem(), QStringLiteral("prefLayoutDensityComfortable"));
+                auto* compact_btn = FindItemByObjectName(
+                    settings2->contentItem(), QStringLiteral("prefLayoutDensityCompact"));
+                if (density_row == nullptr || comfortable_btn == nullptr || compact_btn == nullptr) {
+                    std::cerr << "[FAIL] Missing Layout Density controls in SettingsWindow\n";
+                    return 1;
+                }
+                const qreal compact_row_h = density_row->height();
+
+                vm_load.setLayoutDensity(QStringLiteral("comfortable"));
+                QTest::qWait(50);
+                if (c_load.GetState().layout_density != robot_replay::LayoutDensity::Comfortable ||
+                    density_row->height() <= compact_row_h ||
+                    pb_row2->height() <= compact_pb_h ||
+                    speed2->height() > pb_row2->height()) {
+                    std::cerr << "[FAIL] Switching to Comfortable layout density must increase control/row heights cleanly "
+                              << "(row_h: " << compact_row_h << " -> " << density_row->height()
+                              << ", pb_h: " << compact_pb_h << " -> " << pb_row2->height()
+                              << ", speed_h=" << speed2->height() << ")\n";
+                    return 1;
+                }
+
+                vm_load.setLayoutDensity(QStringLiteral("compact"));
+                QTest::qWait(50);
+                if (c_load.GetState().layout_density != robot_replay::LayoutDensity::Compact ||
+                    std::abs(density_row->height() - compact_row_h) > 0.5 ||
+                    std::abs(pb_row2->height() - compact_pb_h) > 0.5) {
+                    std::cerr << "[FAIL] Switching back to Compact layout density must restore compact dimensions\n";
+                    return 1;
+                }
+
+                // 验证 SettingsWindow 切换界面语言（English <-> 简体中文）热更新、专有名词与 Debug 保持英文
+                auto* lang_row = FindItemByObjectName(
+                    settings2->contentItem(), QStringLiteral("settingsRowLanguage"));
+                auto* lang_en_btn = FindItemByObjectName(
+                    settings2->contentItem(), QStringLiteral("prefLanguageEn"));
+                auto* lang_zh_btn = FindItemByObjectName(
+                    settings2->contentItem(), QStringLiteral("prefLanguageZhCn"));
+                if (lang_row == nullptr || lang_en_btn == nullptr || lang_zh_btn == nullptr) {
+                    std::cerr << "[FAIL] Missing Language controls in SettingsWindow\n";
+                    return 1;
+                }
+
+                vm_load.setLanguage(QStringLiteral("zh_CN"));
+                QTest::qWait(60);
+                const QVariantMap zh_catalog = vm_load.TooltipsCatalog();
+                const QString zh_debug_close =
+                    zh_catalog.value(QStringLiteral("debug")).toMap().value(QStringLiteral("panel_close")).toString();
+                const QString zh_pref_hint =
+                    zh_catalog.value(QStringLiteral("preferences")).toMap().value(QStringLiteral("default_hint")).toString();
+                if (c_load.GetState().language != robot_replay::UiLanguage::ZhCn ||
+                    settings2->title() != QStringLiteral("偏好设置") ||
+                    left2->property("title").toString() != QStringLiteral("显示面板") ||
+                    dbg2->property("title").toString() != QStringLiteral("Debug Panel") ||
+                    !vm_load.StatusRightInfo().contains(QStringLiteral("内存:")) ||
+                    zh_debug_close != QStringLiteral("Hide Debug Panel") ||
+                    !zh_pref_hint.contains(QStringLiteral("偏好设置"))) {
+                    std::cerr << "[FAIL] Switching to zh_CN did not localize UI/tooltips or improperly modified Debug Panel\n";
+                    return 1;
+                }
+
+                vm_load.setLanguage(QStringLiteral("en"));
+                QTest::qWait(60);
+                if (c_load.GetState().language != robot_replay::UiLanguage::En ||
+                    settings2->title() != QStringLiteral("Preferences") ||
+                    left2->property("title").toString() != QStringLiteral("Displays Panel") ||
+                    !vm_load.StatusRightInfo().contains(QStringLiteral("Mem:"))) {
+                    std::cerr << "[FAIL] Switching back to en did not restore English UI labels\n";
+                    return 1;
+                }
+
+                vm_load.setSettingsWindowOpen(false);
+                QTest::qWait(30);
+            }
+
             win2->close();
             QTest::qWait(40);
         }

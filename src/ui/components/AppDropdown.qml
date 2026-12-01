@@ -8,12 +8,13 @@ Item {
 
     property var options: []
     property string currentValue: ""
+    property string displayTextOverride: ""
     property string currentBadge: ""
     property string currentSwatchColor: ""
     property var currentSwatchGradient: []
     property var selectedValues: []
     property bool multiSelect: false
-    property string emptyPlaceholder: "None"
+    property string emptyPlaceholder: I18n.tr("common.none")
     property bool expanded: false
     property bool boldText: false
     property bool enabledState: true
@@ -28,7 +29,7 @@ Item {
     signal optionToggled(string value)
     signal toggleRequested()
 
-    implicitWidth: 100
+    implicitWidth: Theme.dropdownMinWidth
     implicitHeight: Theme.controlHeight
     z: expanded ? 100 : 1
 
@@ -47,7 +48,7 @@ Item {
 
     function displayText() {
         if (!multiSelect) {
-            return currentValue
+            return displayTextOverride.length > 0 ? displayTextOverride : currentValue
         }
         if (selectedValues.length === 0) {
             return emptyPlaceholder
@@ -55,7 +56,7 @@ Item {
         if (selectedValues.length === 1) {
             return selectedValues[0]
         }
-        return selectedValues.length + " selected"
+        return I18n.trFmt("common.n_selected", [selectedValues.length])
     }
 
     Rectangle {
@@ -274,7 +275,7 @@ Item {
                     readonly property bool isChecked: root.isOptionChecked(modelData)
 
                     width: optionColumn.width
-                    height: 24
+                    height: Theme.menuItemHeight
                     color: itemMouse.containsMouse ? Theme.bgHover : "transparent"
 
                     Row {

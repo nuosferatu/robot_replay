@@ -1,0 +1,202 @@
+{
+    "camera": {
+        "distance": 24.19769377,
+        "fov_deg": 45,
+        "is_default": false,
+        "pitch_deg": 32.7,
+        "target": {
+            "x": 0,
+            "y": 0,
+            "z": 0
+        },
+        "view_mode": "perspective",
+        "yaw_deg": -40.45
+    },
+    "camera_expanded": false,
+    "coord_frame": "map",
+    "debug_panel_visible": false,
+    "details_decay_ms": 100,
+    "images_decay_ms": 100,
+    "left_panel_visible": true,
+    "left_panel_width": 272,
+    "name": "grpc_echo_test",
+    "panels": {
+        "debug": {
+            "mode": "dock",
+            "status_bar_visible": true
+        },
+        "details": {
+            "mode": "dock",
+            "status_bar_visible": true
+        },
+        "displays": {
+            "mode": "dock",
+            "status_bar_visible": true
+        },
+        "images": {
+            "mode": "dock",
+            "status_bar_visible": true
+        },
+        "selection": {
+            "mode": "dock",
+            "status_bar_visible": true
+        }
+    },
+    "renderers": [
+        {
+            "color_name": "gray",
+            "enabled": true,
+            "expanded": false,
+            "grid_major_cells": 8,
+            "grid_resolution": 1,
+            "grid_subdivisions": 5,
+            "id": "renderer_1",
+            "kind": "grid",
+            "name": "Grid"
+        },
+        {
+            "axes_style": "custom",
+            "axis_length": 2.5,
+            "axis_x_color": "red",
+            "axis_y_color": "green",
+            "axis_z_color": "blue",
+            "color_name": "cyan",
+            "enabled": true,
+            "expanded": false,
+            "head_radius": 0.07999999821,
+            "head_ratio": 0.200000003,
+            "id": "renderer_2",
+            "kind": "axes",
+            "line_radius": 0.02999999933,
+            "name": "Axes",
+            "shape_style": "arrow"
+        },
+        {
+            "bottom_color": "green",
+            "decay_ms": 100,
+            "enabled": false,
+            "expanded": false,
+            "id": "renderer_8",
+            "kind": "multi_tof_points",
+            "name": "Multi ToF Points",
+            "point_size": 3,
+            "rear_color": "amber",
+            "sync_pose_topic": "",
+            "sync_pose_type": "",
+            "top_color": "cyan",
+            "topic": "/input/tof/multi_points"
+        },
+        {
+            "bottom_color": "green",
+            "decay_ms": 100,
+            "enabled": true,
+            "expanded": false,
+            "id": "renderer_7",
+            "kind": "multi_tof_points",
+            "name": "Multi ToF Points (echo)",
+            "point_size": 3,
+            "rear_color": "amber",
+            "sync_pose_topic": "",
+            "sync_pose_type": "",
+            "top_color": "cyan",
+            "topic": "/echo/input/tof/multi_points"
+        },
+        {
+            "enabled": true,
+            "expanded": false,
+            "follow": true,
+            "id": "renderer_10",
+            "kind": "log_view",
+            "name": "input log",
+            "panel_mode": "dock",
+            "rainbow_colors": true,
+            "show_tag": true,
+            "status_bar_visible": true,
+            "tag_filter": "All",
+            "topic": "/input/perceptor/log"
+        },
+        {
+            "enabled": false,
+            "expanded": false,
+            "follow": true,
+            "id": "renderer_11",
+            "kind": "log_view",
+            "name": "grpc",
+            "panel_mode": "dock",
+            "rainbow_colors": true,
+            "show_tag": true,
+            "status_bar_visible": true,
+            "tag_filter": "All",
+            "topic": "/algo/grpc_status"
+        },
+        {
+            "enabled": true,
+            "expanded": false,
+            "follow": true,
+            "id": "renderer_12",
+            "kind": "log_view",
+            "name": "echo log",
+            "panel_mode": "dock",
+            "rainbow_colors": true,
+            "show_tag": true,
+            "status_bar_visible": true,
+            "tag_filter": "All",
+            "topic": "/echo/input/perceptor/log"
+        }
+    ],
+    "right_panel_width": 640,
+    "selection_options": {
+        "containment": "intersect",
+        "granularity": "element",
+        "highlight_style": "outline",
+        "occlusion": "pass_through"
+    },
+    "selection_panel_visible": false,
+    "sidebars": {
+        "left": {
+            "panels": [
+                {
+                    "id": "displays",
+                    "weight": 0.5
+                },
+                {
+                    "id": "selection",
+                    "weight": 0.5
+                }
+            ],
+            "width": 272
+        },
+        "right": {
+            "panels": [
+                {
+                    "id": "details",
+                    "weight": 1
+                },
+                {
+                    "id": "images",
+                    "weight": 1
+                },
+                {
+                    "id": "log:renderer_10",
+                    "weight": 1
+                },
+                {
+                    "id": "log:renderer_11",
+                    "weight": 1
+                },
+                {
+                    "id": "log:renderer_12",
+                    "weight": 1
+                },
+                {
+                    "id": "debug",
+                    "weight": 1
+                }
+            ],
+            "width": 640
+        }
+    },
+    "status_bar_visible": true,
+    "tracks_group_by": "renderer",
+    "tracks_window_open": false
+}

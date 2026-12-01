@@ -72,8 +72,8 @@ Rectangle {
                     height: isSeparator
                                 ? 7
                                 : (root.multiline
-                                       ? Math.max(24, Math.ceil(itemText.implicitHeight) + 8)
-                                       : 24)
+                                       ? Math.max(Theme.menuItemHeight, Math.ceil(itemText.implicitHeight) + Theme.menuItemPadV)
+                                       : Theme.menuItemHeight)
                     color: (itemRow.isEnabled && itemRow.isHovered) ? Theme.bgHover : "transparent"
 
                     // 分隔线
@@ -147,7 +147,7 @@ Rectangle {
                         anchors.leftMargin: Theme.spacingXs
                         anchors.verticalCenter: parent.verticalCenter
                         width: visible ? (badgeText.implicitWidth + 8) : 0
-                        height: 16
+                        height: Theme.badgeHeight
                         radius: 3
                         color: Theme.isLight ? "#D2D7E0" : "#3A3F49"
                         border.width: 1
@@ -238,13 +238,13 @@ Rectangle {
                         anchors.right: parent.right
                         anchors.rightMargin: 4
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 18
-                        height: 18
+                        width: Theme.iconSizeSm + 4
+                        height: Theme.iconSizeSm + 4
 
                         AppIcon {
                             anchors.centerIn: parent
-                            width: 13
-                            height: 13
+                            width: Theme.iconSizeXs + 1
+                            height: Theme.iconSizeXs + 1
                             source: ":/ui_icons/remove.png"
                             color: (deleteMouse.containsMouse || deleteMouse.pressed)
                                        ? Theme.statusError
