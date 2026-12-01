@@ -3,8 +3,7 @@ import QtQuick.Window
 import RobotReplay
 import RobotReplay.App 1.0
 
-// 全平台统一自建 QML 模态日志目录选择器（替代系统原生 FileDialog）：
-// - 统一无边框直角外壳 + 1px 外框 + 自绘标题栏，支持窗口自由调整大小与最大化；
+// 全平台统一自建 QML 模态日志目录选择器（标准原生系统窗体，替代系统原生 FileDialog）：
 // - 顶部导航栏支持后退 / 前进 / 上一级、手输路径 + Go / 回车跳转，以及 Workdir 与 COPY_LOG_HERE 两个固定快捷按钮；
 // - 支持 Show Files 与 Show Hidden 复选开关（实时刷新并保持列表状态正确）；
 // - 支持 Name / Type / Modified 三列展示、点击表头升/降序排序及拖拽列分隔线调整列宽。
@@ -75,7 +74,7 @@ Window {
     title: I18n.tr("dir_picker.title")
     color: Theme.bgSurface
     modality: Qt.ApplicationModal
-    flags: Qt.Window | Qt.FramelessWindowHint
+    flags: Qt.Window
 
     ListModel {
         id: entriesModel
@@ -242,11 +241,7 @@ Window {
     onVisibleChanged: {
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(pickerWindow.contentItem)
-        pickerWindowFrame.closeContextMenu()
-        if (visible) {
-            AppViewModel.configureWindow(pickerWindow, false)
-        } else {
-            AppViewModel.restoreWindow(pickerWindow)
+        if (!visible) {
             AppViewModel.scheduleRepaintAllWindows()
         }
     }
@@ -255,7 +250,6 @@ Window {
         void closeEvent
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(pickerWindow.contentItem)
-        pickerWindowFrame.closeContextMenu()
         if (pickerWindow.visible) {
             pickerWindow.cancelRequested()
         }
@@ -281,29 +275,9 @@ Window {
         onActivated: pickerWindow.goForward()
     }
 
-    AppWindowFrame {
-        id: pickerWindowFrame
-        objectName: "directoryPickerFrame"
+    Item {
+        id: pickerWindowRoot
         anchors.fill: parent
-        targetWindow: pickerWindow
-        title: pickerWindow.title
-        backgroundColor: Theme.bgSurface
-        resizable: true
-        showMaximize: true
-        showClose: true
-        titleBarContextMenuItems: [
-            { id: "maximize", label: pickerWindowFrame.isMaximized ? I18n.tr("common.restore") : I18n.tr("common.maximize") },
-            { id: "close", label: I18n.tr("common.close") }
-        ]
-        onMaximizeRequested: AppViewModel.zoomWindow(pickerWindow)
-        onCloseRequested: pickerWindow.cancelRequested()
-        onContextMenuActionTriggered: function(actionId) {
-            if (actionId === "maximize") {
-                AppViewModel.zoomWindow(pickerWindow)
-            } else if (actionId === "close") {
-                pickerWindow.cancelRequested()
-            }
-        }
 
         // 1. 顶部路径导航栏（后退 / 前进 / 上级 / 当前路径输入 / Go / Workdir / COPY_LOG_HERE）
         Rectangle {
@@ -312,7 +286,7 @@ Window {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            height: 36
+            height: Theme.directoryBarHeight
             color: Theme.bgHeader
 
             Rectangle {
@@ -332,8 +306,9 @@ Window {
 
                 AppButton {
                     objectName: "dirPickerBackButton"
+                    anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/backward.png"
-                    iconSize: 15
+                    iconSize: Theme.isComfortable ? 22 : 15
                     borderless: true
                     enabledState: pickerWindow.canGoBack
                     tooltipText: TooltipBus.text("dir_picker.back")
@@ -342,8 +317,9 @@ Window {
 
                 AppButton {
                     objectName: "dirPickerForwardButton"
+                    anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/forward.png"
-                    iconSize: 15
+                    iconSize: Theme.isComfortable ? 22 : 15
                     borderless: true
                     enabledState: pickerWindow.canGoForward
                     tooltipText: TooltipBus.text("dir_picker.forward")
@@ -352,8 +328,9 @@ Window {
 
                 AppButton {
                     objectName: "dirPickerUpButton"
+                    anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/up.png"
-                    iconSize: 15
+                    iconSize: Theme.isComfortable ? 22 : 15
                     borderless: true
                     enabledState: pickerWindow.canGoUp
                     tooltipText: TooltipBus.text("dir_picker.up")
@@ -370,8 +347,9 @@ Window {
 
                 AppButton {
                     objectName: "dirPickerGoButton"
+                    anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/go.png"
-                    iconSize: 17
+                    iconSize: Theme.isComfortable ? 24 : 17
                     borderless: true
                     tooltipText: TooltipBus.text("dir_picker.go")
                     onClicked: pickerWindow.goToInputPath()
@@ -379,15 +357,16 @@ Window {
 
                 Rectangle {
                     width: 1
-                    height: 16
+                    height: navBar.height
                     anchors.verticalCenter: parent.verticalCenter
                     color: Theme.borderSubtle
                 }
 
                 AppButton {
                     objectName: "dirPickerWorkdirButton"
+                    anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/workdir.png"
-                    iconSize: 16
+                    iconSize: Theme.isComfortable ? 23 : 16
                     borderless: true
                     tooltipText: TooltipBus.text("dir_picker.workdir")
                     onClicked: pickerWindow.goToWorkingDirectory()
@@ -395,8 +374,9 @@ Window {
 
                 AppButton {
                     objectName: "dirPickerSharedDirButton"
+                    anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/favorites.png"
-                    iconSize: 16
+                    iconSize: Theme.isComfortable ? 23 : 16
                     borderless: true
                     tooltipText: TooltipBus.text("dir_picker.shared_dir")
                     onClicked: pickerWindow.goToSharedLogDirectory()
@@ -426,7 +406,7 @@ Window {
                     verticalAlignment: TextInput.AlignVCenter
                     selectByMouse: true
                     clip: true
-                    font.family: Theme.monoFontFamily
+                    font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeSm
                     color: Theme.textPrimary
                     selectionColor: Theme.accent
@@ -840,7 +820,7 @@ Window {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: entryRow.modifiedText
                                 elide: Text.ElideRight
-                                font.family: Theme.monoFontFamily
+                                font.family: Theme.fontFamily
                                 font.pixelSize: Theme.fontSizeXs
                                 color: Theme.textSecondary
                             }
@@ -898,8 +878,9 @@ Window {
                 z: 4
 
                 Rectangle {
+                    objectName: "dirPickerColSplitterNameTypeHighlight"
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 1
+                    width: (splitterNameTypeMouse.containsMouse || splitterNameTypeMouse.pressed) ? 3 : 1
                     height: parent.height
                     color: (splitterNameTypeMouse.containsMouse || splitterNameTypeMouse.pressed)
                                ? Theme.borderAccent
@@ -909,6 +890,7 @@ Window {
                 MouseArea {
                     id: splitterNameTypeMouse
                     anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton
                     hoverEnabled: true
                     preventStealing: true
                     cursorShape: Qt.SplitHCursor
@@ -950,8 +932,9 @@ Window {
                 z: 4
 
                 Rectangle {
+                    objectName: "dirPickerColSplitterTypeModHighlight"
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 1
+                    width: (splitterTypeModMouse.containsMouse || splitterTypeModMouse.pressed) ? 3 : 1
                     height: parent.height
                     color: (splitterTypeModMouse.containsMouse || splitterTypeModMouse.pressed)
                                ? Theme.borderAccent
@@ -961,6 +944,7 @@ Window {
                 MouseArea {
                     id: splitterTypeModMouse
                     anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton
                     hoverEnabled: true
                     preventStealing: true
                     cursorShape: Qt.SplitHCursor
@@ -998,7 +982,7 @@ Window {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: 40
+            height: Theme.isComfortable ? 52 : 42
             color: Theme.bgHeader
 
             Rectangle {
@@ -1018,7 +1002,6 @@ Window {
                 AppToggle {
                     objectName: "dirPickerShowFilesToggle"
                     label: I18n.tr("dir_picker.show_files")
-                    implicitWidth: 96
                     checked: pickerWindow.showFiles
                     tooltipText: TooltipBus.text("dir_picker.show_files")
                     onToggled: function(nextChecked) {
@@ -1030,7 +1013,6 @@ Window {
                 AppToggle {
                     objectName: "dirPickerShowHiddenToggle"
                     label: I18n.tr("dir_picker.show_hidden")
-                    implicitWidth: 112
                     checked: pickerWindow.showHidden
                     tooltipText: TooltipBus.text("dir_picker.show_hidden")
                     onToggled: function(nextChecked) {

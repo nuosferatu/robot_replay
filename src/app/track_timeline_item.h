@@ -285,7 +285,7 @@ private:
     qreal view_end_ratio_ = 1.0;
     bool hover_active_ = false;
     qreal hover_x_ = 0.0;
-    QString mono_font_family_;
+    QString mono_font_family_ = QStringLiteral("Maple Mono CN");
 };
 
 }  // namespace robot_replay

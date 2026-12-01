@@ -33,6 +33,16 @@ Rectangle {
     border.width: 1
     border.color: Theme.borderStrong
 
+    // 拦截未被内部 Flickable 消费的滚轮事件（如条目未超出最大高度或滚至顶部/底部边界时），
+    // 防止滚轮穿透到下方 3D 视口或其他可滚动区域
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.NoButton
+        onWheel: function(wheel) {
+            wheel.accepted = true
+        }
+    }
+
     Flickable {
         id: menuFlick
         anchors.fill: parent
@@ -101,7 +111,8 @@ Rectangle {
                                                     ? ("[" + itemRow.itemBadge + "] " + (modelData.label || ""))
                                                     : (modelData.label || "")
                             const tip = modelData.tooltip || fallbackTip
-                            TooltipBus.handleHover(itemRow, containsMouse, tip)
+                            TooltipBus.handleHover(itemRow, containsMouse, tip,
+                                                   { monospace: Boolean(modelData.monospace) })
                         }
                         onPressed: TooltipBus.hideAll()
                         onClicked: {
@@ -146,7 +157,7 @@ Rectangle {
                         anchors.left: checkSlot.right
                         anchors.leftMargin: Theme.spacingXs
                         anchors.verticalCenter: parent.verticalCenter
-                        width: visible ? (badgeText.implicitWidth + 8) : 0
+                        width: visible ? (badgeText.implicitWidth + Theme.spacingXs * 2) : 0
                         height: Theme.badgeHeight
                         radius: 3
                         color: Theme.isLight ? "#D2D7E0" : "#3A3F49"
@@ -158,7 +169,7 @@ Rectangle {
                             anchors.centerIn: parent
                             text: itemRow.itemBadge
                             font.family: Theme.fontFamily
-                            font.pixelSize: 10
+                            font.pixelSize: Theme.badgeFontSize
                             font.weight: Font.Medium
                             color: Theme.textSecondary
                         }
@@ -171,8 +182,8 @@ Rectangle {
                         anchors.left: badgePill.visible ? badgePill.right : checkSlot.right
                         anchors.leftMargin: Theme.spacingXs
                         anchors.verticalCenter: parent.verticalCenter
-                        width: visible ? (itemRow.itemSwatchGradient.length >= 2 ? 22 : 11) : 0
-                        height: 11
+                        width: visible ? (itemRow.itemSwatchGradient.length >= 2 ? (Theme.isComfortable ? 28 : 24) : (Theme.isComfortable ? 16 : 13)) : 0
+                        height: Theme.isComfortable ? 16 : 13
                         radius: 2
                         color: itemRow.itemSwatchColor.length > 0 ? itemRow.itemSwatchColor : "transparent"
                         border.width: 1
@@ -224,7 +235,7 @@ Rectangle {
                         elide: root.multiline ? Text.ElideNone : Text.ElideRight
                         lineHeight: root.multiline ? 1.25 : 1.0
                         text: modelData.label || ""
-                        font.family: root.deletable ? Theme.monoFontFamily : Theme.fontFamily
+                        font.family: Boolean(modelData.monospace) ? Theme.monoFontFamily : Theme.fontFamily
                         font.pixelSize: root.deletable ? Theme.fontSizeXs : Theme.fontSizeSm
                         font.weight: Boolean(modelData.checked) ? Font.DemiBold : Font.Normal
                         color: itemRow.isEnabled ? Theme.textPrimary : Theme.textMuted
@@ -243,6 +254,7 @@ Rectangle {
 
                         AppIcon {
                             anchors.centerIn: parent
+                            visible: itemRow.isHovered
                             width: Theme.iconSizeXs + 1
                             height: Theme.iconSizeXs + 1
                             source: ":/ui_icons/remove.png"

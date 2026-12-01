@@ -22,24 +22,19 @@
     "name": "default",
     "panels": {
         "debug": {
-            "mode": "dock",
-            "status_bar_visible": true
+            "mode": "dock"
         },
         "details": {
-            "mode": "dock",
-            "status_bar_visible": true
+            "mode": "dock"
         },
         "displays": {
-            "mode": "dock",
-            "status_bar_visible": true
+            "mode": "dock"
         },
         "images": {
-            "mode": "dock",
-            "status_bar_visible": true
+            "mode": "dock"
         },
         "selection": {
-            "mode": "dock",
-            "status_bar_visible": true
+            "mode": "dock"
         }
     },
     "renderers": [
@@ -118,7 +113,6 @@
             "panel_mode": "dock",
             "rainbow_colors": true,
             "show_tag": true,
-            "status_bar_visible": true,
             "tag_filter": "All",
             "topic": "/input/system/log"
         }
@@ -167,7 +161,6 @@
             "width": 360
         }
     },
-    "status_bar_visible": true,
     "tracks_group_by": "renderer",
     "tracks_window_open": false
 }

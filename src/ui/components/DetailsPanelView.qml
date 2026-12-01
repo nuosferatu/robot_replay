@@ -21,7 +21,6 @@ Item {
     property var collapsedEntryMap: ({})
 
     property alias detached: panel.detached
-    property alias statusBarVisible: panel.statusBarVisible
     readonly property bool isDockedVisible: panel.isDockedVisible
     readonly property alias detachedWindowItem: panel.detachedWindowItem
     readonly property alias panelItem: panel
@@ -108,30 +107,6 @@ Item {
         uiDebugShowLabels: root.uiDebugShowLabels
         statusBarDefaultHint: I18n.tr("details.default_hint")
 
-        onHeaderContextMenuRequested: function(anchorItem, localX, localY) {
-            if (!root.popupController) {
-                return
-            }
-            root.popupController.openContextMenu(
-                "panel_header_details",
-                anchorItem,
-                localX,
-                localY,
-                [
-                    { id: "float", label: I18n.tr("common.float_window") },
-                    { type: "separator" },
-                    { id: "close", label: I18n.tr("common.close") }
-                ],
-                function(actionId) {
-                    if (actionId === "float") {
-                        panel.floatToWindow()
-                    } else if (actionId === "close") {
-                        root.closeRequested()
-                    }
-                },
-                140
-            )
-        }
         onDetachRequested: root.detachRequested()
         onDocked: root.docked()
         onCloseRequested: root.closeRequested()
@@ -254,7 +229,7 @@ Item {
 
                     Repeater {
                         id: detailsGroupsRepeater
-                        model: AppViewModel.detailsGroupsModel
+                        model: root.panelVisible ? AppViewModel.detailsGroupsModel : []
 
                         delegate: Column {
                             id: groupDelegate

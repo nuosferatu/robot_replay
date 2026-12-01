@@ -3,7 +3,7 @@ import QtQuick.Window
 import RobotReplay
 import RobotReplay.App 1.0
 
-// 非模态 Tracks 时间轴轨道窗口（统一无边框直角外壳 + 1px 外框 + 自绘标题栏）：
+// 非模态 Tracks 时间轴轨道窗口（标准原生系统窗体）：
 // - 左侧为支持按渲染器/数据类型/不分组切换的可折叠 Topic 列表（Topics 区域滚轮上下滚动）；
 // - 中间上方为最小单位 10ms 的比例尺标尺（当前播放红线贯通标尺与轨道，悬浮显示时间 Tooltip 与浅红竖线）；
 // - 中间主体为局部缩放时间轴轨道（轨道区域滚轮精细横向平移时间轴，悬浮小矩形撑满轨道高度，点击右侧预览详情）；
@@ -15,9 +15,9 @@ Window {
     property bool uiDebugActive: false
     property bool uiDebugShowLabels: true
 
-    property int leftPaneWidth: 270
+    property int leftPaneWidth: Theme.tracksLeftPaneWidth
     property int previewPaneWidth: 300
-    readonly property int minLeftPaneWidth: 230
+    readonly property int minLeftPaneWidth: Theme.tracksMinLeftPaneWidth
     readonly property int minTimelinePaneWidth: 240
     readonly property int minPreviewPaneWidth: 210
     readonly property int maxPreviewPaneWidth: 560
@@ -26,7 +26,7 @@ Window {
     readonly property int groupRowHeight: Theme.rowHeight
     readonly property int topicRowHeight: Theme.trackTopicRowHeight
     readonly property int minimapBarHeight: topicRowHeight * 3
-    readonly property int statusBarHeight: Theme.statusBarHeight
+    readonly property int statusBarHeight: Theme.settingsStatusBarHeight
     readonly property int timelineHorizontalPadding: 8
 
     // 仅在窗口可见时订阅模型，关闭状态零额外刷新开销
@@ -176,14 +176,14 @@ Window {
     }
 
     width: 1200
-    height: 600
+    height: 660
     minimumWidth: 800
-    minimumHeight: 360
+    minimumHeight: 420
 
     title: I18n.tr("tracks.title")
     color: Theme.bgSurface
     modality: Qt.NonModal
-    flags: Qt.Window | Qt.FramelessWindowHint
+    flags: Qt.Window
     visible: AppViewModel.tracksWindowOpen
 
     function formatTs(tsMs) {
@@ -364,7 +364,6 @@ Window {
     onVisibleChanged: {
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(tracksWindow.contentItem)
-        tracksWindowFrame.closeContextMenu()
         closeGroupByPopup()
         leftHoveredRow = -1
         rightHoveredRow = -1
@@ -373,18 +372,12 @@ Window {
         if (trackTimelineCanvas) {
             trackTimelineCanvas.clearHover()
         }
-        if (visible) {
-            AppViewModel.configureWindow(tracksWindow, false)
-        } else {
-            AppViewModel.restoreWindow(tracksWindow)
-        }
     }
 
     onClosing: function(closeEvent) {
         void closeEvent
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(tracksWindow.contentItem)
-        tracksWindowFrame.closeContextMenu()
         closeGroupByPopup()
         leftHoveredRow = -1
         rightHoveredRow = -1
@@ -398,34 +391,9 @@ Window {
         }
     }
 
-    AppWindowFrame {
-        id: tracksWindowFrame
-        objectName: "tracksWindowFrame"
+    Item {
+        id: tracksWindowRoot
         anchors.fill: parent
-        targetWindow: tracksWindow
-        title: tracksWindow.title
-        backgroundColor: Theme.bgSurface
-        resizable: true
-        showMinimize: true
-        showMaximize: true
-        showClose: true
-        titleBarContextMenuItems: [
-            { id: "minimize", label: I18n.tr("common.minimize") },
-            { id: "maximize", label: tracksWindowFrame.isMaximized ? I18n.tr("common.restore") : I18n.tr("common.maximize") },
-            { id: "close", label: I18n.tr("common.close") }
-        ]
-        onMinimizeRequested: AppViewModel.minimizeWindow(tracksWindow)
-        onMaximizeRequested: AppViewModel.zoomWindow(tracksWindow)
-        onCloseRequested: AppViewModel.setTracksWindowOpen(false)
-        onContextMenuActionTriggered: function(actionId) {
-            if (actionId === "minimize") {
-                AppViewModel.minimizeWindow(tracksWindow)
-            } else if (actionId === "maximize") {
-                AppViewModel.zoomWindow(tracksWindow)
-            } else if (actionId === "close") {
-                AppViewModel.setTracksWindowOpen(false)
-            }
-        }
 
         Item {
             id: tracksRoot
@@ -1170,7 +1138,7 @@ Window {
                                                     TooltipBus.text("status.tracks_topics_list")
                                                 )
                                                 if (!rowRoot.isGroup && topicLabel.truncated) {
-                                                    TooltipBus.handleHover(rowRoot, containsMouse, rowRoot.modelData.topic)
+                                                    TooltipBus.handleHover(rowRoot, containsMouse, rowRoot.modelData.topic, { monospace: true })
                                                 } else if (!containsMouse) {
                                                     TooltipBus.hideFor(rowRoot)
                                                 }
@@ -1582,8 +1550,20 @@ Window {
                     x: tracksRoot.effectiveLeftWidth - 2
                     width: 6
                     z: 25
+                    acceptedButtons: Qt.LeftButton
                     cursorShape: Qt.SplitHCursor
                     hoverEnabled: true
+                    preventStealing: true
+
+                    Rectangle {
+                        objectName: "tracksSplitterHighlight"
+                        visible: splitterHandle.containsMouse || splitterHandle.pressed
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        x: 1
+                        width: 3
+                        color: Theme.borderAccent
+                    }
 
                     property real pressGlobalX: 0
                     property int startWidth: 270
@@ -1595,6 +1575,7 @@ Window {
                     )
 
                     onPressed: function(mouse) {
+                        TooltipBus.hideAll()
                         const pt = mapToItem(tracksRoot, mouse.x, 0)
                         pressGlobalX = pt.x
                         startWidth = tracksRoot.effectiveLeftWidth
@@ -1617,8 +1598,8 @@ Window {
                 }
             }
 
-            // 轨道主区域与右侧数据预览窗口之间的 1px 可拖拽调宽分隔线（对齐主窗口侧边栏风格）
-            Rectangle {
+            // 轨道主区域与右侧数据预览窗口之间的可拖拽调宽分隔线（视觉 1px 硬线，悬停/拖拽时居中加宽至 3px 蓝色高亮）
+            Item {
                 id: previewSplitterDivider
                 objectName: "tracksPreviewSplitter"
                 anchors.top: parent.top
@@ -1626,9 +1607,17 @@ Window {
                 anchors.left: tracksMainSection.right
                 width: 1
                 z: 25
-                color: previewSplitterMouse.containsMouse || previewSplitterMouse.pressed
-                           ? Theme.borderAccent
-                           : Theme.borderSubtle
+
+                Rectangle {
+                    objectName: "tracksPreviewSplitterHighlight"
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    width: (previewSplitterMouse.containsMouse || previewSplitterMouse.pressed) ? 3 : 1
+                    color: (previewSplitterMouse.containsMouse || previewSplitterMouse.pressed)
+                               ? Theme.borderAccent
+                               : Theme.borderSubtle
+                }
 
                 MouseArea {
                     id: previewSplitterMouse
@@ -1636,7 +1625,9 @@ Window {
                     anchors.bottom: parent.bottom
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: 6
+                    acceptedButtons: Qt.LeftButton
                     hoverEnabled: true
+                    preventStealing: true
                     cursorShape: Qt.SplitHCursor
 
                     property real pressGlobalX: 0
@@ -1649,6 +1640,7 @@ Window {
                     )
 
                     onPressed: function(mouse) {
+                        TooltipBus.hideAll()
                         pressGlobalX = mapToItem(tracksRoot, mouse.x, 0).x
                         startWidth = tracksRoot.effectivePreviewWidth
                     }
@@ -2187,7 +2179,7 @@ Window {
                 }
             }
 
-            // ==================== 底部单行操作提示状态栏 ====================
+            // ==================== 底部 3 行操作提示状态栏 ====================
             Rectangle {
                 id: tracksStatusBar
                 objectName: "tracksStatusBar"
@@ -2210,18 +2202,21 @@ Window {
                 Text {
                     id: tracksStatusHintText
                     objectName: "tracksStatusHintText"
-                    anchors.left: parent.left
-                    anchors.leftMargin: Theme.spacingSm
-                    anchors.right: parent.right
-                    anchors.rightMargin: Theme.spacingSm
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.fill: parent
+                    anchors.leftMargin: Theme.spacingMd
+                    anchors.rightMargin: Theme.spacingMd
+                    anchors.topMargin: Theme.spacingSm
+                    anchors.bottomMargin: Theme.spacingSm
+                    wrapMode: Text.Wrap
+                    maximumLineCount: 3
                     elide: Text.ElideRight
+                    lineHeight: 1.35
                     text: tracksStatusBar.liveHint.length > 0
                               ? tracksStatusBar.liveHint
                               : TooltipBus.text("status.tracks_default_hint")
                     font.family: Theme.fontFamily
                     font.pixelSize: Theme.fontSizeXs
-                    color: tracksStatusBar.liveHint.length > 0 ? Theme.textSecondary : Theme.textMuted
+                    color: tracksStatusBar.liveHint.length > 0 ? Theme.textPrimary : Theme.textMuted
                 }
             }
         }
@@ -2237,6 +2232,9 @@ Window {
         MouseArea {
             anchors.fill: parent
             onClicked: tracksWindow.closeGroupByPopup()
+            onWheel: function(wheel) {
+                wheel.accepted = true
+            }
         }
 
         AppPopupMenu {

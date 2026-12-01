@@ -112,20 +112,10 @@ void NormalizeWorkspaceSidebarLayouts(WorkspaceConfig& ws) {
         ws.left_sidebar.panels = std::move(normalized);
     }
 
-    // 2. 规范化右侧边栏（details / images / 当前所有 log:<renderer_id> / debug，保留既有顺序与权重）
+    // 2. 规范化右侧边栏（details / images / logs / debug，保留既有顺序与权重；兼容迁移旧版 log:<id> 槽位）
     {
-        std::vector<std::string> active_log_ids;
-        for (const auto& r : ws.renderers) {
-            if (r && r->Kind() == RendererKind::LogView && !r->id.empty()) {
-                active_log_ids.push_back("log:" + r->id);
-            }
-        }
-        auto is_valid_right = [&active_log_ids](const std::string& id) {
-            if (id == "details" || id == "images" || id == "debug") {
-                return true;
-            }
-            return std::find(active_log_ids.begin(), active_log_ids.end(), id) !=
-                   active_log_ids.end();
+        auto is_valid_right = [](const std::string& id) {
+            return id == "details" || id == "images" || id == "logs" || id == "debug";
         };
 
         std::vector<SidebarPanelSlot> normalized;
@@ -136,9 +126,13 @@ void NormalizeWorkspaceSidebarLayouts(WorkspaceConfig& ws) {
         };
 
         for (const auto& slot : ws.right_sidebar.panels) {
-            if (is_valid_right(slot.id) && !has_id(slot.id)) {
+            std::string mapped_id = slot.id;
+            if (mapped_id.rfind("log:", 0) == 0) {
+                mapped_id = "logs";
+            }
+            if (is_valid_right(mapped_id) && !has_id(mapped_id)) {
                 normalized.push_back(
-                    SidebarPanelSlot{slot.id, SidebarPanelSlot::NormalizeWeight(slot.weight)});
+                    SidebarPanelSlot{mapped_id, SidebarPanelSlot::NormalizeWeight(slot.weight)});
             }
         }
 
@@ -155,10 +149,8 @@ void NormalizeWorkspaceSidebarLayouts(WorkspaceConfig& ws) {
         if (!has_id("images")) {
             insert_before_debug("images", 1.0);
         }
-        for (const auto& log_key : active_log_ids) {
-            if (!has_id(log_key)) {
-                insert_before_debug(log_key, 1.0);
-            }
+        if (!has_id("logs")) {
+            insert_before_debug("logs", 1.0);
         }
         if (!has_id("debug")) {
             normalized.push_back(SidebarPanelSlot{"debug", 1.0});
@@ -238,6 +230,18 @@ bool ConfigStore::LoadPreferences(AppPreferences& out_prefs) const {
             out_prefs.async_load_mode = load_mode;
         }
     }
+    if (const auto* v = parsed->FindField("ui_font"); v && v->AsString()) {
+        std::string font_id;
+        if (TryParseUiFontId(*v->AsString(), font_id)) {
+            out_prefs.ui_font = std::move(font_id);
+        }
+    }
+    if (const auto* v = parsed->FindField("mono_font"); v && v->AsString()) {
+        std::string font_id;
+        if (TryParseMonoFontId(*v->AsString(), font_id)) {
+            out_prefs.mono_font = std::move(font_id);
+        }
+    }
     // 播放速度记忆：优先读取 normal_speed + max_speed_mode，兼容读取旧版 last_speed / last_normal_speed
     std::string legacy_last_speed;
     if (const auto* v = parsed->FindField("last_speed"); v && v->AsString()) {
@@ -309,6 +313,8 @@ bool ConfigStore::SavePreferences(const AppPreferences& prefs) const {
     root.SetField("layout_density", LayoutDensityToString(prefs.layout_density));
     root.SetField("language", UiLanguageToString(prefs.language));
     root.SetField("async_load_mode", AsyncLoadModeToString(prefs.async_load_mode));
+    root.SetField("ui_font", prefs.ui_font);
+    root.SetField("mono_font", prefs.mono_font);
     root.SetField("confirm_unsaved_workspace", prefs.confirm_unsaved_workspace);
     root.SetField("last_workspace", prefs.last_workspace);
     root.SetField("normal_speed", prefs.normal_speed.empty() ? "1x" : prefs.normal_speed);
@@ -420,14 +426,20 @@ bool ConfigStore::LoadWorkspace(const std::string& name, WorkspaceConfig& out_ws
         out_ws.right_panel_width = ClampInt(
             static_cast<int>(*v->AsInt()), MIN_RIGHT_PANEL_WIDTH, MAX_RIGHT_PANEL_WIDTH);
     }
-    if (const auto* v = parsed->FindField("status_bar_visible"); v && v->AsBool()) {
-        out_ws.status_bar_visible = *v->AsBool();
-    }
     if (const auto* v = parsed->FindField("debug_panel_visible"); v && v->AsBool()) {
         out_ws.debug_panel_visible = *v->AsBool();
     }
     if (const auto* v = parsed->FindField("selection_panel_visible"); v && v->AsBool()) {
         out_ws.selection_panel_visible = *v->AsBool();
+    }
+    if (const auto* v = parsed->FindField("details_panel_visible"); v && v->AsBool()) {
+        out_ws.details_panel_visible = *v->AsBool();
+    }
+    if (const auto* v = parsed->FindField("images_panel_visible"); v && v->AsBool()) {
+        out_ws.images_panel_visible = *v->AsBool();
+    }
+    if (const auto* v = parsed->FindField("logs_panel_visible"); v && v->AsBool()) {
+        out_ws.logs_panel_visible = *v->AsBool();
     }
     if (const auto* v = parsed->FindField("tracks_window_open"); v && v->AsBool()) {
         out_ws.tracks_window_open = *v->AsBool();
@@ -472,6 +484,9 @@ bool ConfigStore::LoadWorkspace(const std::string& name, WorkspaceConfig& out_ws
         }
         if (const auto* p = panels->FindField("images"); p && p->IsObject()) {
             out_ws.images_panel = PanelWindowState::FromJson(*p);
+        }
+        if (const auto* p = panels->FindField("logs"); p && p->IsObject()) {
+            out_ws.logs_panel = PanelWindowState::FromJson(*p);
         }
         if (const auto* p = panels->FindField("debug"); p && p->IsObject()) {
             out_ws.debug_panel = PanelWindowState::FromJson(*p);
@@ -518,9 +533,11 @@ JsonValue ConfigStore::SerializeWorkspace(const WorkspaceConfig& ws) {
     root.SetField("left_panel_visible", normalized.left_panel_visible);
     root.SetField("left_panel_width", normalized.left_panel_width);
     root.SetField("right_panel_width", normalized.right_panel_width);
-    root.SetField("status_bar_visible", normalized.status_bar_visible);
     root.SetField("debug_panel_visible", normalized.debug_panel_visible);
     root.SetField("selection_panel_visible", normalized.selection_panel_visible);
+    root.SetField("details_panel_visible", normalized.details_panel_visible);
+    root.SetField("images_panel_visible", normalized.images_panel_visible);
+    root.SetField("logs_panel_visible", normalized.logs_panel_visible);
     root.SetField("tracks_window_open", normalized.tracks_window_open);
     root.SetField("tracks_group_by", normalized.tracks_group_by);
     root.SetField("details_decay_ms", normalized.details_decay_ms);
@@ -532,6 +549,7 @@ JsonValue ConfigStore::SerializeWorkspace(const WorkspaceConfig& ws) {
     panels_obj.SetField("selection", normalized.selection_panel.ToJson());
     panels_obj.SetField("details", normalized.details_panel.ToJson());
     panels_obj.SetField("images", normalized.images_panel.ToJson());
+    panels_obj.SetField("logs", normalized.logs_panel.ToJson());
     panels_obj.SetField("debug", normalized.debug_panel.ToJson());
     root.SetField("panels", std::move(panels_obj));
 

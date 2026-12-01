@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "app/font_loader.h"
 #include "core/state/app_controller.h"
 
 namespace robot_replay {
@@ -45,8 +46,10 @@ class AppViewModel : public QObject {
     Q_PROPERTY(QString layoutDensity READ LayoutDensityString NOTIFY stateChanged)
     Q_PROPERTY(QString language READ LanguageString NOTIFY stateChanged)
     Q_PROPERTY(QString asyncLoadMode READ AsyncLoadModeString NOTIFY stateChanged)
-    Q_PROPERTY(QString uiFontFamily READ UiFontFamily CONSTANT)
-    Q_PROPERTY(QString monoFontFamily READ MonoFontFamily CONSTANT)
+    Q_PROPERTY(QString uiFont READ UiFontId NOTIFY stateChanged)
+    Q_PROPERTY(QString monoFont READ MonoFontId NOTIFY stateChanged)
+    Q_PROPERTY(QString uiFontFamily READ UiFontFamily NOTIFY stateChanged)
+    Q_PROPERTY(QString monoFontFamily READ MonoFontFamily NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap tooltipsCatalog READ TooltipsCatalog NOTIFY stateChanged)
 
     Q_PROPERTY(bool showGrid READ ShowGrid NOTIFY stateChanged)
@@ -63,7 +66,6 @@ class AppViewModel : public QObject {
     Q_PROPERTY(QStringList rightSidebarPanels READ RightSidebarPanels NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap rightSidebarWeights READ RightSidebarWeights NOTIFY stateChanged)
     Q_PROPERTY(bool cameraExpanded READ CameraExpanded NOTIFY stateChanged)
-    Q_PROPERTY(bool statusBarVisible READ StatusBarVisible NOTIFY stateChanged)
     Q_PROPERTY(bool debugPanelVisible READ DebugPanelVisible NOTIFY stateChanged)
     Q_PROPERTY(bool selectionPanelVisible READ SelectionPanelVisible NOTIFY stateChanged)
     Q_PROPERTY(bool logPanelVisible READ LogPanelVisible NOTIFY stateChanged)
@@ -159,12 +161,14 @@ class AppViewModel : public QObject {
     Q_PROPERTY(QString memoryStatsJson READ MemoryStatsJson NOTIFY stateChanged)
     Q_PROPERTY(QString traceEventsJson READ TraceEventsJson NOTIFY stateChanged)
     Q_PROPERTY(QString capabilitiesJson READ CapabilitiesJson NOTIFY stateChanged)
-    Q_PROPERTY(int windowStateRevision READ WindowStateRevision NOTIFY windowStateRevisionChanged)
 
 public:
     explicit AppViewModel(AppController& controller,
-                          QString ui_font_family = QString(),
-                          QString mono_font_family = QString(),
+                          QString ui_font_family = QStringLiteral("Sarasa UI SC"),
+                          QString mono_font_family = QStringLiteral("Maple Mono CN"),
+                          QObject* parent = nullptr);
+    explicit AppViewModel(AppController& controller,
+                          LoadedFontFamilies loaded_fonts,
                           QObject* parent = nullptr);
     ~AppViewModel() override;
 
@@ -174,6 +178,8 @@ public:
     QString LayoutDensityString() const;
     QString LanguageString() const;
     QString AsyncLoadModeString() const;
+    QString UiFontId() const;
+    QString MonoFontId() const;
     QString UiFontFamily() const { return ui_font_family_; }
     QString MonoFontFamily() const { return mono_font_family_; }
     QVariantMap TooltipsCatalog() const { return tooltips_catalog_; }
@@ -192,7 +198,6 @@ public:
     QStringList RightSidebarPanels() const;
     QVariantMap RightSidebarWeights() const;
     bool CameraExpanded() const;
-    bool StatusBarVisible() const;
     bool DebugPanelVisible() const;
     bool SelectionPanelVisible() const;
     bool LogPanelVisible() const;
@@ -302,7 +307,6 @@ public:
     QString MemoryStatsJson() const;
     QString TraceEventsJson() const;
     QString CapabilitiesJson() const;
-    int WindowStateRevision() const { return window_state_revision_; }
 
     // 原有基础 UI 与视口命令入口
     Q_INVOKABLE void setTheme(const QString& theme);
@@ -310,11 +314,12 @@ public:
     Q_INVOKABLE void setLayoutDensity(const QString& density);
     Q_INVOKABLE void setLanguage(const QString& language);
     Q_INVOKABLE void setAsyncLoadMode(const QString& mode);
+    Q_INVOKABLE void setUiFont(const QString& font_id);
+    Q_INVOKABLE void setMonoFont(const QString& font_id);
     Q_INVOKABLE void setGridVisible(bool visible);
     Q_INVOKABLE void setAxesVisible(bool visible);
     Q_INVOKABLE void setCoordFrame(const QString& frame);
     Q_INVOKABLE void setLeftPanelVisible(bool visible);
-    Q_INVOKABLE void setStatusBarVisible(bool visible);
     Q_INVOKABLE void setDebugPanelVisible(bool visible);
     Q_INVOKABLE void setSelectionPanelVisible(bool visible);
     Q_INVOKABLE void setSelectionToolActive(bool active);
@@ -355,24 +360,12 @@ public:
     Q_INVOKABLE QVariantList visibleLogsFor(const QString& renderer_id) const;
     Q_INVOKABLE QObject* logModelFor(const QString& renderer_id);
     Q_INVOKABLE QString queryProbeJson(const QString& probe_name) const;
-    Q_INVOKABLE void configureWindow(QWindow* window, bool only_close_button) const;
-    Q_INVOKABLE void registerMainWindowTitlebarMenu(QWindow* window);
-    Q_INVOKABLE void registerFloatingWindowTitlebarMenu(QWindow* window, QObject* panel_target);
-    Q_INVOKABLE void unregisterWindowTitlebarMenu(QWindow* window);
-    Q_INVOKABLE QStringList windowTitlebarMenuItems(QWindow* window) const;
-    Q_INVOKABLE bool windowTitlebarStatusBarChecked(QWindow* window) const;
-    Q_INVOKABLE bool triggerWindowTitlebarDock(QWindow* window);
-    Q_INVOKABLE bool triggerWindowTitlebarToggleStatusBar(QWindow* window);
-    Q_INVOKABLE bool triggerWindowTitlebarClose(QWindow* window);
+    Q_INVOKABLE void syncNativeMenuBar(const QVariantList& menus);
+    Q_INVOKABLE void clearNativeMenuBar();
+    Q_INVOKABLE QVariantList nativeMenuBarModel() const;
+    Q_INVOKABLE bool triggerNativeMenuItem(const QString& item_id);
     Q_INVOKABLE void bringAllWindowsToFront(QWindow* main_window);
     Q_INVOKABLE void activateWindow(QWindow* window);
-    Q_INVOKABLE void minimizeWindow(QWindow* window);
-    Q_INVOKABLE void zoomWindow(QWindow* window);
-    Q_INVOKABLE void restoreWindow(QWindow* window);
-    Q_INVOKABLE bool isWindowMaximized(QWindow* window) const;
-    Q_INVOKABLE void minimizeActiveWindow(QWindow* fallback_window = nullptr);
-    Q_INVOKABLE void toggleZoomActiveWindow(QWindow* fallback_window = nullptr);
-    Q_INVOKABLE void toggleFullScreenActiveWindow(QWindow* fallback_window = nullptr);
     Q_INVOKABLE void scheduleRepaintAllWindows();
     Q_INVOKABLE void copyToClipboard(const QString& text);
 
@@ -385,9 +378,7 @@ public:
     Q_INVOKABLE void setConfirmUnsavedWorkspace(bool enabled);
     Q_INVOKABLE void setPanelWidths(int left_width, int right_width);
     Q_INVOKABLE QString panelDockMode(const QString& panel_key) const;
-    Q_INVOKABLE bool panelStatusBarVisible(const QString& panel_key) const;
     Q_INVOKABLE void setPanelDockMode(const QString& panel_key, const QString& mode);
-    Q_INVOKABLE void setPanelStatusBarVisible(const QString& panel_key, bool visible);
     Q_INVOKABLE void setSidebarLayout(const QString& side,
                                       const QStringList& panels,
                                       const QVariantMap& weights);
@@ -456,6 +447,7 @@ public:
     Q_INVOKABLE void setRendererFollow(const QString& id, bool follow);
     Q_INVOKABLE void setLogPanelVisible(bool visible);
     Q_INVOKABLE void closeLogPanel();
+    Q_INVOKABLE void setActiveLogViewId(const QString& renderer_id);
     Q_INVOKABLE void setDetailsPanelVisible(bool visible);
     Q_INVOKABLE void closeDetailsPanel();
     Q_INVOKABLE void setImagesPanelVisible(bool visible);
@@ -476,31 +468,34 @@ signals:
     void stateChanged();
     void selectionItemsChanged();
     void activeAppWindowChanged();
-    void windowStateRevisionChanged();
+    void nativeMenuAboutToOpen();
+    void nativeMenuItemTriggered(const QString& item_id);
 
 private:
+    const LogViewRendererConfig* ResolveActiveLogViewConfig() const;
     QVariantList BuildVisibleLogsForConfig(const LogViewRendererConfig& log_cfg) const;
     QStringList BuildAvailableTagsForConfig(const LogViewRendererConfig& log_cfg) const;
-    QWindow* ResolveTargetWindow(QWindow* fallback_window) const;
     void SyncLogModels();
     LogListModel* EnsureLogModel(const std::string& renderer_id);
     void SyncPlaybackTimer();
     void ScheduleRepaintAllWindows();
-    void OnTitlebarMenuWindowDestroyed(QObject* obj);
 
     AppController& controller_;
     uint64_t listener_id_ = 0;
     std::unordered_map<std::string, LogListModel*> log_models_;
+    std::string selected_log_view_id_;
+    LoadedFontFamilies loaded_fonts_;
     QString ui_font_family_;
     QString mono_font_family_;
     QVariantMap tooltips_catalog_;
     IconStyle applied_icon_style_ = IconStyle::Rounded;
     ThemeMode applied_theme_mode_ = ThemeMode::Dark;
     UiLanguage applied_language_ = UiLanguage::En;
+    std::string applied_ui_font_ = "sarasa_ui_sc";
+    std::string applied_mono_font_ = "maple_mono_cn";
     bool applied_settings_open_ = false;
     bool applied_config_open_ = false;
     int scene_revision_ = 0;
-    int window_state_revision_ = 0;
     uint64_t applied_selection_revision_ = 0;
     QPointer<QWindow> last_active_window_;
 

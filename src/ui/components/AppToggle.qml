@@ -13,7 +13,7 @@ Item {
     signal toggled(bool nextChecked)
 
     implicitHeight: Theme.controlHeight
-    implicitWidth: 180
+    implicitWidth: contentRow.implicitWidth + Theme.spacingSm * 2
 
     Rectangle {
         anchors.fill: parent
@@ -22,15 +22,16 @@ Item {
     }
 
     Row {
-        anchors.fill: parent
+        id: contentRow
+        anchors.left: parent.left
         anchors.leftMargin: Theme.spacingSm
-        anchors.rightMargin: Theme.spacingSm
+        anchors.verticalCenter: parent.verticalCenter
         spacing: Theme.spacingSm
 
         // 工业风方形外框：选中时内部显示实心蓝色正方形（无多余白色内点）
         Rectangle {
-            width: 12
-            height: 12
+            width: Theme.checkboxSize
+            height: Theme.checkboxSize
             radius: 1
             anchors.verticalCenter: parent.verticalCenter
             color: Theme.bgBase

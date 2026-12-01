@@ -3,10 +3,9 @@ import QtQuick.Window
 import RobotReplay
 import RobotReplay.App 1.0
 
-// 工业风模态偏好设置窗口（统一无边框直角外壳 + 1px 外框 + 自绘标题栏）：
+// 工业风模态偏好设置窗口（标准原生系统窗体）：
 // - 固定尺寸，底部内置 3 行实时状态栏展示当前悬浮设置项的完整说明；
-// - 每行设置项名称在左、可选项目在右；
-// - 右上角与标题栏右键菜单均仅提供 Close。
+// - 每行设置项名称在左、可选项目在右。
 Window {
     id: settingsWindow
     objectName: "settingsWindow"
@@ -16,11 +15,55 @@ Window {
 
     readonly property int contentPadding: Theme.spacingMd
     readonly property int rowWidth: Theme.settingsRowWidth
+    readonly property int rowHeight: Math.max(Theme.controlHeight, Theme.cardHeaderHeight + 2)
     readonly property int themeOptionWidth: Theme.settingsOptionWidth
     readonly property int iconOptionWidth: Theme.settingsOptionWidth
+    readonly property int fontDropdownWidth: settingsWindow.themeOptionWidth * 2 + Theme.radioItemSpacing + Theme.radioFramePadding * 2
     readonly property int statusBarHeight: Theme.settingsStatusBarHeight
-    readonly property int targetWidth: rowWidth + contentPadding * 2 + 2
-    readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2 + statusBarHeight + Theme.titleBarHeight + 2
+    readonly property int targetWidth: rowWidth + contentPadding * 2
+    readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2 + statusBarHeight
+
+    readonly property var uiFontItems: [
+        { id: "sarasa_ui_sc", label: "Sarasa UI SC" },
+        { id: "ibm_plex_sans_sc", label: "IBM Plex Sans SC" },
+        { id: "glow_sans_sc", label: "Glow Sans SC" },
+        { id: "noto_sans_sc", label: "Noto Sans SC" }
+    ]
+    readonly property var monoFontItems: [
+        { id: "maple_mono_cn", label: "Maple Mono CN" },
+        { id: "sarasa_mono_sc", label: "Sarasa Mono SC" }
+    ]
+
+    function fontLabelById(items, fontId) {
+        for (let i = 0; i < items.length; ++i) {
+            if (items[i].id === fontId) {
+                return items[i].label
+            }
+        }
+        return items.length > 0 ? items[0].label : ""
+    }
+
+    function fontIdByLabel(items, label) {
+        for (let i = 0; i < items.length; ++i) {
+            if (items[i].label === label) {
+                return items[i].id
+            }
+        }
+        return items.length > 0 ? items[0].id : ""
+    }
+
+    function fontLabels(items) {
+        const list = []
+        for (let i = 0; i < items.length; ++i) {
+            list.push(items[i].label)
+        }
+        return list
+    }
+
+    function closeAllDropdowns() {
+        uiFontDropdown.expanded = false
+        monoFontDropdown.expanded = false
+    }
 
     width: targetWidth
     height: targetHeight
@@ -32,50 +75,41 @@ Window {
     title: I18n.tr("pref.title")
     color: Theme.bgSurface
     modality: Qt.ApplicationModal
-    flags: Qt.Dialog | Qt.FramelessWindowHint
+    flags: Qt.Dialog
     visible: AppViewModel.settingsWindowOpen
 
     onVisibleChanged: {
+        closeAllDropdowns()
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(settingsWindow.contentItem)
-        settingsWindowFrame.closeContextMenu()
-        if (visible) {
-            AppViewModel.configureWindow(settingsWindow, true)
-        }
     }
 
     onClosing: function(closeEvent) {
         void closeEvent
+        closeAllDropdowns()
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(settingsWindow.contentItem)
-        settingsWindowFrame.closeContextMenu()
         if (AppViewModel.settingsWindowOpen) {
             AppViewModel.setSettingsWindowOpen(false)
         }
     }
 
-    AppWindowFrame {
-        id: settingsWindowFrame
-        objectName: "settingsWindowFrame"
+    Item {
+        id: settingsWindowRoot
         anchors.fill: parent
-        targetWindow: settingsWindow
-        title: settingsWindow.title
-        backgroundColor: Theme.bgSurface
-        resizable: false
-        showClose: true
-        titleBarContextMenuItems: [
-            { id: "close", label: I18n.tr("common.close") }
-        ]
-        onCloseRequested: AppViewModel.setSettingsWindowOpen(false)
-        onContextMenuActionTriggered: function(actionId) {
-            if (actionId === "close") {
-                AppViewModel.setSettingsWindowOpen(false)
-            }
+
+        // 点击窗口空白处收起已展开的字体下拉列表
+        MouseArea {
+            anchors.fill: parent
+            z: 0
+            acceptedButtons: Qt.LeftButton
+            onPressed: settingsWindow.closeAllDropdowns()
         }
 
         Column {
             id: contentColumn
             objectName: "settingsContent"
+            z: (uiFontDropdown.expanded || monoFontDropdown.expanded) ? 10 : 1
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
@@ -86,7 +120,7 @@ Window {
         Item {
             objectName: "settingsRowLanguage"
             width: parent.width
-            height: Theme.controlHeight
+            height: settingsWindow.rowHeight
 
             AppTooltipArea {
                 statusHint: TooltipBus.text("preferences.language_label")
@@ -128,7 +162,7 @@ Window {
         Item {
             objectName: "settingsRowTheme"
             width: parent.width
-            height: Theme.controlHeight
+            height: settingsWindow.rowHeight
 
             AppTooltipArea {
                 statusHint: TooltipBus.text("preferences.theme_label")
@@ -168,7 +202,7 @@ Window {
         Item {
             objectName: "settingsRowLayoutDensity"
             width: parent.width
-            height: Theme.controlHeight
+            height: settingsWindow.rowHeight
 
             AppTooltipArea {
                 statusHint: TooltipBus.text("preferences.layout_density_label")
@@ -210,7 +244,7 @@ Window {
         Item {
             objectName: "settingsRowAppIcon"
             width: parent.width
-            height: Theme.controlHeight
+            height: settingsWindow.rowHeight
 
             AppTooltipArea {
                 statusHint: TooltipBus.text("preferences.app_icon_label")
@@ -250,7 +284,7 @@ Window {
         Item {
             objectName: "settingsRowUnsavedPrompt"
             width: parent.width
-            height: Theme.controlHeight
+            height: settingsWindow.rowHeight
 
             AppTooltipArea {
                 statusHint: TooltipBus.text("preferences.unsaved_prompt_label")
@@ -292,7 +326,7 @@ Window {
         Item {
             objectName: "settingsRowAsyncLoadMode"
             width: parent.width
-            height: Theme.controlHeight
+            height: settingsWindow.rowHeight
 
             AppTooltipArea {
                 statusHint: TooltipBus.text("preferences.async_load_label")
@@ -327,6 +361,90 @@ Window {
                     }
                 ]
                 onSelected: function(val) { AppViewModel.setAsyncLoadMode(val) }
+            }
+        }
+
+        // 设置项 7：非等宽字体（下拉列表选择）
+        Item {
+            objectName: "settingsRowUiFont"
+            width: parent.width
+            height: settingsWindow.rowHeight
+            z: uiFontDropdown.expanded ? 100 : 1
+
+            AppTooltipArea {
+                statusHint: TooltipBus.text("preferences.ui_font_label")
+            }
+
+            Text {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                text: I18n.tr("pref.ui_font")
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSm
+                color: Theme.textPrimary
+            }
+
+            AppDropdown {
+                id: uiFontDropdown
+                objectName: "prefUiFontDropdown"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: settingsWindow.fontDropdownWidth
+                options: settingsWindow.fontLabels(settingsWindow.uiFontItems)
+                currentValue: settingsWindow.fontLabelById(settingsWindow.uiFontItems,
+                                                           AppViewModel.uiFont)
+                statusHint: TooltipBus.text("preferences.ui_font_label")
+                onToggleRequested: {
+                    const nextExpanded = !expanded
+                    settingsWindow.closeAllDropdowns()
+                    expanded = nextExpanded
+                }
+                onOptionSelected: function(label) {
+                    AppViewModel.setUiFont(
+                        settingsWindow.fontIdByLabel(settingsWindow.uiFontItems, label))
+                }
+            }
+        }
+
+        // 设置项 8：等宽字体（下拉列表选择）
+        Item {
+            objectName: "settingsRowMonoFont"
+            width: parent.width
+            height: settingsWindow.rowHeight
+            z: monoFontDropdown.expanded ? 100 : 1
+
+            AppTooltipArea {
+                statusHint: TooltipBus.text("preferences.mono_font_label")
+            }
+
+            Text {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                text: I18n.tr("pref.mono_font")
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSm
+                color: Theme.textPrimary
+            }
+
+            AppDropdown {
+                id: monoFontDropdown
+                objectName: "prefMonoFontDropdown"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: settingsWindow.fontDropdownWidth
+                options: settingsWindow.fontLabels(settingsWindow.monoFontItems)
+                currentValue: settingsWindow.fontLabelById(settingsWindow.monoFontItems,
+                                                           AppViewModel.monoFont)
+                statusHint: TooltipBus.text("preferences.mono_font_label")
+                onToggleRequested: {
+                    const nextExpanded = !expanded
+                    settingsWindow.closeAllDropdowns()
+                    expanded = nextExpanded
+                }
+                onOptionSelected: function(label) {
+                    AppViewModel.setMonoFont(
+                        settingsWindow.fontIdByLabel(settingsWindow.monoFontItems, label))
+                }
             }
         }
     }

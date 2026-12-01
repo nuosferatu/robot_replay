@@ -3,28 +3,42 @@ import QtQuick.Window
 import RobotReplay
 import RobotReplay.App 1.0
 
-// 工作区独立参数配置模态窗口（统一无边框直角外壳 + 1px 外框 + 自绘标题栏）：
+// 工作区独立参数配置模态窗口（标准原生系统窗体）：
 // - 内容完全由当前工作区的 C++ ConfigSchema 动态驱动，config.json 仅负责保存纯数据键值；
 // - 支持 Checkbox、Dropdown（含内置顶层防裁切弹出菜单）、Radio、TextInput 四类控件及同组条件显隐；
-// - 底部内置 3 行实时状态栏展示当前悬浮参数的完整说明；
-// - 右上角与标题栏右键菜单均仅提供 Maximize 与 Close。
+// - 底部内置 3 行实时状态栏展示当前悬浮参数的完整说明。
 Window {
     id: configWindow
     objectName: "configWindow"
 
     property bool uiDebugActive: false
     property bool uiDebugShowLabels: true
+    property var collapsedGroupMap: ({})
+
+    function isGroupExpanded(groupName) {
+        return !Boolean(collapsedGroupMap[groupName])
+    }
+
+    function toggleGroupExpanded(groupName) {
+        closePopup()
+        let next = {}
+        for (let k in collapsedGroupMap) {
+            next[k] = collapsedGroupMap[k]
+        }
+        next[groupName] = !Boolean(collapsedGroupMap[groupName])
+        collapsedGroupMap = next
+    }
 
     readonly property int contentPadding: Theme.spacingMd
     readonly property int rowWidth: Theme.configRowWidth
     readonly property int controlColWidth: Theme.configControlWidth
     readonly property int statusBarHeight: Theme.settingsStatusBarHeight
-    readonly property int targetWidth: rowWidth + contentPadding * 2 + 2
-    readonly property int maxWindowHeight: 580
+    readonly property int targetWidth: rowWidth + contentPadding * 2
+    readonly property int maxWindowHeight: 600
     readonly property int targetHeight: Math.min(
         maxWindowHeight,
         Math.max(180, contentColumn.implicitHeight + contentPadding * 2 + statusBarHeight)
-    ) + Theme.titleBarHeight + 2
+    )
 
     // 窗口内顶层下拉菜单托管状态，确保下拉列表不被 Flickable 裁切
     property bool popupOpen: false
@@ -45,7 +59,7 @@ Window {
     title: I18n.tr("config.title_prefix") + AppViewModel.activeWorkspace
     color: Theme.bgSurface
     modality: Qt.ApplicationModal
-    flags: Qt.Window | Qt.FramelessWindowHint
+    flags: Qt.Window
     visible: AppViewModel.configWindowOpen
 
     function closePopup() {
@@ -55,7 +69,6 @@ Window {
     }
 
     function openDropdownPopup(tag, anchorItem, options, currentVal, onSelect) {
-        configWindowFrame.closeContextMenu()
         if (popupOpen && activePopupTag === tag) {
             closePopup()
             return
@@ -92,51 +105,22 @@ Window {
     onVisibleChanged: {
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(configWindow.contentItem)
-        configWindowFrame.closeContextMenu()
-        if (visible) {
-            closePopup()
-            AppViewModel.configureWindow(configWindow, false)
-        } else {
-            closePopup()
-            AppViewModel.restoreWindow(configWindow)
-        }
+        closePopup()
     }
 
     onClosing: function(closeEvent) {
         void closeEvent
         TooltipBus.hideAll()
         TooltipBus.clearStatusHintForRoot(configWindow.contentItem)
-        configWindowFrame.closeContextMenu()
         closePopup()
         if (AppViewModel.configWindowOpen) {
             AppViewModel.setConfigWindowOpen(false)
         }
     }
 
-    AppWindowFrame {
-        id: configWindowFrame
-        objectName: "configWindowFrame"
+    Item {
+        id: configWindowRoot
         anchors.fill: parent
-        targetWindow: configWindow
-        title: configWindow.title
-        backgroundColor: Theme.bgSurface
-        resizable: true
-        showMaximize: true
-        showClose: true
-        titleBarContextMenuItems: [
-            { id: "maximize", label: configWindowFrame.isMaximized ? I18n.tr("common.restore") : I18n.tr("common.maximize") },
-            { id: "close", label: I18n.tr("common.close") }
-        ]
-        onTitleBarContextMenuAboutToOpen: configWindow.closePopup()
-        onMaximizeRequested: AppViewModel.zoomWindow(configWindow)
-        onCloseRequested: AppViewModel.setConfigWindowOpen(false)
-        onContextMenuActionTriggered: function(actionId) {
-            if (actionId === "maximize") {
-                AppViewModel.zoomWindow(configWindow)
-            } else if (actionId === "close") {
-                AppViewModel.setConfigWindowOpen(false)
-            }
-        }
 
         Flickable {
             anchors.top: parent.top
@@ -161,32 +145,79 @@ Window {
                 Column {
                     id: groupBlock
                     required property var modelData
+                    readonly property string groupName: String(groupBlock.modelData.groupName || "")
+                    readonly property bool groupExpanded: configWindow.isGroupExpanded(groupName)
                     width: parent.width
                     spacing: Theme.spacingXs
 
-                    // 第一层分组名：加大加粗显示
-                    Text {
-                        objectName: "configGroupHeader_" + groupBlock.modelData.groupName
-                        text: I18n.configGroupTitle(
-                                  groupBlock.modelData.groupName,
-                                  groupBlock.modelData.title || groupBlock.modelData.groupName
-                              )
-                        font.family: Theme.fontFamily
-                        font.pixelSize: 15
-                        font.weight: Font.Bold
-                        color: Theme.textPrimary
-                    }
-
+                    // 第一层分组标题栏：支持点击折叠/展开（与 Details / Images 分组样式一致）
                     Rectangle {
                         width: parent.width
-                        height: 1
-                        color: Theme.borderSubtle
+                        height: Theme.controlHeight
+                        radius: Theme.radiusSm
+                        color: groupHeaderMouse.containsMouse ? Theme.bgHover : Theme.bgBase
+                        border.width: 1
+                        border.color: Theme.borderSubtle
+
+                        MouseArea {
+                            id: groupHeaderMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: configWindow.toggleGroupExpanded(groupBlock.groupName)
+                        }
+
+                        Text {
+                            objectName: "configGroupHeader_" + groupBlock.groupName
+                            anchors.left: parent.left
+                            anchors.leftMargin: Theme.spacingSm
+                            anchors.right: groupExpandIcon.left
+                            anchors.rightMargin: Theme.spacingXs
+                            anchors.verticalCenter: parent.verticalCenter
+                            elide: Text.ElideRight
+                            text: I18n.configGroupTitle(
+                                      groupBlock.groupName,
+                                      groupBlock.modelData.title || groupBlock.groupName
+                                  )
+                            font.family: Theme.fontFamily
+                            font.pixelSize: Theme.fontSizeSm
+                            font.weight: Font.DemiBold
+                            color: Theme.accent
+                        }
+
+                        AppIcon {
+                            id: groupExpandIcon
+                            anchors.right: parent.right
+                            anchors.rightMargin: Theme.spacingSm
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 10
+                            height: 10
+                            source: groupBlock.groupExpanded
+                                        ? ":/ui_icons/card_expanded.png"
+                                        : ":/ui_icons/card_collapsed.png"
+                            color: Theme.iconDefault
+                        }
                     }
 
-                    // 第二层参数条目：按 C++ Schema 的 widget 类型动态渲染对应控件
-                    Column {
+                    // 第二层参数条目：相对分组标题向右缩进并辅以 1px 竖向层级引导线，按 C++ Schema 动态渲染控件
+                    Item {
+                        visible: groupBlock.groupExpanded
                         width: parent.width
-                        spacing: 3
+                        height: groupItemsCol.implicitHeight
+
+                        Rectangle {
+                            x: 5
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: 1
+                            color: Theme.borderSubtle
+                        }
+
+                        Column {
+                            id: groupItemsCol
+                            x: 12
+                            width: Math.max(0, parent.width - 12)
+                            spacing: 3
 
                         Repeater {
                             model: groupBlock.modelData.items
@@ -209,7 +240,7 @@ Window {
                                 objectName: "configItem_" + groupBlock.modelData.groupName + "_" + paramRow.modelData.key
                                 visible: paramRow.modelData.visible !== false
                                 width: parent.width
-                                height: visible ? Theme.controlHeight : 0
+                                height: visible ? Math.max(Theme.controlHeight, Theme.cardHeaderHeight + 2) : 0
 
                                 AppTooltipArea {
                                     statusHint: paramRow.resolvedHint
@@ -244,8 +275,8 @@ Window {
                                     Rectangle {
                                         id: checkBoxRect
                                         objectName: "configCheckbox"
-                                        width: 12
-                                        height: 12
+                                        width: Theme.checkboxSize
+                                        height: Theme.checkboxSize
                                         radius: 1
                                         anchors.right: parent.right
                                         anchors.rightMargin: Theme.spacingXs
@@ -356,6 +387,8 @@ Window {
                                         id: radioRow
                                         anchors.right: parent.right
                                         anchors.verticalCenter: parent.verticalCenter
+                                        width: configWindow.controlColWidth
+                                        equalWidth: true
                                         horizontalPadding: 6
                                         statusHint: paramRow.resolvedHint
                                         options: {
@@ -419,6 +452,7 @@ Window {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }
@@ -489,6 +523,9 @@ Window {
         MouseArea {
             anchors.fill: parent
             onClicked: configWindow.closePopup()
+            onWheel: function(wheel) {
+                wheel.accepted = true
+            }
         }
 
         AppPopupMenu {

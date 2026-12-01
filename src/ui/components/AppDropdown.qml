@@ -17,6 +17,7 @@ Item {
     property string emptyPlaceholder: I18n.tr("common.none")
     property bool expanded: false
     property bool boldText: false
+    property bool monospace: false
     property bool enabledState: true
     // 若置于窄高度顶栏中，设为 true 并由顶层覆盖层托管弹出面板，避免越界被拦截
     property bool externalPopup: false
@@ -76,8 +77,8 @@ Item {
             anchors.left: parent.left
             anchors.leftMargin: Theme.spacingXs
             anchors.verticalCenter: parent.verticalCenter
-            width: visible ? (triggerBadgeText.implicitWidth + 8) : 0
-            height: 16
+            width: visible ? (triggerBadgeText.implicitWidth + Theme.spacingXs * 2) : 0
+            height: Theme.badgeHeight
             radius: 3
             color: Theme.isLight ? "#D2D7E0" : "#3A3F49"
             border.width: 1
@@ -88,7 +89,7 @@ Item {
                 anchors.centerIn: parent
                 text: root.currentBadge
                 font.family: Theme.fontFamily
-                font.pixelSize: 10
+                font.pixelSize: Theme.badgeFontSize
                 font.weight: Font.Medium
                 color: root.enabledState ? Theme.textSecondary : Theme.textMuted
             }
@@ -104,8 +105,8 @@ Item {
             anchors.left: triggerBadgePill.visible ? triggerBadgePill.right : parent.left
             anchors.leftMargin: triggerBadgePill.visible ? Theme.spacingXs : Theme.spacingSm
             anchors.verticalCenter: parent.verticalCenter
-            width: visible ? ((root.currentSwatchGradient && root.currentSwatchGradient.length >= 2) ? 20 : 11) : 0
-            height: 11
+            width: visible ? ((root.currentSwatchGradient && root.currentSwatchGradient.length >= 2) ? (Theme.isComfortable ? 28 : 24) : (Theme.isComfortable ? 16 : 13)) : 0
+            height: Theme.isComfortable ? 16 : 13
             radius: 2
             color: root.currentSwatchColor.length > 0 ? root.currentSwatchColor : "transparent"
             border.width: 1
@@ -156,7 +157,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             elide: Text.ElideRight
             text: root.displayText()
-            font.family: Theme.fontFamily
+            font.family: root.monospace ? Theme.monoFontFamily : Theme.fontFamily
             font.pixelSize: Theme.fontSizeSm
             font.weight: root.boldText ? Font.Bold : Font.Normal
             color: root.enabledState ? Theme.textPrimary : Theme.textMuted
@@ -207,7 +208,8 @@ Item {
             }
 
             onContainsMouseChanged: {
-                TooltipBus.handleHover(root, containsMouse && !root.expanded, resolvedTooltip())
+                TooltipBus.handleHover(root, containsMouse && !root.expanded, resolvedTooltip(),
+                                       { monospace: root.tooltipText.length === 0 && root.monospace })
                 TooltipBus.setStatusHint(root, containsMouse, root.statusHint)
             }
             onPressed: TooltipBus.hideAll()
@@ -226,7 +228,8 @@ Item {
 
     onTooltipTextChanged: {
         if (triggerMouse.containsMouse && !root.expanded) {
-            TooltipBus.handleHover(root, true, triggerMouse.resolvedTooltip())
+            TooltipBus.handleHover(root, true, triggerMouse.resolvedTooltip(),
+                                   { monospace: root.tooltipText.length === 0 && root.monospace })
         }
     }
     onStatusHintChanged: {
@@ -258,6 +261,15 @@ Item {
         color: Theme.bgElevated
         border.width: 1
         border.color: Theme.borderStrong
+
+        // 拦截下拉列表区域内的鼠标滚轮，防止穿透到下方视口或列表
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.NoButton
+            onWheel: function(wheel) {
+                wheel.accepted = true
+            }
+        }
 
         Column {
             id: optionColumn
@@ -315,7 +327,8 @@ Item {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
 
-                        onContainsMouseChanged: TooltipBus.handleHover(parent, containsMouse, modelData)
+                        onContainsMouseChanged: TooltipBus.handleHover(parent, containsMouse, modelData,
+                                                                       { monospace: root.monospace })
                         onPressed: TooltipBus.hideAll()
                         onClicked: {
                             const value = modelData

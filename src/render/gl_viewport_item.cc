@@ -2324,6 +2324,9 @@ private:
         }
 
         QFont font;
+        if (font.family().isEmpty()) {
+            font.setFamily(QStringLiteral("Sarasa UI SC"));
+        }
         font.setPixelSize(48);
         font.setWeight(QFont::Medium);
         const QFontMetricsF fm(font);
@@ -3004,6 +3007,8 @@ void GlViewportItem::SetSelectToolActive(bool active) {
     }
     select_tool_active_ = active;
     if (select_tool_active_) {
+        drag_mode_ = DragMode::None;
+        drag_moved_ = false;
         setCursor(Qt::CrossCursor);
     } else {
         unsetCursor();
@@ -3031,18 +3036,24 @@ void GlViewportItem::mousePressEvent(QMouseEvent* event) {
     press_mouse_pos_ = event->position();
     last_mouse_pos_ = press_mouse_pos_;
     drag_moved_ = false;
+    drag_mode_ = DragMode::None;
+
+    if (select_tool_active_) {
+        // 选择模式下仅响应左键框选/点击清空，禁用中键和右键平移（以及 Shift+左键平移）
+        if (event->button() == Qt::LeftButton) {
+            drag_mode_ = DragMode::BoxSelect;
+            selection_rect_ = QRectF(press_mouse_pos_, press_mouse_pos_);
+        }
+        event->accept();
+        return;
+    }
 
     const bool shift_held = (event->modifiers() & Qt::ShiftModifier) != 0;
     if (event->button() == Qt::RightButton || event->button() == Qt::MiddleButton ||
         (event->button() == Qt::LeftButton && shift_held)) {
         drag_mode_ = DragMode::Pan;
     } else if (event->button() == Qt::LeftButton) {
-        if (select_tool_active_) {
-            drag_mode_ = DragMode::BoxSelect;
-            selection_rect_ = QRectF(press_mouse_pos_, press_mouse_pos_);
-        } else {
-            drag_mode_ = DragMode::Orbit;
-        }
+        drag_mode_ = DragMode::Orbit;
     }
 
     event->accept();
@@ -3168,6 +3179,12 @@ void GlViewportItem::mouseReleaseEvent(QMouseEvent* event) {
 }
 
 void GlViewportItem::wheelEvent(QWheelEvent* event) {
+    if (select_tool_active_) {
+        // 选择模式下禁用鼠标滚轮缩放
+        event->accept();
+        return;
+    }
+
     const double delta = static_cast<double>(event->angleDelta().y());
     if (std::abs(delta) < 1e-6) {
         return;

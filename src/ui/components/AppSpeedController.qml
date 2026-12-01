@@ -56,15 +56,21 @@ Item {
         }
     }
 
-    // 将主控按钮行与下方两行实际速度提示包裹在同一列中，保证整个速度控制器在播放控制区内垂直居中
-    Column {
+    // 将主控按钮行与下方两行实际速度提示包裹在同一容器中，保证整个速度控制器在播放控制区内垂直居中，
+    // 且下方的 Playback / Simulation 实际速度文本始终与上方的速度档位框（speedValueField）水平居中对齐
+    Item {
         id: rootColumn
         anchors.centerIn: parent
-        spacing: 2
+        implicitWidth: Math.max(controlsRow.x + controlsRow.implicitWidth,
+                                speedMetricsWrapper.x + speedMetricsWrapper.implicitWidth)
+        implicitHeight: controlsRow.implicitHeight + 2 + speedMetricsWrapper.implicitHeight
+        width: implicitWidth
+        height: implicitHeight
 
         Row {
             id: controlsRow
-            anchors.horizontalCenter: parent.horizontalCenter
+            y: 0
+            x: Math.max(0, Math.round(speedMetricsWrapper.width / 2 - (speedValueField.x + speedValueField.width / 2)))
             spacing: Theme.spacingXs
 
             AppButton {
@@ -72,7 +78,7 @@ Item {
                 objectName: "speedDecButton"
                 anchors.verticalCenter: parent.verticalCenter
                 iconSource: ":/ui_icons/minus.png"
-                iconSize: Theme.iconSizeLg
+                iconSize: Theme.iconSizeLg + 4
                 borderless: true
                 enabledState: root.canDecrease
                 tooltipText: TooltipBus.text("playback.speed_decrease")
@@ -82,11 +88,11 @@ Item {
             AppTextField {
                 id: speedValueField
                 anchors.verticalCenter: parent.verticalCenter
-                width: 36
+                width: Theme.isComfortable ? 48 : 42
                 readOnly: true
                 showFrame: false
                 monospace: false
-                fontSize: Theme.fontSizeSm
+                fontSize: Theme.fontSizeLg + 1
                 fontWeight: Font.DemiBold
                 horizontalAlignment: TextInput.AlignHCenter
                 textColor: root.isMax ? Theme.accent : Theme.textPrimary
@@ -99,7 +105,7 @@ Item {
                 objectName: "speedIncButton"
                 anchors.verticalCenter: parent.verticalCenter
                 iconSource: ":/ui_icons/plus.png"
-                iconSize: Theme.iconSizeLg
+                iconSize: Theme.iconSizeLg + 4
                 borderless: true
                 enabledState: root.canIncrease
                 tooltipText: TooltipBus.text("playback.speed_increase")
@@ -111,7 +117,7 @@ Item {
                 objectName: "speedMaxButton"
                 anchors.verticalCenter: parent.verticalCenter
                 iconSource: ":/ui_icons/max_speed.png"
-                iconSize: Theme.iconSizeLg
+                iconSize: Theme.iconSizeLg + 4
                 borderless: true
                 active: root.isMax
                 activeForegroundColor: "#FFD15B"
@@ -124,7 +130,8 @@ Item {
         // 下方两行灰色小字分别展示实际回放速度（Playback）与实际模拟下发速度（Simulation）
         Item {
             id: speedMetricsWrapper
-            anchors.horizontalCenter: parent.horizontalCenter
+            y: controlsRow.implicitHeight + 2
+            x: Math.round(controlsRow.x + speedValueField.x + (speedValueField.width - width) / 2)
             implicitWidth: speedMetricsColumn.implicitWidth
             implicitHeight: speedMetricsColumn.implicitHeight
             width: implicitWidth
@@ -140,7 +147,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: I18n.tr("speed.playback_prefix") + root.actualSpeedText
                     font.family: Theme.fontFamily
-                    font.pixelSize: 10
+                    font.pixelSize: Theme.isComfortable ? 13 : 12
                     color: Theme.textMuted
                 }
 
@@ -149,7 +156,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: I18n.tr("speed.simulation_prefix") + root.actualSimSpeedText
                     font.family: Theme.fontFamily
-                    font.pixelSize: 10
+                    font.pixelSize: Theme.isComfortable ? 13 : 12
                     color: Theme.textMuted
                 }
             }

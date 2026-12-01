@@ -8,8 +8,6 @@
     "parser": {
         "MultiTofPointsParser": true,
         "PerceptorLogParser": true,
-        "PointCloudBinParser": true,
-        "PoseTextParser": false,
         "RrldrFprintfParser": true,
         "SlamPose3DParser": true,
         "StereoPointsParser": true

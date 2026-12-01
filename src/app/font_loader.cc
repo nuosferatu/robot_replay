@@ -56,37 +56,103 @@ QString LoadFontFiles(const QString& fonts_dir, const QStringList& file_names) {
 
 }  // namespace
 
+QString LoadedFontFamilies::ResolveUiFamily(const QString& font_id) const {
+    const auto it = ui_families.constFind(font_id);
+    if (it != ui_families.constEnd() && !it.value().isEmpty()) {
+        return it.value();
+    }
+    if (font_id == QStringLiteral("sarasa_ui_sc")) {
+        return QStringLiteral("Sarasa UI SC");
+    }
+    if (font_id == QStringLiteral("ibm_plex_sans_sc")) {
+        return QStringLiteral("IBM Plex Sans SC");
+    }
+    if (font_id == QStringLiteral("glow_sans_sc")) {
+        return QStringLiteral("Glow Sans SC");
+    }
+    if (font_id == QStringLiteral("noto_sans_sc")) {
+        return QStringLiteral("Noto Sans SC");
+    }
+    return ui_family.isEmpty() ? QStringLiteral("Sarasa UI SC") : ui_family;
+}
+
+QString LoadedFontFamilies::ResolveMonoFamily(const QString& font_id) const {
+    const auto it = mono_families.constFind(font_id);
+    if (it != mono_families.constEnd() && !it.value().isEmpty()) {
+        return it.value();
+    }
+    if (font_id == QStringLiteral("sarasa_mono_sc")) {
+        return QStringLiteral("Sarasa Mono SC");
+    }
+    if (font_id == QStringLiteral("maple_mono_cn")) {
+        return QStringLiteral("Maple Mono CN");
+    }
+    return mono_family.isEmpty() ? QStringLiteral("Maple Mono CN") : mono_family;
+}
+
+void ApplyDefaultApplicationFont(const QString& family) {
+    if (qGuiApp == nullptr || family.isEmpty()) {
+        return;
+    }
+    QFont default_font(family);
+    default_font.setPixelSize(12);
+    qGuiApp->setFont(default_font);
+}
+
 LoadedFontFamilies LoadBundledFonts() {
     LoadedFontFamilies result;
+    result.ui_families.insert(QStringLiteral("sarasa_ui_sc"), QStringLiteral("Sarasa UI SC"));
+    result.ui_families.insert(QStringLiteral("ibm_plex_sans_sc"),
+                              QStringLiteral("IBM Plex Sans SC"));
+    result.ui_families.insert(QStringLiteral("glow_sans_sc"), QStringLiteral("Glow Sans SC"));
+    result.ui_families.insert(QStringLiteral("noto_sans_sc"), QStringLiteral("Noto Sans SC"));
+    result.mono_families.insert(QStringLiteral("maple_mono_cn"), QStringLiteral("Maple Mono CN"));
+    result.mono_families.insert(QStringLiteral("sarasa_mono_sc"), QStringLiteral("Sarasa Mono SC"));
+    result.ui_family = result.ResolveUiFamily(QStringLiteral("sarasa_ui_sc"));
+    result.mono_family = result.ResolveMonoFamily(QStringLiteral("maple_mono_cn"));
+
     const QString fonts_dir = ResolveFontsDirectory();
-    if (fonts_dir.isEmpty()) {
-        return result;
+    if (!fonts_dir.isEmpty()) {
+        auto register_family = [&](QMap<QString, QString>& target_map, const QString& id,
+                                   const QStringList& files) {
+            const QString loaded = LoadFontFiles(fonts_dir, files);
+            if (!loaded.isEmpty()) {
+                target_map.insert(id, loaded);
+            }
+        };
+
+        // 1. 加载非等宽中文字体（UI 界面）
+        register_family(result.ui_families, QStringLiteral("sarasa_ui_sc"),
+                        {QStringLiteral("SarasaUiSC-Regular.ttf"),
+                         QStringLiteral("SarasaUiSC-SemiBold.ttf"),
+                         QStringLiteral("SarasaUiSC-Bold.ttf")});
+        register_family(result.ui_families, QStringLiteral("ibm_plex_sans_sc"),
+                        {QStringLiteral("IBMPlexSansSC-Regular.ttf"),
+                         QStringLiteral("IBMPlexSansSC-Medium.ttf"),
+                         QStringLiteral("IBMPlexSansSC-SemiBold.ttf"),
+                         QStringLiteral("IBMPlexSansSC-Bold.ttf")});
+        register_family(result.ui_families, QStringLiteral("glow_sans_sc"),
+                        {QStringLiteral("GlowSansSC-Normal-Regular.otf"),
+                         QStringLiteral("GlowSansSC-Normal-Medium.otf"),
+                         QStringLiteral("GlowSansSC-Normal-Bold.otf")});
+        register_family(result.ui_families, QStringLiteral("noto_sans_sc"),
+                        {QStringLiteral("NotoSansSC-Regular.otf"),
+                         QStringLiteral("NotoSansSC-Bold.otf")});
+
+        // 2. 加载支持中文的开源等宽字体（数据数值、日志与代码探针）
+        register_family(result.mono_families, QStringLiteral("maple_mono_cn"),
+                        {QStringLiteral("MapleMono-CN-Regular.ttf"),
+                         QStringLiteral("MapleMono-CN-Bold.ttf")});
+        register_family(result.mono_families, QStringLiteral("sarasa_mono_sc"),
+                        {QStringLiteral("SarasaMonoSC-Regular.ttf"),
+                         QStringLiteral("SarasaMonoSC-SemiBold.ttf"),
+                         QStringLiteral("SarasaMonoSC-Bold.ttf")});
+
+        result.ui_family = result.ResolveUiFamily(QStringLiteral("sarasa_ui_sc"));
+        result.mono_family = result.ResolveMonoFamily(QStringLiteral("maple_mono_cn"));
     }
 
-    // 加载非等宽中文字体（UI 界面）
-    result.ui_family = LoadFontFiles(
-        fonts_dir,
-        {
-            QStringLiteral("NotoSansSC-Regular.otf"),
-            QStringLiteral("NotoSansSC-Bold.otf")
-        }
-    );
-
-    // 加载支持中文的 Maple Mono 等宽字体（数据数值、日志与代码探针）
-    result.mono_family = LoadFontFiles(
-        fonts_dir,
-        {
-            QStringLiteral("MapleMono-CN-Regular.ttf"),
-            QStringLiteral("MapleMono-CN-Bold.ttf")
-        }
-    );
-
-    if (!result.ui_family.isEmpty() && qGuiApp != nullptr) {
-        QFont default_font(result.ui_family);
-        default_font.setPixelSize(12);
-        qGuiApp->setFont(default_font);
-    }
-
+    ApplyDefaultApplicationFont(result.ui_family);
     return result;
 }
 

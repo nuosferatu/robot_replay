@@ -22,7 +22,7 @@
     "renderer_enable_checkbox": "启用或禁用该渲染器",
     "renderer_type_label": "内置渲染器类型（只读）。",
     "name_label": "该渲染器在显示列表中的名称。",
-    "topic_label": "该渲染器订阅的时间轴数据 Topic。",
+    "topic_label": "该渲染器订阅的时间轴数据话题。",
     "decay_ms_label": "显示衰减窗口（毫秒）；展示过去 [t - decay, t] 区间内的数据（0 表示仅精确匹配当前毫秒）。",
     "grid_resolution_label": "相邻次级网格线之间的间距（米）。",
     "grid_subdivisions_label": "每个主网格方格内包含的次级网格数量。",
@@ -56,7 +56,7 @@
     "pose_style_label": "位姿可视化样式：箭头、射线或机器人机身。",
     "pose_length_label": "渲染位姿指示器的物理长度（米）。",
     "sync_pose_type_label": "用于变换到 'map' 坐标系的位姿消息类型（Pose2D、Pose3D 或 GyroOdo）。",
-    "sync_pose_topic_label": "在 'map' 坐标系下与该图层同步的位姿 Topic（衰减期间始终绑定数据帧自身时间戳）。",
+    "sync_pose_topic_label": "在 'map' 坐标系下与该图层同步的位姿话题（衰减期间始终绑定数据帧自身时间戳）。",
     "color_label": "该图层的主渲染颜色预设。",
     "line_width_label": "渲染路径线段或几何图元线条的宽度（米）。",
     "path_show_orientation_label": "开启或关闭沿各航点 XYZ 方向向量渲染 3D 朝向箭头。",
@@ -95,10 +95,10 @@
     "rainbow_toggle": "按标签为日志着色"
   },
   "details": {
-    "decay_ms_label": "所有 Details Topic 的统一显示衰减窗口（毫秒，默认 100ms；0 表示仅精确匹配当前毫秒）。仅运行时生效。"
+    "decay_ms_label": "所有 Details 话题的统一显示衰减窗口（毫秒，默认 100ms；0 表示仅精确匹配当前毫秒）。仅运行时生效。"
   },
   "images": {
-    "decay_ms_label": "所有 Images Topic 的统一显示衰减窗口（毫秒，默认 100ms；0 表示仅精确匹配当前毫秒）。仅运行时生效。"
+    "decay_ms_label": "所有 Images 话题的统一显示衰减窗口（毫秒，默认 100ms；0 表示仅精确匹配当前毫秒）。仅运行时生效。"
   },
   "playback": {
     "play_button": "播放",
@@ -106,7 +106,7 @@
     "stop_button": "停止",
     "step_prev_button": "后退一帧",
     "step_next_button": "前进一帧",
-    "step_filter_dropdown": "单帧步进 Topic 过滤",
+    "step_filter_dropdown": "单帧步进话题过滤",
     "tracks_button": "打开轨道时间轴窗口",
     "speed_decrease": "降低倍速",
     "speed_value": "目标回放倍速",
@@ -116,7 +116,7 @@
   },
   "dialog": {
     "custom_topic_cancel": "取消",
-    "custom_topic_apply": "应用自定义 Topic",
+    "custom_topic_apply": "应用自定义话题",
     "unsaved_discard": "放弃更改",
     "unsaved_save": "保存更改"
   },
@@ -133,7 +133,7 @@
     "renderer_enable_checkbox": "点击启用或禁用该渲染器。",
     "name_input": "输入新的显示名称并按回车键应用。",
     "viewport_3d": "左键拖拽旋转视角；Shift+左键、中键或右键拖拽平移；滚轮缩放。",
-    "viewport_3d_select": "左键拖拽绘制虚线选择框；点击视口任意处清空选区；右键或中键拖拽平移。",
+    "viewport_3d_select": "左键拖拽绘制虚线选择框；点击视口任意处清空选区。",
     "viewport_play_mode": "切换到播放模式：禁用视口框选，保持当前回放状态与选择面板不变。",
     "viewport_select_tool": "切换到选择模式：暂停回放并在选择面板关闭时自动打开。",
     "reset_view_button": "点击恢复当前工作区保存的默认 3D 相机视角。",
@@ -147,7 +147,6 @@
     "selection_occlusion_pass_through": "穿透遮挡物体进行选择，后方条目也会被选中。",
     "selection_occlusion_visible": "仅选中当前相机视角下可见的对象与元素。",
     "selection_card_header": "点击展开或折叠该选中条目的只读详情。",
-    "panel_header": "右键点击面板标题栏可浮动窗口或关闭该面板。",
     "panel_resize": "水平拖拽以调整侧边栏宽度。",
     "log_row": "点击复制完整日志行到剪贴板；悬停可查看完整内容。",
     "log_locate_button": "点击滚动定位到当前回放日志行（关闭跟随模式时可用）。",
@@ -176,7 +175,7 @@
     "tracks_reset_zoom": "点击将时间轴视图重置为全部已加载范围。",
     "tracks_preview_copy": "点击将所选数据项摘要复制为 JSON。",
     "tracks_splitter": "水平拖拽以调整分栏宽度。",
-    "tracks_scrollbar": "拖拽滑块或点击轨道以滚动 Topic 列表。",
+    "tracks_scrollbar": "拖拽滑块或点击轨道以滚动话题列表。",
     "speed_max": "点击切换不限速极速模式；再次点击恢复之前的倍速。"
   },
   "preferences": {
@@ -198,7 +197,9 @@
     "unsaved_prompt_on": "存在未保存修改时，切换工作区或关闭前询问保存或放弃更改。",
     "async_load_label": "选择回放期间后台增量加载器读取日志文件的方式：全速预加载或随回放/仿真自适应节流加载。",
     "async_load_full_speed": "全速：回放开始后尽快在后台加载并重排所有日志文件。",
-    "async_load_adaptive": "自适应：按回放与仿真中较快一方的进度自动调节后台加载，缓冲充足时暂停、需要时继续加载。"
+    "async_load_adaptive": "自适应：按回放与仿真中较快一方的进度自动调节后台加载，缓冲充足时暂停、需要时继续加载。",
+    "ui_font_label": "选择界面菜单、标签、面板与弹窗使用的非等宽字体。",
+    "mono_font_label": "选择数值读数、时间戳、日志与时间轴刻度使用的等宽字体。"
   },
   "config": {
     "default_hint": "悬停在任意工作区参数上以查看详细说明。",
@@ -206,7 +207,7 @@
       "PointCloudBinParser": "启用后在日志回放期间解析二进制 3D 激光点云文件到 /input/lidar/front_ground；禁用则跳过点云帧加载。",
       "PoseTextParser": "启用后解析 3D 机器人位姿文本文件到 /input/localization/pose，用于 'map' 坐标系同步。",
       "RuntimeLogParser": "启用后解析 runtime.log 文本日志（带严格时间戳校验与区分大小写的标签分类）到 /input/system/log。",
-      "DetailsTextParser": "启用后将 details.txt 结构化键值行解析为多 Topic 的 Details 数据流。",
+      "DetailsTextParser": "启用后将 details.txt 结构化键值行解析为多话题的 Details 数据流。",
       "MonoImageDirParser": "启用后按路径扫描 cam_front/ 目录中带时间戳的单目相机图像到 /input/camera/front。",
       "StereoImageDirParser": "启用后按路径扫描 cam_stereo/ 目录中带时间戳的左右双目图像到 /input/camera/stereo（保留单侧未匹配帧）。",
       "MarkerArrayTextParser": "启用后将 markers.txt 中的 2D/3D 几何图元按时间戳聚合解析到 /input/markers/all。",
@@ -224,7 +225,7 @@
       "mode": "托管模式自动启动 echo_algo_server；附加模式连接到已运行的独立服务。",
       "server_binary": "独立 gRPC 算法服务可执行文件的路径。",
       "endpoint": "附加模式下连接的 gRPC 服务地址（例如 127.0.0.1:50051 或 unix:///tmp/echo.sock）。",
-      "output_prefix": "为回显 Topic 添加的前缀，便于在渲染器中清晰区分。"
+      "output_prefix": "为回显话题添加的前缀，便于在渲染器中清晰区分。"
     }
   },
   "dir_picker": {

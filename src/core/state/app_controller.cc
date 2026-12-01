@@ -63,6 +63,8 @@ void AppController::InitializeFromConfigStore() {
     state_.layout_density = prefs.layout_density;
     state_.language = prefs.language;
     state_.async_load_mode = prefs.async_load_mode;
+    state_.ui_font = prefs.ui_font;
+    state_.mono_font = prefs.mono_font;
     playback_.SetAsyncLoadMode(prefs.async_load_mode);
     state_.active_workspace = prefs.last_workspace.empty() ? "default" : prefs.last_workspace;
     state_.recent_log_directories = prefs.recent_log_directories;
@@ -134,9 +136,11 @@ void AppController::ApplyWorkspaceConfig(const WorkspaceConfig& ws) {
     state_.left_panel_visible = ws.left_panel_visible;
     state_.left_panel_width = ws.left_panel_width;
     state_.right_panel_width = ws.right_panel_width;
-    state_.status_bar_visible = ws.status_bar_visible;
     state_.debug_panel_visible = ws.debug_panel_visible;
     state_.selection_panel_visible = ws.selection_panel_visible;
+    state_.details_panel_visible = ws.details_panel_visible;
+    state_.images_panel_visible = ws.images_panel_visible;
+    state_.logs_panel_visible = ws.logs_panel_visible;
     state_.tracks_window_open = ws.tracks_window_open;
     state_.tracks_group_by = (ws.tracks_group_by == "data_type" || ws.tracks_group_by == "none")
                                  ? ws.tracks_group_by
@@ -150,6 +154,7 @@ void AppController::ApplyWorkspaceConfig(const WorkspaceConfig& ws) {
     state_.selection_panel = ws.selection_panel;
     state_.details_panel = ws.details_panel;
     state_.images_panel = ws.images_panel;
+    state_.logs_panel = ws.logs_panel;
     state_.debug_panel = ws.debug_panel;
     state_.left_sidebar = ws.left_sidebar;
     state_.right_sidebar = ws.right_sidebar;
@@ -202,9 +207,11 @@ WorkspaceConfig AppController::CaptureWorkspaceConfig() const {
     ws.left_panel_visible = state_.left_panel_visible;
     ws.left_panel_width = state_.left_panel_width;
     ws.right_panel_width = state_.right_panel_width;
-    ws.status_bar_visible = state_.status_bar_visible;
     ws.debug_panel_visible = state_.debug_panel_visible;
     ws.selection_panel_visible = state_.selection_panel_visible;
+    ws.details_panel_visible = state_.details_panel_visible;
+    ws.images_panel_visible = state_.images_panel_visible;
+    ws.logs_panel_visible = state_.logs_panel_visible;
     ws.tracks_window_open = state_.tracks_window_open;
     ws.tracks_group_by = state_.tracks_group_by;
     ws.details_decay_ms = state_.details_decay_ms;
@@ -214,6 +221,7 @@ WorkspaceConfig AppController::CaptureWorkspaceConfig() const {
     ws.selection_panel = state_.selection_panel;
     ws.details_panel = state_.details_panel;
     ws.images_panel = state_.images_panel;
+    ws.logs_panel = state_.logs_panel;
     ws.debug_panel = state_.debug_panel;
     ws.left_sidebar = state_.left_sidebar;
     ws.right_sidebar = state_.right_sidebar;
@@ -229,6 +237,8 @@ AppPreferences AppController::CapturePreferences() const {
     prefs.layout_density = state_.layout_density;
     prefs.language = state_.language;
     prefs.async_load_mode = state_.async_load_mode;
+    prefs.ui_font = state_.ui_font;
+    prefs.mono_font = state_.mono_font;
     prefs.normal_speed = playback_.GetState().last_normal_speed;
     prefs.max_speed_mode = (playback_.GetState().target_speed == "MAX");
     prefs.recent_log_directories = state_.recent_log_directories;
@@ -322,6 +332,8 @@ CommandResult AppController::ExecuteCommand(const std::string& name, const JsonV
             name == "ui.set_layout_density" ||
             name == "ui.set_language" ||
             name == "ui.set_async_load_mode" ||
+            name == "ui.set_ui_font" ||
+            name == "ui.set_mono_font" ||
             name == "ui.set_confirm_unsaved_workspace" ||
             name == "playback.set_speed" || name == "data.set_directory" ||
             name == "data.remove_recent_directory" || name == "workspace.select") {
@@ -333,10 +345,12 @@ CommandResult AppController::ExecuteCommand(const std::string& name, const JsonV
             name == "viewport.set_coord_frame" || name == "viewport.set_camera" ||
             name == "viewport.reset_camera" ||
             name.rfind("renderer.", 0) == 0 ||
-            name == "ui.set_left_panel_visible" || name == "ui.set_status_bar_visible" ||
+            name == "ui.set_left_panel_visible" ||
             name == "ui.set_debug_panel_visible" || name == "ui.set_selection_panel_visible" ||
+            name == "ui.set_details_panel_visible" || name == "ui.set_images_panel_visible" ||
+            name == "ui.set_log_panel_visible" ||
             name == "ui.set_tracks_window_open" || name == "ui.set_tracks_group_by" ||
-            name == "ui.set_panel_dock_mode" || name == "ui.set_panel_status_bar_visible" ||
+            name == "ui.set_panel_dock_mode" ||
             name == "ui.set_sidebar_layout" ||
             name == "ui.set_panel_widths" ||
             name == "ui.set_camera_expanded" ||
@@ -547,31 +561,15 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure("Missing boolean parameter: visible");
             }
 
-            state_.left_panel_visible = *field->AsBool();
+            const bool was_visible = state_.left_panel_visible;
+            const bool next_visible = *field->AsBool();
+            state_.left_panel_visible = next_visible;
+            if (!next_visible || !was_visible) {
+                state_.displays_panel.mode = PanelDockMode::Dock;
+            }
 
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("left_panel_visible", state_.left_panel_visible);
-            return CommandResult::Success(std::move(payload));
-        }
-    );
-
-    // 控制底部状态条显示或隐藏
-    commands_.RegisterCommand(
-        CommandDescriptor{
-            "ui.set_status_bar_visible",
-            "Show or hide the bottom status bar.",
-            {{"visible", "bool", "Whether the bottom status bar is visible.", true}}
-        },
-        [this](const JsonValue& args) -> CommandResult {
-            const JsonValue* field = args.FindField("visible");
-            if (field == nullptr || !field->AsBool().has_value()) {
-                return CommandResult::Failure("Missing boolean parameter: visible");
-            }
-
-            state_.status_bar_visible = *field->AsBool();
-
-            JsonValue payload = JsonValue::MakeObject();
-            payload.SetField("status_bar_visible", state_.status_bar_visible);
             return CommandResult::Success(std::move(payload));
         }
     );
@@ -589,10 +587,93 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure("Missing boolean parameter: visible");
             }
 
-            state_.debug_panel_visible = *field->AsBool();
+            const bool was_visible = state_.debug_panel_visible;
+            const bool next_visible = *field->AsBool();
+            state_.debug_panel_visible = next_visible;
+            if (!next_visible || !was_visible) {
+                state_.debug_panel.mode = PanelDockMode::Dock;
+            }
 
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("debug_panel_visible", state_.debug_panel_visible);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // 控制右侧 Details 面板显示或隐藏（独立于 Details 渲染器勾选状态）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_details_panel_visible",
+            "Show or hide the dockable Details panel.",
+            {{"visible", "bool", "Whether the Details panel is visible.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("visible");
+            if (field == nullptr || !field->AsBool().has_value()) {
+                return CommandResult::Failure("Missing boolean parameter: visible");
+            }
+
+            const bool was_visible = state_.details_panel_visible;
+            const bool next_visible = *field->AsBool();
+            state_.details_panel_visible = next_visible;
+            if (!next_visible || !was_visible) {
+                state_.details_panel.mode = PanelDockMode::Dock;
+            }
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("details_panel_visible", state_.details_panel_visible);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // 控制右侧 Images 面板显示或隐藏（独立于 Images 渲染器勾选状态）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_images_panel_visible",
+            "Show or hide the dockable Images panel.",
+            {{"visible", "bool", "Whether the Images panel is visible.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("visible");
+            if (field == nullptr || !field->AsBool().has_value()) {
+                return CommandResult::Failure("Missing boolean parameter: visible");
+            }
+
+            const bool was_visible = state_.images_panel_visible;
+            const bool next_visible = *field->AsBool();
+            state_.images_panel_visible = next_visible;
+            if (!next_visible || !was_visible) {
+                state_.images_panel.mode = PanelDockMode::Dock;
+            }
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("images_panel_visible", state_.images_panel_visible);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    // 控制右侧统一 Logs 面板显示或隐藏（独立于 LogView 渲染器勾选状态）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_log_panel_visible",
+            "Show or hide the unified dockable Logs panel.",
+            {{"visible", "bool", "Whether the Logs panel is visible.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("visible");
+            if (field == nullptr || !field->AsBool().has_value()) {
+                return CommandResult::Failure("Missing boolean parameter: visible");
+            }
+
+            const bool was_visible = state_.logs_panel_visible;
+            const bool next_visible = *field->AsBool();
+            state_.logs_panel_visible = next_visible;
+            if (!next_visible || !was_visible) {
+                state_.logs_panel.mode = PanelDockMode::Dock;
+            }
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("logs_panel_visible", state_.logs_panel_visible);
             return CommandResult::Success(std::move(payload));
         }
     );
@@ -698,6 +779,56 @@ void AppController::RegisterBuiltinCommands() {
 
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("language", UiLanguageToString(parsed));
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_ui_font",
+            "Switch non-monospace UI font preset.",
+            {{"font", "string", "Target UI font preset id.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("font");
+            if (field == nullptr || !field->AsString().has_value()) {
+                return CommandResult::Failure("Missing string parameter: font");
+            }
+
+            std::string parsed;
+            if (!TryParseUiFontId(*field->AsString(), parsed)) {
+                return CommandResult::Failure("Invalid ui_font: " + *field->AsString());
+            }
+
+            state_.ui_font = parsed;
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("ui_font", parsed);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_mono_font",
+            "Switch monospace font preset.",
+            {{"font", "string", "Target monospace font preset id.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("font");
+            if (field == nullptr || !field->AsString().has_value()) {
+                return CommandResult::Failure("Missing string parameter: font");
+            }
+
+            std::string parsed;
+            if (!TryParseMonoFontId(*field->AsString(), parsed)) {
+                return CommandResult::Failure("Invalid mono_font: " + *field->AsString());
+            }
+
+            state_.mono_font = parsed;
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("mono_font", parsed);
             return CommandResult::Success(std::move(payload));
         }
     );
@@ -879,22 +1010,13 @@ void AppController::RegisterBuiltinCommands() {
                 state_.details_panel.mode = mode;
             } else if (panel == "images") {
                 state_.images_panel.mode = mode;
+            } else if (panel == "logs") {
+                state_.logs_panel.mode = mode;
             } else if (panel == "debug") {
                 state_.debug_panel.mode = mode;
             } else if (panel.rfind("log:", 0) == 0) {
-                const std::string rid = panel.substr(4);
-                bool found = false;
-                for (auto& r : state_.renderers) {
-                    if (auto* lv = dynamic_cast<LogViewRendererConfig*>(r.get());
-                        lv && lv->id == rid) {
-                        lv->panel_mode = PanelDockModeToString(mode);
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) {
-                    return CommandResult::Failure("Unknown log view renderer id: " + rid);
-                }
+                // 兼容旧版按渲染器 ID 设置日志窗口模式的调用，统一映射至单一 Logs Panel
+                state_.logs_panel.mode = mode;
             } else {
                 return CommandResult::Failure("Unknown panel identifier: " + panel);
             }
@@ -903,62 +1025,6 @@ void AppController::RegisterBuiltinCommands() {
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("panel", panel);
             payload.SetField("mode", PanelDockModeToString(mode));
-            return CommandResult::Success(std::move(payload));
-        }
-    );
-
-    // 设置指定面板独立浮动窗口底部的状态栏显隐（支持固定面板与 log:<renderer_id>）
-    commands_.RegisterCommand(
-        CommandDescriptor{
-            "ui.set_panel_status_bar_visible",
-            "Show or hide the status bar of a floating panel window (displays, selection, details, images, debug, or log:<renderer_id>).",
-            {
-                {"panel", "string", "Panel identifier: displays, selection, details, images, debug, or log:<renderer_id>.", true},
-                {"visible", "bool", "Whether the panel's floating status bar is visible.", true}
-            }
-        },
-        [this](const JsonValue& args) -> CommandResult {
-            const JsonValue* panel_field = args.FindField("panel");
-            const JsonValue* vis_field = args.FindField("visible");
-            if (panel_field == nullptr || !panel_field->AsString().has_value() ||
-                vis_field == nullptr || !vis_field->AsBool().has_value()) {
-                return CommandResult::Failure("Missing required parameters: panel, visible");
-            }
-            const std::string panel = *panel_field->AsString();
-            const bool visible = *vis_field->AsBool();
-
-            if (panel == "displays") {
-                state_.displays_panel.status_bar_visible = visible;
-            } else if (panel == "selection") {
-                state_.selection_panel.status_bar_visible = visible;
-            } else if (panel == "details") {
-                state_.details_panel.status_bar_visible = visible;
-            } else if (panel == "images") {
-                state_.images_panel.status_bar_visible = visible;
-            } else if (panel == "debug") {
-                state_.debug_panel.status_bar_visible = visible;
-            } else if (panel.rfind("log:", 0) == 0) {
-                const std::string rid = panel.substr(4);
-                bool found = false;
-                for (auto& r : state_.renderers) {
-                    if (auto* lv = dynamic_cast<LogViewRendererConfig*>(r.get());
-                        lv && lv->id == rid) {
-                        lv->status_bar_visible = visible;
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) {
-                    return CommandResult::Failure("Unknown log view renderer id: " + rid);
-                }
-            } else {
-                return CommandResult::Failure("Unknown panel identifier: " + panel);
-            }
-
-            ++state_.layout_revision;
-            JsonValue payload = JsonValue::MakeObject();
-            payload.SetField("panel", panel);
-            payload.SetField("visible", visible);
             return CommandResult::Success(std::move(payload));
         }
     );
@@ -1790,8 +1856,7 @@ void AppController::RegisterBuiltinCommands() {
                 {"rainbow_colors", "bool", "Colorize different tags when Tag Filter is All or Tagged (LogView).", false},
                 {"show_tag", "bool", "Show inline capsule tag badge at start of log line (LogView).", false},
                 {"follow", "bool", "Continuously follow current snapshot log slice (LogView).", false},
-                {"panel_mode", "string", "Logs panel window mode: 'dock' or 'float' (LogView).", false},
-                {"status_bar_visible", "bool", "Show status bar in floating Logs panel window (LogView).", false}
+                {"panel_mode", "string", "Logs panel window mode: 'dock' or 'float' (LogView).", false}
             }
         },
         [this](const JsonValue& args) -> CommandResult {
@@ -1815,8 +1880,7 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure(patch_err);
             }
 
-            if (args.FindField("panel_mode") != nullptr ||
-                args.FindField("status_bar_visible") != nullptr) {
+            if (args.FindField("panel_mode") != nullptr) {
                 ++state_.layout_revision;
             }
             return CommandResult::Success((*it)->ToJson());
@@ -1898,8 +1962,12 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure("Missing boolean parameter: visible");
             }
 
+            const bool was_visible = state_.selection_panel_visible;
             const bool next_visible = *field->AsBool();
             state_.selection_panel_visible = next_visible;
+            if (!next_visible || !was_visible) {
+                state_.selection_panel.mode = PanelDockMode::Dock;
+            }
             if (!next_visible && state_.selection.tool_active) {
                 // 关闭 Selection 窗口时，若视口处于选择模式则切回 Play 模式
                 state_.selection.tool_active = false;
@@ -1932,6 +2000,7 @@ void AppController::RegisterBuiltinCommands() {
                 }
                 state_.selection.tool_active = true;
                 if (!state_.selection_panel_visible) {
+                    state_.selection_panel.mode = PanelDockMode::Dock;
                     state_.selection_panel_visible = true;
                 }
             } else {

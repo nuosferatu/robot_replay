@@ -46,6 +46,25 @@ enum class LayoutDensity { Compact, Comfortable };
 // 界面语言枚举（英文 / 简体中文）
 enum class UiLanguage { En, ZhCn };
 
+// 校验并规范化非等宽 UI 字体预设 ID
+inline bool TryParseUiFontId(const std::string& text, std::string& out_id) {
+    if (text == "sarasa_ui_sc" || text == "ibm_plex_sans_sc" ||
+        text == "glow_sans_sc" || text == "noto_sans_sc") {
+        out_id = text;
+        return true;
+    }
+    return false;
+}
+
+// 校验并规范化等宽字体预设 ID
+inline bool TryParseMonoFontId(const std::string& text, std::string& out_id) {
+    if (text == "maple_mono_cn" || text == "sarasa_mono_sc") {
+        out_id = text;
+        return true;
+    }
+    return false;
+}
+
 // 面板停靠/独立窗口模式枚举
 enum class PanelDockMode { Dock, Float };
 
@@ -71,15 +90,13 @@ inline bool TryParsePanelDockMode(const std::string& text, PanelDockMode& out_mo
     return false;
 }
 
-// 单个固定面板的窗口模式与独立状态栏记忆状态
+// 单个固定面板的窗口模式记忆状态
 struct PanelWindowState {
     PanelDockMode mode = PanelDockMode::Dock;
-    bool status_bar_visible = true;
 
     JsonValue ToJson() const {
         JsonValue root = JsonValue::MakeObject();
         root.SetField("mode", PanelDockModeToString(mode));
-        root.SetField("status_bar_visible", status_bar_visible);
         return root;
     }
 
@@ -93,9 +110,6 @@ struct PanelWindowState {
             if (TryParsePanelDockMode(*v->AsString(), parsed)) {
                 st.mode = parsed;
             }
-        }
-        if (const auto* v = obj.FindField("status_bar_visible"); v && v->AsBool()) {
-            st.status_bar_visible = *v->AsBool();
         }
         return st;
     }
@@ -357,6 +371,8 @@ struct AppState {
     LayoutDensity layout_density = LayoutDensity::Compact;
     UiLanguage language = UiLanguage::En;
     AsyncLoadMode async_load_mode = AsyncLoadMode::FullSpeed;
+    std::string ui_font = "sarasa_ui_sc";
+    std::string mono_font = "maple_mono_cn";
     std::string active_workspace = "default";
     std::vector<std::string> available_workspaces = {"default"};
     std::vector<std::string> recent_log_directories;
@@ -374,9 +390,11 @@ struct AppState {
     bool left_panel_visible = true;
     int left_panel_width = DEFAULT_LEFT_PANEL_WIDTH;
     int right_panel_width = DEFAULT_RIGHT_PANEL_WIDTH;
-    bool status_bar_visible = true;
     bool debug_panel_visible = false;
     bool selection_panel_visible = false;
+    bool details_panel_visible = false;
+    bool images_panel_visible = false;
+    bool logs_panel_visible = false;
     bool tracks_window_open = false;
     std::string tracks_group_by = "renderer";
     int64_t details_decay_ms = RendererConfig::DEFAULT_DECAY_MS;
@@ -385,6 +403,7 @@ struct AppState {
     PanelWindowState selection_panel;
     PanelWindowState details_panel;
     PanelWindowState images_panel;
+    PanelWindowState logs_panel;
     PanelWindowState debug_panel;
     SidebarLayoutState left_sidebar;
     SidebarLayoutState right_sidebar;
@@ -408,6 +427,8 @@ struct AppState {
         root.SetField("layout_density", LayoutDensityToString(layout_density));
         root.SetField("language", UiLanguageToString(language));
         root.SetField("async_load_mode", AsyncLoadModeToString(async_load_mode));
+        root.SetField("ui_font", ui_font);
+        root.SetField("mono_font", mono_font);
         root.SetField("active_workspace", active_workspace);
 
         JsonValue ws_arr = JsonValue::MakeArray();
@@ -430,9 +451,11 @@ struct AppState {
         root.SetField("left_panel_visible", left_panel_visible);
         root.SetField("left_panel_width", left_panel_width);
         root.SetField("right_panel_width", right_panel_width);
-        root.SetField("status_bar_visible", status_bar_visible);
         root.SetField("debug_panel_visible", debug_panel_visible);
         root.SetField("selection_panel_visible", selection_panel_visible);
+        root.SetField("details_panel_visible", details_panel_visible);
+        root.SetField("images_panel_visible", images_panel_visible);
+        root.SetField("logs_panel_visible", logs_panel_visible);
         root.SetField("confirm_unsaved_workspace", confirm_unsaved_workspace);
         root.SetField("settings_window_open", settings_window_open);
         root.SetField("config_window_open", config_window_open);
@@ -447,6 +470,7 @@ struct AppState {
         panels_obj.SetField("selection", selection_panel.ToJson());
         panels_obj.SetField("details", details_panel.ToJson());
         panels_obj.SetField("images", images_panel.ToJson());
+        panels_obj.SetField("logs", logs_panel.ToJson());
         panels_obj.SetField("debug", debug_panel.ToJson());
         root.SetField("panels", std::move(panels_obj));
 

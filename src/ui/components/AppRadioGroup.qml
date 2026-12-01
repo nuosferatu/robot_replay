@@ -30,10 +30,8 @@ Item {
     property int verticalAutoWidth: 54
 
     readonly property int pad: showFrame ? framePadding : 0
-    // 单行横向模式内缩按钮高度以保证整个 Radio 组总高严格等于 Theme.controlHeight，与输入框/下拉框齐平
-    readonly property int itemHeight: (!wrap && orientation === "horizontal")
-                                          ? Math.max(18, Theme.controlHeight - pad * 2)
-                                          : Theme.controlHeight
+    // 统一所有排布方向（横向 / 纵向 / 自动换行）的内部按钮高度，并保证单行横向排布时外轮廓总高与折叠态 Camera/渲染器卡片高度（cardHeaderHeight + 2）严格一致
+    readonly property int itemHeight: Math.max(18, Theme.cardHeaderHeight + 2 - framePadding * 2)
 
     implicitWidth: (root.wrap ? flowContainer.implicitWidth : gridContainer.implicitWidth) + pad * 2
     implicitHeight: (root.wrap ? flowContainer.implicitHeight : gridContainer.implicitHeight) + pad * 2

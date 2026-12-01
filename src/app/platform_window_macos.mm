@@ -9,8 +9,7 @@
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
-#include <QRect>
-#include <QScreen>
+#include <QVariantMap>
 #include <QWindow>
 
 #include "app/app_icon_renderer.h"
@@ -19,8 +18,186 @@ namespace robot_replay {
 
 namespace {
 
-std::unordered_map<QWindow*, WindowTitlebarMenuConfig> g_titlebar_menu_entries;
-std::unordered_map<QWindow*, QRect> g_maximized_normal_geometries;
+QVariantList g_native_menu_model;
+std::function<void(const QString&)> g_on_menu_item_triggered;
+std::function<void()> g_on_menu_about_to_open;
+NSMenu* g_main_menu = nil;
+bool g_menu_observers_registered = false;
+
+NSString* ToNSString(const QString& text) {
+    const QByteArray utf8 = text.toUtf8();
+    NSString* str = [NSString stringWithUTF8String:utf8.constData()];
+    return (str != nil) ? str : @"";
+}
+
+bool FindEnabledMenuItemInList(const QVariantList& items, const QString& item_id) {
+    for (const QVariant& iv : items) {
+        const QVariantMap item = iv.toMap();
+        const QString type = item.value(QStringLiteral("type")).toString();
+        if (type == QStringLiteral("separator") || type == QStringLiteral("section")) {
+            continue;
+        }
+        const bool enabled = !item.contains(QStringLiteral("enabled")) ||
+                             item.value(QStringLiteral("enabled")).toBool();
+        if (item.value(QStringLiteral("id")).toString() == item_id) {
+            return enabled;
+        }
+        const QVariantList sub = item.value(QStringLiteral("submenu")).toList();
+        if (!sub.isEmpty() && enabled && FindEnabledMenuItemInList(sub, item_id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IsNativeMenuItemEnabled(const QVariantList& menus, const QString& item_id) {
+    for (const QVariant& mv : menus) {
+        const QVariantMap menu = mv.toMap();
+        if (FindEnabledMenuItemInList(menu.value(QStringLiteral("items")).toList(), item_id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+}  // namespace robot_replay
+
+@interface RobotReplayMenuBridge : NSObject <NSMenuDelegate>
+- (void)handleMenuItemAction:(NSMenuItem*)sender;
+- (void)ensureMainMenuAttached:(NSNotification*)notification;
+@end
+
+@implementation RobotReplayMenuBridge
+
+- (void)handleMenuItemAction:(NSMenuItem*)sender {
+    if (sender == nil) {
+        return;
+    }
+    id represented = [sender representedObject];
+    if (![represented isKindOfClass:[NSString class]]) {
+        return;
+    }
+    const QString item_id = QString::fromUtf8([(NSString*)represented UTF8String]);
+    if (!item_id.isEmpty() && robot_replay::g_on_menu_item_triggered) {
+        auto cb = robot_replay::g_on_menu_item_triggered;
+        cb(item_id);
+    }
+}
+
+- (void)menuWillOpen:(NSMenu*)menu {
+    (void)menu;
+    if (robot_replay::g_on_menu_about_to_open) {
+        auto cb = robot_replay::g_on_menu_about_to_open;
+        cb();
+    }
+}
+
+- (void)ensureMainMenuAttached:(NSNotification*)notification {
+    (void)notification;
+    if (NSApp != nil && robot_replay::g_main_menu != nil && NSApp.mainMenu != robot_replay::g_main_menu) {
+        [NSApp setMainMenu:robot_replay::g_main_menu];
+    }
+}
+
+@end
+
+namespace robot_replay {
+
+namespace {
+
+RobotReplayMenuBridge* g_menu_bridge = nil;
+
+NSMenu* BuildNativeNSMenu(const QString& title,
+                          const QVariantList& items,
+                          RobotReplayMenuBridge* bridge) {
+    NSMenu* menu = [[NSMenu alloc] initWithTitle:ToNSString(title)];
+    [menu setAutoenablesItems:NO];
+    [menu setDelegate:bridge];
+
+    for (const QVariant& iv : items) {
+        const QVariantMap entry = iv.toMap();
+        const QString type = entry.value(QStringLiteral("type")).toString();
+        if (type == QStringLiteral("separator")) {
+            [menu addItem:[NSMenuItem separatorItem]];
+            continue;
+        }
+
+        const QString label = entry.value(QStringLiteral("label")).toString();
+        if (type == QStringLiteral("section")) {
+            NSMenuItem* section_item = nil;
+#if defined(__MAC_14_0) && __MAC_OS_X_VERSION_MAX_ALLOWED >= __MAC_14_0
+            if (@available(macOS 14.0, *)) {
+                section_item = [NSMenuItem sectionHeaderWithTitle:ToNSString(label)];
+            }
+#endif
+            if (section_item != nil) {
+                [menu addItem:section_item];
+            } else {
+                NSMenuItem* fallback = [[NSMenuItem alloc] initWithTitle:ToNSString(label)
+                                                                  action:nil
+                                                           keyEquivalent:@""];
+                [fallback setEnabled:NO];
+                [menu addItem:fallback];
+#if !__has_feature(objc_arc)
+                [fallback release];
+#endif
+            }
+            continue;
+        }
+
+        const QString item_id = entry.value(QStringLiteral("id")).toString();
+        const bool enabled = !entry.contains(QStringLiteral("enabled")) ||
+                             entry.value(QStringLiteral("enabled")).toBool();
+        const bool checked = entry.value(QStringLiteral("checked")).toBool();
+        const QVariantList sub_items = entry.value(QStringLiteral("submenu")).toList();
+
+        NSString* key_eq = @"";
+        NSEventModifierFlags mod_mask = 0;
+        if (item_id == QStringLiteral("app_preferences")) {
+            key_eq = @",";
+            mod_mask = NSEventModifierFlagCommand;
+        } else if (item_id == QStringLiteral("app_quit")) {
+            key_eq = @"q";
+            mod_mask = NSEventModifierFlagCommand;
+        } else if (item_id == QStringLiteral("file_open_log_dir")) {
+            key_eq = @"o";
+            mod_mask = NSEventModifierFlagCommand;
+        } else if (item_id == QStringLiteral("file_save_layout")) {
+            key_eq = @"s";
+            mod_mask = NSEventModifierFlagCommand;
+        }
+
+        NSMenuItem* item = [[NSMenuItem alloc] initWithTitle:ToNSString(label)
+                                                      action:@selector(handleMenuItemAction:)
+                                               keyEquivalent:key_eq];
+        if (mod_mask != 0) {
+            [item setKeyEquivalentModifierMask:mod_mask];
+        }
+        [item setTarget:bridge];
+        [item setRepresentedObject:ToNSString(item_id)];
+        [item setEnabled:enabled ? YES : NO];
+        [item setState:checked ? NSControlStateValueOn : NSControlStateValueOff];
+
+        if (!sub_items.isEmpty()) {
+            [item setAction:nil];
+            [item setTarget:nil];
+            NSMenu* sub_menu = BuildNativeNSMenu(label, sub_items, bridge);
+            [item setSubmenu:sub_menu];
+#if !__has_feature(objc_arc)
+            [sub_menu release];
+#endif
+        }
+
+        [menu addItem:item];
+#if !__has_feature(objc_arc)
+        [item release];
+#endif
+    }
+
+    return menu;
+}
 
 NSWindow* ResolveNSWindow(QWindow* window) {
     if (window == nullptr) {
@@ -35,7 +212,6 @@ NSWindow* ResolveNSWindow(QWindow* window) {
 const PlatformCapabilities& GetPlatformCapabilities() {
     static constexpr PlatformCapabilities kCaps{
         /*needs_post_theme_window_repaint=*/true,
-        /*supports_native_titlebar_dock_menu=*/true,
         /*supports_dynamic_icon_style=*/true,
         /*supports_native_titlebar_theme=*/true,
     };
@@ -54,115 +230,6 @@ void ConfigurePlatformEnglishLocale() {
 #if !__has_feature(objc_arc)
     [args release];
 #endif
-}
-
-void ConfigureNativeWindow(QWindow* window, bool only_close_button) {
-    NSWindow* ns_window = ResolveNSWindow(window);
-    if (ns_window == nil) {
-        return;
-    }
-
-    // 全平台已切为无边框自绘 QML 标题栏：保持清晰窗口阴影、禁止整窗背景误拖，并允许非模态/可最小化无边框窗正常收入 Dock
-    [ns_window setHasShadow:YES];
-    [ns_window setMovableByWindowBackground:NO];
-    if (!only_close_button) {
-        ns_window.styleMask |= NSWindowStyleMaskMiniaturizable;
-    }
-}
-
-void RegisterWindowTitlebarMenu(QWindow* window, WindowTitlebarMenuConfig config) {
-    if (window == nullptr) {
-        return;
-    }
-    g_titlebar_menu_entries[window] = std::move(config);
-}
-
-void UnregisterWindowTitlebarMenu(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    g_titlebar_menu_entries.erase(window);
-}
-
-void ClearWindowTitlebarMenus() {
-    g_titlebar_menu_entries.clear();
-}
-
-QStringList GetWindowTitlebarMenuItems(QWindow* window) {
-    if (window == nullptr) {
-        return {};
-    }
-    const auto it = g_titlebar_menu_entries.find(window);
-    if (it == g_titlebar_menu_entries.end()) {
-        return {};
-    }
-    QStringList items;
-    if (it->second.has_dock) {
-        items.push_back(QStringLiteral("Dock Window"));
-        items.push_back(QStringLiteral("---"));
-    }
-    if (!it->second.status_bar_label.isEmpty()) {
-        items.push_back(it->second.status_bar_label);
-        items.push_back(QStringLiteral("---"));
-    }
-    items.push_back(QStringLiteral("Minimize"));
-    items.push_back(QStringLiteral("Maximize"));
-    items.push_back(QStringLiteral("Close"));
-    return items;
-}
-
-bool IsWindowTitlebarStatusBarChecked(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    const auto it = g_titlebar_menu_entries.find(window);
-    if (it == g_titlebar_menu_entries.end() || !it->second.is_status_bar_checked) {
-        return false;
-    }
-    return it->second.is_status_bar_checked();
-}
-
-bool TriggerWindowTitlebarDockAction(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    const auto it = g_titlebar_menu_entries.find(window);
-    if (it == g_titlebar_menu_entries.end() || !it->second.has_dock || !it->second.on_dock_window) {
-        return false;
-    }
-    auto cb = it->second.on_dock_window;
-    cb();
-    return true;
-}
-
-bool TriggerWindowTitlebarStatusBarToggle(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    const auto it = g_titlebar_menu_entries.find(window);
-    if (it == g_titlebar_menu_entries.end() || !it->second.on_toggle_status_bar) {
-        return false;
-    }
-    auto cb = it->second.on_toggle_status_bar;
-    cb();
-    return true;
-}
-
-bool TriggerWindowTitlebarCloseAction(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    const auto it = g_titlebar_menu_entries.find(window);
-    if (it == g_titlebar_menu_entries.end()) {
-        return false;
-    }
-    if (it->second.on_close_window) {
-        auto cb = it->second.on_close_window;
-        cb();
-        return true;
-    }
-    window->close();
-    return true;
 }
 
 void BringAllWindowsToFront(QWindow* main_window) {
@@ -216,91 +283,6 @@ void ActivateNativeWindow(QWindow* window) {
     [ns_win makeKeyAndOrderFront:nil];
 }
 
-void MinimizeNativeWindow(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    NSWindow* ns_win = ResolveNSWindow(window);
-    if (ns_win != nil) {
-        if ((ns_win.styleMask & NSWindowStyleMaskMiniaturizable) == 0) {
-            ns_win.styleMask |= NSWindowStyleMaskMiniaturizable;
-        }
-        [ns_win miniaturize:nil];
-        return;
-    }
-    window->showMinimized();
-}
-
-bool IsNativeWindowMaximized(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    return g_maximized_normal_geometries.find(window) != g_maximized_normal_geometries.end() ||
-           window->visibility() == QWindow::Maximized;
-}
-
-void RestoreNativeWindow(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    const auto it = g_maximized_normal_geometries.find(window);
-    if (it != g_maximized_normal_geometries.end()) {
-        const QRect saved = it->second;
-        g_maximized_normal_geometries.erase(it);
-        if (window->visibility() == QWindow::Maximized) {
-            window->showNormal();
-        }
-        if (saved.isValid()) {
-            window->setGeometry(saved);
-        }
-        return;
-    }
-    if (window->visibility() == QWindow::Maximized || window->visibility() == QWindow::Minimized) {
-        window->showNormal();
-    }
-}
-
-void ToggleZoomNativeWindow(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    if (IsNativeWindowMaximized(window)) {
-        RestoreNativeWindow(window);
-        return;
-    }
-
-    // macOS 无边框 NSWindow（NSWindowStyleMaskBorderless）不支持原生 zoom:，
-    // 直接保存常规几何尺寸并展开至当前屏幕可用桌面区（自动避开顶部菜单栏与 Dock）
-    QScreen* screen = window->screen();
-    if (screen == nullptr && qGuiApp != nullptr) {
-        screen = qGuiApp->primaryScreen();
-    }
-    if (screen == nullptr) {
-        window->showMaximized();
-        return;
-    }
-
-    const QRect normal_rect = window->geometry();
-    g_maximized_normal_geometries[window] = normal_rect;
-    QObject::connect(window, &QObject::destroyed, window, [window]() {
-        g_maximized_normal_geometries.erase(window);
-    });
-
-    const QRect avail = screen->availableGeometry();
-    window->setGeometry(avail);
-}
-
-void ToggleFullScreenNativeWindow(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    if (window->visibility() == QWindow::FullScreen) {
-        window->showNormal();
-    } else {
-        window->showFullScreen();
-    }
-}
-
 void ApplyApplicationIconStyle(const QString& icon_resource_path, bool rounded_rect) {
     const QImage styled = RenderStyledIconImage(icon_resource_path, rounded_rect);
     if (styled.isNull()) {
@@ -342,6 +324,122 @@ void ApplyPlatformThemeMode(ThemeMode mode) {
             [win displayIfNeeded];
         }
     }
+}
+
+void SyncNativeMenuBar(const QVariantList& menus,
+                       std::function<void(const QString&)> on_item_triggered,
+                       std::function<void()> on_about_to_open) {
+    g_on_menu_item_triggered = std::move(on_item_triggered);
+    g_on_menu_about_to_open = std::move(on_about_to_open);
+
+    if (g_native_menu_model == menus && g_main_menu != nil) {
+        if (NSApp != nil && NSApp.mainMenu != g_main_menu) {
+            [NSApp setMainMenu:g_main_menu];
+        }
+        return;
+    }
+    g_native_menu_model = menus;
+
+    if (g_menu_bridge == nil) {
+        g_menu_bridge = [[RobotReplayMenuBridge alloc] init];
+    }
+
+    if (!g_menu_observers_registered) {
+        g_menu_observers_registered = true;
+        NSWindow.allowsAutomaticWindowTabbing = NO;
+        NSNotificationCenter* center = [NSNotificationCenter defaultCenter];
+        [center addObserver:g_menu_bridge
+                   selector:@selector(ensureMainMenuAttached:)
+                       name:NSApplicationDidFinishLaunchingNotification
+                     object:nil];
+        [center addObserver:g_menu_bridge
+                   selector:@selector(ensureMainMenuAttached:)
+                       name:NSApplicationDidBecomeActiveNotification
+                     object:nil];
+        [center addObserver:g_menu_bridge
+                   selector:@selector(ensureMainMenuAttached:)
+                       name:NSWindowDidBecomeKeyNotification
+                     object:nil];
+    }
+
+    NSMenu* new_main_menu = [[NSMenu alloc] initWithTitle:@"MainMenu"];
+    [new_main_menu setAutoenablesItems:NO];
+
+    for (const QVariant& mv : menus) {
+        const QVariantMap menu_map = mv.toMap();
+        const QString menu_id = menu_map.value(QStringLiteral("id")).toString();
+        QString title = menu_map.value(QStringLiteral("title")).toString();
+        if (title.isEmpty() && menu_id == QStringLiteral("app")) {
+            title = QStringLiteral("Robot Replay");
+        }
+        const QVariantList items = menu_map.value(QStringLiteral("items")).toList();
+
+        NSMenuItem* top_item = [[NSMenuItem alloc] initWithTitle:ToNSString(title)
+                                                          action:nil
+                                                   keyEquivalent:@""];
+        NSMenu* sub_menu = BuildNativeNSMenu(title, items, g_menu_bridge);
+        [top_item setSubmenu:sub_menu];
+        [new_main_menu addItem:top_item];
+#if !__has_feature(objc_arc)
+        [sub_menu release];
+        [top_item release];
+#endif
+    }
+
+    NSMenu* old_menu = g_main_menu;
+    g_main_menu = new_main_menu;
+    if (NSApp != nil) {
+        [NSApp setMainMenu:g_main_menu];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (NSApp != nil && g_main_menu != nil && NSApp.mainMenu != g_main_menu) {
+                [NSApp setMainMenu:g_main_menu];
+            }
+        });
+    }
+#if !__has_feature(objc_arc)
+    if (old_menu != nil) {
+        [old_menu release];
+    }
+#else
+    (void)old_menu;
+#endif
+}
+
+void ClearNativeMenuBar() {
+    g_native_menu_model.clear();
+    g_on_menu_item_triggered = nullptr;
+    g_on_menu_about_to_open = nullptr;
+
+    if (g_menu_observers_registered && g_menu_bridge != nil) {
+        [[NSNotificationCenter defaultCenter] removeObserver:g_menu_bridge];
+        g_menu_observers_registered = false;
+    }
+#if !__has_feature(objc_arc)
+    if (g_main_menu != nil) {
+        [g_main_menu release];
+    }
+    if (g_menu_bridge != nil) {
+        [g_menu_bridge release];
+    }
+#endif
+    g_main_menu = nil;
+    g_menu_bridge = nil;
+}
+
+QVariantList GetNativeMenuBarModel() {
+    return g_native_menu_model;
+}
+
+bool TriggerNativeMenuItem(const QString& item_id) {
+    if (item_id.isEmpty() || !g_on_menu_item_triggered) {
+        return false;
+    }
+    if (!IsNativeMenuItemEnabled(g_native_menu_model, item_id)) {
+        return false;
+    }
+    auto cb = g_on_menu_item_triggered;
+    cb(item_id);
+    return true;
 }
 
 }  // namespace robot_replay

@@ -2,21 +2,14 @@ import QtQuick
 import RobotReplay
 import RobotReplay.App 1.0
 
-// 可多实例化的统一日志视图面板（支持任意多个 LogView 渲染器独立停靠等分或弹出为独立窗口）：
-// - 每个实例绑定独立 C++ 虚拟列表模型（LogListModel），尾插增量追加不打断滚动位置，支持最小滚动高亮跟踪、过滤标签与独立窗口状态栏；
-// - 独立窗口标题遵循 "Logs - <LogView名称>"，内部第一行最右侧固定对齐 inside 回归停靠按钮。
+// 统一单一 Logs Panel 日志视图面板（所有已勾选的 LogView 渲染器在同一窗口内通过下拉列表切换）：
+// - 标题栏下方第一行放置 LogView 下拉选择器，列出当前勾选了 checkbox 的全部 LogView 渲染器名称；
+// - 下拉列表为空时隐藏日志工具栏与列表，显示空态提示；
+// - 仅当窗口打开且存在当前选中的 LogView 时才绑定其虚拟列表模型进行渲染，其余 LogView 与关闭态仅后台刷新数据、不渲染。
 Item {
     id: root
 
-    property string rendererId: ""
-    property string rendererName: "Logs"
-    property bool panelEnabled: false
-    property string tagFilter: "All"
-    property var availableTags: ["All", "Tagged"]
-    property bool rainbowColors: true
-    property bool showTag: true
-    property bool follow: true
-    property bool isPrimaryLogPanel: false
+    property bool panelVisible: false
     property bool showTopDivider: false
     property bool uiDebugActive: false
     property bool uiDebugShowLabels: true
@@ -24,20 +17,58 @@ Item {
     property var popupController: null
 
     property alias detached: panel.detached
-    property alias statusBarVisible: panel.statusBarVisible
     readonly property bool isDockedVisible: panel.isDockedVisible
     readonly property alias detachedWindowItem: panel.detachedWindowItem
     readonly property alias panelItem: panel
+    readonly property alias selectorDropdownItem: logViewSelectorDrop
     readonly property alias toolbarItem: logToolbar
     readonly property alias tagFilterDropItem: logTagFilterDrop
     readonly property alias locateButtonItem: logLocateBtn
     readonly property alias listViewItem: logListView
     readonly property string windowTitle: panel.windowTitle
 
+    signal closeRequested()
+    signal detachRequested()
     signal docked()
 
-    // 独立 C++ 虚拟日志列表模型（直接按行号零拷贝读取 TimelineStore，切换焦点/弹出/缩放均不丢失滚动位置）
-    readonly property var logModel: root.rendererId.length > 0 ? AppViewModel.logModelFor(root.rendererId) : null
+    readonly property var enabledLogViews: {
+        const src = AppViewModel.logViewsModel || []
+        let out = []
+        for (let i = 0; i < src.length; ++i) {
+            const entry = src[i]
+            if (entry && entry.enabled) {
+                out.push(entry)
+            }
+        }
+        return out
+    }
+
+    readonly property string rendererId: AppViewModel.activeLogViewId || ""
+    readonly property var activeLogEntry: {
+        const list = enabledLogViews
+        if (!list || list.length === 0) {
+            return null
+        }
+        for (let i = 0; i < list.length; ++i) {
+            if (list[i].rendererId === rendererId) {
+                return list[i]
+            }
+        }
+        return list[0]
+    }
+    readonly property bool hasActiveLogView: activeLogEntry !== null
+    readonly property string activeRendererId: activeLogEntry ? String(activeLogEntry.rendererId || "") : ""
+    readonly property string rendererName: activeLogEntry ? String(activeLogEntry.name || "") : ""
+    readonly property string tagFilter: activeLogEntry ? String(activeLogEntry.tagFilter || "All") : "All"
+    readonly property var availableTags: activeLogEntry ? (activeLogEntry.availableTags || ["All", "Tagged"]) : ["All", "Tagged"]
+    readonly property bool rainbowColors: activeLogEntry ? Boolean(activeLogEntry.rainbowColors) : true
+    readonly property bool showTag: activeLogEntry ? Boolean(activeLogEntry.showTag) : true
+    readonly property bool follow: activeLogEntry ? Boolean(activeLogEntry.follow) : true
+
+    // 仅当 Logs Panel 打开且存在当前选中的 LogView 时才绑定 C++ 虚拟列表模型，避免未打开或未切换到的视图触发 UI 渲染
+    readonly property var logModel: (root.panelVisible && root.hasActiveLogView && root.activeRendererId.length > 0)
+                                        ? AppViewModel.logModelFor(root.activeRendererId)
+                                        : null
     readonly property int activeLogFirstIndex: logModel ? logModel.activeFirstIndex : -1
     readonly property int activeLogLastIndex: logModel ? logModel.activeLastIndex : -1
     readonly property int prevActiveLogFirstIndex: logModel ? logModel.prevActiveFirstIndex : -1
@@ -85,7 +116,7 @@ Item {
     // 最小滚动重新定位当前高亮日志行（Keep-in-View）：
     // 在停靠态与带底部 3 行状态栏的独立窗口态下均按真实可视区高度精确贴紧顶边或底边，避免遮挡
     function repositionActiveLog() {
-        if (!root.panelEnabled || !root.logModel ||
+        if (!root.panelVisible || !root.hasActiveLogView || !root.logModel ||
             root.logModel.count === 0 || activeLogFirstIndex < 0 || activeLogLastIndex < 0 ||
             logListView.height <= 0) {
             return
@@ -145,8 +176,8 @@ Item {
     }
 
     function locateActiveLog() {
-        if (!root.panelEnabled || !root.logModel || root.logModel.count === 0 ||
-            logListView.height <= 0) {
+        if (!root.panelVisible || !root.hasActiveLogView || !root.logModel ||
+            root.logModel.count === 0 || logListView.height <= 0) {
             return
         }
 
@@ -171,9 +202,6 @@ Item {
         }
         logListView.positionViewAtIndex(firstIdx, ListView.Center)
 
-        // positionViewAtIndex 在首次实例化变高多行代理时会基于估算平均行高计算 contentY，
-        // 后续 forceLayout 展开真实行高后会导致 contentY 滞后数像素；
-        // 按实测 item.y / item.height 与 originY / contentHeight 迭代收口至精确对齐。
         for (let pass = 0; pass < 6; ++pass) {
             logListView.forceLayout()
 
@@ -214,7 +242,7 @@ Item {
         target: root.logModel
         ignoreUnknownSignals: true
         function onSynced(modelWasReset, activeChanged) {
-            if (!root.panelEnabled || !root.follow) {
+            if (!root.panelVisible || !root.hasActiveLogView || !root.follow) {
                 return
             }
             if (activeChanged || modelWasReset) {
@@ -227,12 +255,17 @@ Item {
     }
 
     Component.onCompleted: {
-        if (root.panelEnabled && root.follow) {
+        if (root.panelVisible && root.hasActiveLogView && root.follow) {
             Qt.callLater(root.applyLogFollowScroll)
         }
     }
-    onPanelEnabledChanged: {
-        if (panelEnabled && follow) {
+    onPanelVisibleChanged: {
+        if (panelVisible && hasActiveLogView && follow) {
+            Qt.callLater(root.applyLogFollowScroll)
+        }
+    }
+    onActiveRendererIdChanged: {
+        if (panelVisible && hasActiveLogView && follow) {
             Qt.callLater(root.applyLogFollowScroll)
         }
     }
@@ -260,90 +293,125 @@ Item {
 
     AppPanel {
         id: panel
-        objectName: root.isPrimaryLogPanel ? "logPanel" : ("logPanel_" + root.rendererId)
-        panelVisible: root.panelEnabled
+        objectName: "logPanel"
+        panelVisible: root.panelVisible
         anchors.top: parent.top
         anchors.topMargin: (root.showTopDivider && root.isDockedVisible) ? 1 : 0
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        title: I18n.tr("panel.logs_prefix") + root.rendererName
-        windowTitle: I18n.tr("panel.logs_prefix") + root.rendererName
+        title: I18n.tr("panel.logs")
+        windowTitle: I18n.tr("panel.logs")
         detachedDefaultWidth: root.defaultDetachedWidth
         detachedDefaultHeight: 520
         uiDebugActive: root.uiDebugActive
         uiDebugShowLabels: root.uiDebugShowLabels
-        onHeaderContextMenuRequested: function(anchorItem, localX, localY) {
-            if (!root.popupController) {
-                return
-            }
-            root.popupController.openContextMenu(
-                "panel_header_log_" + root.rendererId,
-                anchorItem,
-                localX,
-                localY,
-                [
-                    { id: "float", label: I18n.tr("common.float_window") },
-                    { type: "separator" },
-                    { id: "close", label: I18n.tr("common.close") }
-                ],
-                function(actionId) {
-                    if (actionId === "float") {
-                        panel.floatToWindow()
-                    } else if (actionId === "close") {
-                        panel.closeRequested()
-                    }
-                },
-                140
-            )
-        }
+        statusBarDefaultHint: I18n.tr("logs.default_hint")
         onDetachRequested: {
             if (root.popupController) {
                 root.popupController.closePopup()
             }
+            root.detachRequested()
         }
         onDetachedChanged: {
-            if (root.follow) {
+            if (root.panelVisible && root.hasActiveLogView && root.follow) {
                 Qt.callLater(root.applyLogFollowScroll)
             }
         }
         onDocked: root.docked()
-        onStatusBarVisibleChanged: {
-            if (root.follow) {
-                Qt.callLater(root.applyLogFollowScroll)
-            }
-        }
-        onCloseRequested: AppViewModel.setRendererEnabled(root.rendererId, false)
+        onCloseRequested: root.closeRequested()
 
-        // 首行就近工具栏（自适应折行）
-        Flow {
-            id: logToolbar
-            objectName: "logToolbar"
+        // 标题栏下方第一行：仅放置用于切换已勾选 LogView 渲染器的下拉列表
+        Item {
+            id: logViewSelectorBar
+            objectName: "logViewSelectorBar"
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.topMargin: Theme.spacingXs
             anchors.leftMargin: Theme.spacingXs
             anchors.rightMargin: Theme.spacingXs
-            spacing: 3
+            height: Theme.controlHeight
+
+            AppDropdown {
+                id: logViewSelectorDrop
+                objectName: "logViewSelectorDropdown"
+                anchors.fill: parent
+                enabledState: root.enabledLogViews.length > 0
+                currentValue: root.hasActiveLogView ? root.activeRendererId : ""
+                displayTextOverride: root.hasActiveLogView ? root.rendererName : I18n.tr("common.none")
+                externalPopup: true
+                expanded: root.popupController
+                              ? root.popupController.isPopupActive("logs_view_selector")
+                              : false
+                onToggleRequested: {
+                    if (!root.popupController || root.enabledLogViews.length === 0) {
+                        return
+                    }
+                    let items = []
+                    const list = root.enabledLogViews
+                    for (let i = 0; i < list.length; ++i) {
+                        const entry = list[i]
+                        items.push({
+                            id: entry.rendererId,
+                            label: entry.name,
+                            checked: entry.rendererId === root.activeRendererId
+                        })
+                    }
+                    root.popupController.openPopup(
+                        "logs_view_selector",
+                        logViewSelectorDrop,
+                        items,
+                        function(val) {
+                            AppViewModel.setActiveLogViewId(val)
+                        },
+                        false,
+                        Math.max(120, logViewSelectorDrop.width)
+                    )
+                }
+            }
+        }
+
+        Rectangle {
+            id: logSelectorDivider
+            anchors.top: logViewSelectorBar.bottom
+            anchors.topMargin: Theme.spacingXs
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: 1
+            color: Theme.borderSubtle
+        }
+
+        // 就近工具栏（自适应折行，仅在存在选中 LogView 时显示）
+        Flow {
+            id: logToolbar
+            objectName: "logToolbar"
+            visible: root.hasActiveLogView
+            anchors.top: logSelectorDivider.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.topMargin: Theme.spacingXs
+            anchors.leftMargin: Theme.spacingXs
+            anchors.rightMargin: Theme.spacingXs
+            spacing: Theme.isComfortable ? Theme.spacingSm : 4
 
             AppDropdown {
                 id: logTagFilterDrop
                 objectName: "logTagFilterDropdown"
-                implicitWidth: 74
+                implicitWidth: Theme.isComfortable ? 92 : 74
                 currentValue: root.tagFilter
                 displayTextOverride: I18n.logTagFilterLabel(root.tagFilter)
                 tooltipText: TooltipBus.text("logs.tag_filter_dropdown")
                 statusHint: TooltipBus.text("logs.tag_filter_dropdown")
                 externalPopup: true
                 expanded: root.popupController
-                              ? root.popupController.isPopupActive("logs_tag_" + root.rendererId)
+                              ? root.popupController.isPopupActive("logs_tag_" + root.activeRendererId)
                               : false
                 onToggleRequested: {
-                    if (!root.popupController || root.rendererId.length === 0) {
+                    if (!root.popupController || root.activeRendererId.length === 0) {
                         return
                     }
-                    const rid = root.rendererId
+                    const rid = root.activeRendererId
                     let tagItems = []
                     const srcTags = root.availableTags || []
                     for (let i = 0; i < srcTags.length; ++i) {
@@ -383,45 +451,49 @@ Item {
             AppToggle {
                 id: logFollowToggle
                 objectName: "logFollowToggle"
-                implicitWidth: 66
                 label: I18n.tr("logs.follow")
                 checked: root.follow
                 tooltipText: TooltipBus.text("logs.follow_toggle")
                 statusHint: TooltipBus.text("status.log_follow_toggle")
                 onToggled: function(nextVal) {
-                    AppViewModel.setRendererFollow(root.rendererId, nextVal)
+                    if (root.activeRendererId.length > 0) {
+                        AppViewModel.setRendererFollow(root.activeRendererId, nextVal)
+                    }
                 }
             }
 
             AppToggle {
                 id: logShowTagToggle
                 objectName: "logShowTagToggle"
-                implicitWidth: 82
                 label: I18n.tr("logs.show_tag")
                 checked: root.showTag
                 tooltipText: TooltipBus.text("logs.show_tag_toggle")
                 statusHint: TooltipBus.text("logs.show_tag_toggle")
                 onToggled: function(nextVal) {
-                    AppViewModel.setRendererShowTag(root.rendererId, nextVal)
+                    if (root.activeRendererId.length > 0) {
+                        AppViewModel.setRendererShowTag(root.activeRendererId, nextVal)
+                    }
                 }
             }
 
             AppToggle {
                 id: logRainbowColorsToggle
                 objectName: "logRainbowColorsToggle"
-                implicitWidth: 78
                 label: I18n.tr("logs.rainbow")
                 checked: root.rainbowColors
                 tooltipText: TooltipBus.text("logs.rainbow_toggle")
                 statusHint: TooltipBus.text("logs.rainbow_toggle")
                 onToggled: function(nextVal) {
-                    AppViewModel.setRendererRainbowColors(root.rendererId, nextVal)
+                    if (root.activeRendererId.length > 0) {
+                        AppViewModel.setRendererRainbowColors(root.activeRendererId, nextVal)
+                    }
                 }
             }
         }
 
         Rectangle {
             id: logToolbarDivider
+            visible: root.hasActiveLogView
             anchors.top: logToolbar.bottom
             anchors.topMargin: Theme.spacingXs
             anchors.left: parent.left
@@ -433,6 +505,7 @@ Item {
         ListView {
             id: logListView
             objectName: "logListView"
+            visible: root.hasActiveLogView
             anchors.top: logToolbarDivider.bottom
             anchors.bottom: parent.bottom
             anchors.left: parent.left
@@ -443,10 +516,10 @@ Item {
             spacing: 2
             boundsBehavior: Flickable.StopAtBounds
             interactive: !root.follow
-            model: root.logModel
+            model: (root.panelVisible && root.hasActiveLogView) ? root.logModel : null
 
             onHeightChanged: {
-                if (root.follow) {
+                if (root.panelVisible && root.hasActiveLogView && root.follow) {
                     Qt.callLater(root.applyLogFollowScroll)
                 }
             }
@@ -586,11 +659,31 @@ Item {
             }
         }
 
+        // 下拉列表为空时的空态提示
+        Text {
+            id: logEmptyStateText
+            objectName: "logEmptyStateText"
+            visible: !root.hasActiveLogView
+            anchors.top: logSelectorDivider.bottom
+            anchors.bottom: parent.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.margins: Theme.spacingLg
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            wrapMode: Text.WordWrap
+            lineHeight: 1.4
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.fontSizeXs
+            color: Theme.textMuted
+            text: I18n.tr("logs.empty_no_renderer")
+        }
+
         MouseArea {
             id: logFollowScrollLock
             objectName: "logFollowScrollLock"
             anchors.fill: logListView
-            enabled: root.follow
+            enabled: root.hasActiveLogView && root.follow
             acceptedButtons: Qt.NoButton
             onWheel: function(wheel) {
                 wheel.accepted = true
@@ -598,7 +691,7 @@ Item {
         }
 
         Rectangle {
-            visible: logListView.contentHeight > logListView.height
+            visible: root.hasActiveLogView && logListView.contentHeight > logListView.height
             anchors.top: logListView.top
             anchors.bottom: logListView.bottom
             anchors.right: parent.right

@@ -18,6 +18,8 @@ struct AppPreferences {
     LayoutDensity layout_density = LayoutDensity::Compact;
     UiLanguage language = UiLanguage::En;
     AsyncLoadMode async_load_mode = AsyncLoadMode::FullSpeed;
+    std::string ui_font = "sarasa_ui_sc";
+    std::string mono_font = "maple_mono_cn";
     std::string normal_speed = "1x";
     bool max_speed_mode = false;
     std::vector<std::string> recent_log_directories;
@@ -34,9 +36,11 @@ struct WorkspaceConfig {
     bool left_panel_visible = true;
     int left_panel_width = DEFAULT_LEFT_PANEL_WIDTH;
     int right_panel_width = DEFAULT_RIGHT_PANEL_WIDTH;
-    bool status_bar_visible = true;
     bool debug_panel_visible = false;
     bool selection_panel_visible = false;
+    bool details_panel_visible = false;
+    bool images_panel_visible = false;
+    bool logs_panel_visible = false;
     bool tracks_window_open = false;
     std::string tracks_group_by = "renderer";
     int64_t details_decay_ms = RendererConfig::DEFAULT_DECAY_MS;
@@ -46,6 +50,7 @@ struct WorkspaceConfig {
     PanelWindowState selection_panel;
     PanelWindowState details_panel;
     PanelWindowState images_panel;
+    PanelWindowState logs_panel;
     PanelWindowState debug_panel;
     SidebarLayoutState left_sidebar;
     SidebarLayoutState right_sidebar;

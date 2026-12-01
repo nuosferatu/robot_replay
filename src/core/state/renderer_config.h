@@ -818,7 +818,6 @@ struct LogViewRendererConfig : public RendererConfig {
     bool show_tag = true;             // 是否在日志首行开头显示胶囊形状 tag 徽章
     bool follow = true;               // 是否锁定并按最小滚动规则持续跟踪当前回放日志行
     std::string panel_mode = "dock";  // Logs 面板模式："dock"（停靠边栏） / "float"（独立浮动窗口）
-    bool status_bar_visible = true;   // Logs 独立浮动窗口底部状态栏是否显示
 
     RendererKind Kind() const override { return RendererKind::LogView; }
 
@@ -835,7 +834,6 @@ struct LogViewRendererConfig : public RendererConfig {
         root.SetField("show_tag", show_tag);
         root.SetField("follow", follow);
         root.SetField("panel_mode", panel_mode);
-        root.SetField("status_bar_visible", status_bar_visible);
         return root;
     }
 
@@ -877,9 +875,6 @@ struct LogViewRendererConfig : public RendererConfig {
                 return false;
             }
             panel_mode = mode;
-        }
-        if (const auto* v = args.FindField("status_bar_visible"); v && v->AsBool()) {
-            status_bar_visible = *v->AsBool();
         }
         return true;
     }

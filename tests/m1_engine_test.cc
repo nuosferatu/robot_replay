@@ -789,6 +789,14 @@ void TestPreferencesAndWorkspacePersistence() {
         ExpectTrue(c1.ExecuteCommand("ui.set_confirm_unsaved_workspace", prompt_args).ok,
                    "enable confirm_unsaved_workspace");
 
+        // 修改非等宽与等宽字体偏好，验证可持久化至 preferences.json
+        robot_replay::JsonValue ui_font_args = robot_replay::JsonValue::MakeObject();
+        ui_font_args.SetField("font", "ibm_plex_sans_sc");
+        ExpectTrue(c1.ExecuteCommand("ui.set_ui_font", ui_font_args).ok, "set ui_font");
+        robot_replay::JsonValue mono_font_args = robot_replay::JsonValue::MakeObject();
+        mono_font_args.SetField("font", "sarasa_mono_sc");
+        ExpectTrue(c1.ExecuteCommand("ui.set_mono_font", mono_font_args).ok, "set mono_font");
+
         // 此时工作区存在未保存布局与视角修改，显式执行 workspace.save_layout 后一并落盘并清除脏标记
         ExpectTrue(c1.GetState().workspace_modified,
                    "layout and camera edits should mark workspace_modified before Save Layout");
@@ -837,6 +845,10 @@ void TestPreferencesAndWorkspacePersistence() {
                    "restored icon_style should be borderless");
         ExpectTrue(st.confirm_unsaved_workspace,
                    "restored confirm_unsaved_workspace preference should be true");
+        ExpectTrue(st.ui_font == "ibm_plex_sans_sc",
+                   "restored ui_font preference should be ibm_plex_sans_sc");
+        ExpectTrue(st.mono_font == "sarasa_mono_sc",
+                   "restored mono_font preference should be sarasa_mono_sc");
         ExpectTrue(c2.Playback().GetState().target_speed == "MAX",
                    "restored speed should remain MAX");
         ExpectTrue(c2.Playback().GetState().last_normal_speed == "8x",
@@ -1298,7 +1310,7 @@ void TestDetailsAndImagesParsersDecayAndRuntimeState() {
     ExpectTrue(!controller.GetState().workspace_modified,
                "restoring Details/Images decay back to saved baseline should clear workspace_modified");
 
-    // 验证 Logs 窗口内部选项（tag_filter / rainbow_colors / show_tag / follow / panel_mode / status_bar_visible）随 LogView 渲染器一起持久化
+    // 验证 Logs 窗口内部选项（tag_filter / rainbow_colors / show_tag / follow / panel_mode）随 LogView 渲染器一起持久化
     std::string log_renderer_id;
     for (const auto& r : controller.GetState().renderers) {
         if (r && r->Kind() == robot_replay::RendererKind::LogView) {
@@ -1314,7 +1326,6 @@ void TestDetailsAndImagesParsersDecayAndRuntimeState() {
     log_upd.SetField("show_tag", false);
     log_upd.SetField("follow", false);
     log_upd.SetField("panel_mode", "float");
-    log_upd.SetField("status_bar_visible", false);
     ExpectTrue(controller.ExecuteCommand("renderer.update", log_upd).ok,
                "updating LogView panel settings should succeed");
     ExpectTrue(controller.GetState().workspace_modified,
@@ -2061,7 +2072,6 @@ void TestFullGlobalAndWorkspaceMemoryPersistence() {
             log_upd.SetField("show_tag", false);
             log_upd.SetField("follow", false);
             log_upd.SetField("panel_mode", "float");
-            log_upd.SetField("status_bar_visible", false);
             ExpectTrue(c1.ExecuteCommand("renderer.update", log_upd).ok,
                        "mem: update LogView renderer & panel props");
 
@@ -2070,16 +2080,6 @@ void TestFullGlobalAndWorkspaceMemoryPersistence() {
             dock_a.SetField("mode", "float");
             ExpectTrue(c1.ExecuteCommand("ui.set_panel_dock_mode", dock_a).ok,
                        "mem: float details panel");
-            robot_replay::JsonValue sb_a = robot_replay::JsonValue::MakeObject();
-            sb_a.SetField("panel", "details");
-            sb_a.SetField("visible", false);
-            ExpectTrue(c1.ExecuteCommand("ui.set_panel_status_bar_visible", sb_a).ok,
-                       "mem: hide details floating status bar");
-
-            robot_replay::JsonValue main_sb = robot_replay::JsonValue::MakeObject();
-            main_sb.SetField("visible", false);
-            ExpectTrue(c1.ExecuteCommand("ui.set_status_bar_visible", main_sb).ok,
-                       "mem: hide main status bar in default");
 
             robot_replay::JsonValue dbg_vis = robot_replay::JsonValue::MakeObject();
             dbg_vis.SetField("visible", true);
@@ -2113,13 +2113,13 @@ void TestFullGlobalAndWorkspaceMemoryPersistence() {
             right_order.PushBack("debug");
             right_order.PushBack("images");
             right_order.PushBack("details");
-            right_order.PushBack("log:" + log_id_default);
+            right_order.PushBack("logs");
             right_sb.SetField("panels", std::move(right_order));
             robot_replay::JsonValue right_w = robot_replay::JsonValue::MakeObject();
             right_w.SetField("debug", 0.25);
             right_w.SetField("images", 0.45);
             right_w.SetField("details", 0.15);
-            right_w.SetField("log:" + log_id_default, 0.15);
+            right_w.SetField("logs", 0.15);
             right_sb.SetField("weights", std::move(right_w));
             ExpectTrue(c1.ExecuteCommand("ui.set_sidebar_layout", right_sb).ok,
                        "mem: set right sidebar order & weights");
@@ -2135,14 +2135,12 @@ void TestFullGlobalAndWorkspaceMemoryPersistence() {
                        "mem: save default workspace layout & config");
         }
 
-        // 3. 切到 tof_dynamic_obstacle 配置另一套独立布局与主状态栏（保持可见）并保存
+        // 3. 切到 tof_dynamic_obstacle 配置另一套独立布局并保存
         {
             robot_replay::JsonValue sel_ws = robot_replay::JsonValue::MakeObject();
             sel_ws.SetField("name", "tof_dynamic_obstacle");
             ExpectTrue(c1.ExecuteCommand("workspace.select", sel_ws).ok,
                        "mem: switch to tof_dynamic_obstacle");
-            ExpectTrue(c1.GetState().status_bar_visible,
-                       "mem: tof_dynamic_obstacle starts with main status bar visible");
             ExpectTrue(c1.GetState().camera.view_mode == robot_replay::CameraViewMode::Perspective &&
                            !c1.GetState().selection.tool_active,
                        "mem: switching workspace must reset to perspective & play mode");
@@ -2151,10 +2149,6 @@ void TestFullGlobalAndWorkspaceMemoryPersistence() {
             dock_disp.SetField("panel", "displays");
             dock_disp.SetField("mode", "float");
             c1.ExecuteCommand("ui.set_panel_dock_mode", dock_disp);
-            robot_replay::JsonValue disp_sb = robot_replay::JsonValue::MakeObject();
-            disp_sb.SetField("panel", "displays");
-            disp_sb.SetField("visible", false);
-            c1.ExecuteCommand("ui.set_panel_status_bar_visible", disp_sb);
             ExpectTrue(c1.ExecuteCommand("workspace.save_layout").ok,
                        "mem: save tof_dynamic_obstacle layout");
         }
@@ -2181,12 +2175,10 @@ void TestFullGlobalAndWorkspaceMemoryPersistence() {
                    "mem reload: normal_speed and max_speed_mode restored");
 
         // tof_dynamic_obstacle 工作区独立状态校验
-        ExpectTrue(st.status_bar_visible &&
-                       st.displays_panel.mode == robot_replay::PanelDockMode::Float &&
-                       !st.displays_panel.status_bar_visible &&
+        ExpectTrue(st.displays_panel.mode == robot_replay::PanelDockMode::Float &&
                        st.camera.view_mode == robot_replay::CameraViewMode::Perspective &&
                        !st.selection.tool_active,
-                   "mem reload: tof_dynamic_obstacle independent panel/status bar state restored");
+                   "mem reload: tof_dynamic_obstacle independent panel state restored");
 
         // 切回 default，校验其完整工作区记忆
         robot_replay::JsonValue back_def = robot_replay::JsonValue::MakeObject();
@@ -2195,22 +2187,20 @@ void TestFullGlobalAndWorkspaceMemoryPersistence() {
                    "mem reload: switch back to default");
 
         const auto& def_st = c2.GetState();
-        ExpectTrue(!def_st.status_bar_visible &&
-                       def_st.selection_panel_visible &&
+        ExpectTrue(def_st.selection_panel_visible &&
                        def_st.debug_panel_visible &&
                        def_st.tracks_window_open &&
                        def_st.tracks_group_by == "data_type" &&
                        def_st.details_decay_ms == 420 &&
                        def_st.images_decay_ms == 850 &&
                        def_st.details_panel.mode == robot_replay::PanelDockMode::Float &&
-                       !def_st.details_panel.status_bar_visible &&
                        def_st.selection.options.granularity == robot_replay::SelectionGranularity::Object &&
                        def_st.selection.options.containment == robot_replay::SelectionContainment::Contain &&
                        def_st.selection.options.occlusion == robot_replay::SelectionOcclusion::VisibleOnly &&
                        def_st.selection.options.highlight_style == robot_replay::SelectionHighlightStyle::BoundingBox &&
                        def_st.camera.view_mode == robot_replay::CameraViewMode::Perspective &&
                        !def_st.selection.tool_active,
-                   "mem reload: default workspace panels, status bars, decay, tracks, selection options restored and viewport stays persp/play");
+                   "mem reload: default workspace panels, decay, tracks, selection options restored and viewport stays persp/play");
 
         ExpectTrue(def_st.left_sidebar.panels.size() == 2 &&
                        def_st.left_sidebar.panels[0].id == "selection" &&
@@ -2225,7 +2215,7 @@ void TestFullGlobalAndWorkspaceMemoryPersistence() {
                        def_st.right_sidebar.panels[1].id == "images" &&
                        std::abs(def_st.right_sidebar.panels[1].weight - 0.45) < 1e-4 &&
                        def_st.right_sidebar.panels[2].id == "details" &&
-                       def_st.right_sidebar.panels[3].id == ("log:" + log_id_default),
+                       def_st.right_sidebar.panels[3].id == "logs",
                    "mem reload: right sidebar order and height weights restored");
 
         const robot_replay::LogViewRendererConfig* restored_log = nullptr;
@@ -2243,9 +2233,8 @@ void TestFullGlobalAndWorkspaceMemoryPersistence() {
                        !restored_log->rainbow_colors &&
                        !restored_log->show_tag &&
                        !restored_log->follow &&
-                       restored_log->panel_mode == "float" &&
-                       !restored_log->status_bar_visible,
-                   "mem reload: LogView renderer & its Logs panel settings/mode/status bar restored");
+                       restored_log->panel_mode == "float",
+                   "mem reload: LogView renderer & its Logs panel settings/mode restored");
 
         ExpectTrue(robot_replay::GetFeedModeFromConfig(def_st.workspace_config) ==
                        robot_replay::FEED_MODE_FIXED_SPEED,

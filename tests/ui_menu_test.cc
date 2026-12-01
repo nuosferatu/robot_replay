@@ -17,6 +17,7 @@
 #include <QtQml>
 
 #include "app/app_view_model.h"
+#include "app/platform_window.h"
 #include "app/track_timeline_item.h"
 #include "core/parsers/builtin_parsers.h"
 #include "core/state/app_controller.h"
@@ -88,77 +89,109 @@ bool ClickQmlItem(QQuickWindow* window, QQuickItem* item) {
     return true;
 }
 
-bool ClickQmlMenuItem(QQuickWindow* window, const QString& menu_id, const QString& item_id) {
-    auto* bar = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBar"));
-    if (bar == nullptr) {
-        std::cerr << "[FAIL] Could not find appMenuBar\n";
+bool ItemContainsText(QQuickItem* root, const QString& text) {
+    if (root == nullptr) {
         return false;
     }
-    if (bar->property("menuOpen").toBool()) {
-        QMetaObject::invokeMethod(bar, "closeMenu");
-        QTest::qWait(20);
+    if (root->property("text").toString() == text) {
+        return true;
     }
-    auto* trigger = FindItemByObjectName(
-        window->contentItem(), QStringLiteral("appMenuBarTrigger_") + menu_id);
-    if (!ClickQmlItem(window, trigger)) {
-        std::cerr << "[FAIL] Could not find AppMenuBar trigger: " << menu_id.toStdString() << "\n";
+    for (QQuickItem* child : root->childItems()) {
+        if (ItemContainsText(child, text)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void CollectItemsByObjectName(QQuickItem* root, const QString& name, std::vector<QQuickItem*>* out) {
+    if (root == nullptr) {
+        return;
+    }
+    if (root->objectName() == name) {
+        out->push_back(root);
+    }
+    for (QQuickItem* child : root->childItems()) {
+        CollectItemsByObjectName(child, name, out);
+    }
+}
+
+// 通过 Debug 面板顶部下拉列表切换调试信息标签页：展开下拉 -> 点击对应文字的弹出条目
+bool SelectDebugTab(QQuickWindow* window, const QString& label) {
+    auto* dropdown = FindItemByObjectName(window->contentItem(), QStringLiteral("debugTabsDropdown"));
+    auto* popup = window->findChild<QQuickItem*>(QStringLiteral("framePopupMenu"));
+    if (dropdown == nullptr || popup == nullptr) {
+        std::cerr << "[FAIL] Could not find debugTabsDropdown or framePopupMenu\n";
         return false;
     }
-    auto* item = FindItemByObjectName(
-        window->contentItem(), QStringLiteral("appMenuItem_") + item_id);
-    if (!ClickQmlItem(window, item)) {
-        std::cerr << "[FAIL] Could not find AppMenuBar item: " << item_id.toStdString() << "\n";
+    ClickQmlItem(window, dropdown);
+    if (!popup->isVisible()) {
+        std::cerr << "[FAIL] Clicking debugTabsDropdown should open popup\n";
         return false;
     }
-    QTest::qWait(20);
+    std::vector<QQuickItem*> rows;
+    CollectItemsByObjectName(popup, QStringLiteral("popupMenuItemRow"), &rows);
+    for (QQuickItem* row : rows) {
+        if (row->isVisible() && ItemContainsText(row, label)) {
+            ClickQmlItem(window, row);
+            return !popup->isVisible();
+        }
+    }
+    std::cerr << "[FAIL] Could not find debug tab popup row: " << label.toStdString() << "\n";
+    return false;
+}
+
+bool VerifyCustomWindowTitleBarHidden(QQuickWindow* win, const char* name) {
+    if (win == nullptr || !win->isVisible()) {
+        std::cerr << "[FAIL] " << name << " must be visible for native window check\n";
+        return false;
+    }
+    if ((win->flags() & Qt::FramelessWindowHint) != 0 ||
+        (win->flags() & Qt::CustomizeWindowHint) != 0) {
+        std::cerr << "[FAIL] " << name << " must use standard native window flags without Frameless/CustomizeWindowHint\n";
+        return false;
+    }
+    if (FindItemByObjectName(win->contentItem(), QStringLiteral("windowTitleBar")) != nullptr ||
+        FindItemByObjectName(win->contentItem(), QStringLiteral("windowOuterBorder")) != nullptr) {
+        std::cerr << "[FAIL] " << name << " must NOT contain removed custom windowTitleBar or windowOuterBorder\n";
+        return false;
+    }
     return true;
 }
 
-bool ClickQmlSubMenuItem(QQuickWindow* window,
-                         const QString& menu_id,
-                         const QString& parent_item_id,
-                         const QString& sub_item_id) {
-    auto* bar = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBar"));
-    if (bar == nullptr) {
-        std::cerr << "[FAIL] Could not find appMenuBar\n";
+bool VerifyDockedPanelHeaderNoRightClick(QQuickWindow* win, QQuickItem* panel, const char* name) {
+    if (win == nullptr || panel == nullptr || !panel->isVisible()) {
+        std::cerr << "[FAIL] " << name << " must be visible for docked titlebar right-click check\n";
         return false;
     }
-    if (bar->property("menuOpen").toBool()) {
-        QMetaObject::invokeMethod(bar, "closeMenu");
-        QTest::qWait(20);
-    }
-    auto* trigger = FindItemByObjectName(
-        window->contentItem(), QStringLiteral("appMenuBarTrigger_") + menu_id);
-    if (!ClickQmlItem(window, trigger)) {
-        std::cerr << "[FAIL] Could not find AppMenuBar trigger: " << menu_id.toStdString() << "\n";
+    auto* hdr = FindItemByObjectName(panel, QStringLiteral("panelHeaderBar"));
+    if (hdr == nullptr || !hdr->isVisible()) {
+        std::cerr << "[FAIL] " << name << " missing visible panelHeaderBar\n";
         return false;
     }
-    auto* parent_item = FindItemByObjectName(
-        window->contentItem(), QStringLiteral("appMenuItem_") + parent_item_id);
-    if (!ClickQmlItem(window, parent_item)) {
-        std::cerr << "[FAIL] Could not find AppMenuBar parent item: "
-                  << parent_item_id.toStdString() << "\n";
-        return false;
+    const QPoint pts[2] = {
+        hdr->mapToScene(QPointF(hdr->width() * 0.5, hdr->height() * 0.5)).toPoint(),
+        hdr->mapToScene(QPointF(hdr->width() * 0.35, hdr->height() * 0.5)).toPoint()
+    };
+    for (const QPoint& pt : pts) {
+        QTest::mouseClick(win, Qt::RightButton, Qt::NoModifier, pt);
+        QTest::qWait(30);
+        if (win->property("popupOpen").toBool() ||
+            FindItemByObjectName(win->contentItem(), QStringLiteral("titleBarContextMenu")) != nullptr ||
+            FindTextCenterInWindow(win->contentItem(), QStringLiteral("Float Window")).x() >= 0 ||
+            FindTextCenterInWindow(win->contentItem(), QStringLiteral("浮动窗口")).x() >= 0) {
+            std::cerr << "[FAIL] Right-clicking docked " << name << " custom titlebar must NOT open any context menu\n";
+            return false;
+        }
     }
-    auto* sub_item = FindItemByObjectName(
-        window->contentItem(), QStringLiteral("appMenuItem_") + sub_item_id);
-    if (!ClickQmlItem(window, sub_item)) {
-        std::cerr << "[FAIL] Could not find AppMenuBar sub item: "
-                  << sub_item_id.toStdString() << "\n";
-        return false;
-    }
-    QTest::qWait(20);
     return true;
 }
 
 QVariantMap FindQmlMenuItemData(QQuickWindow* window,
                                 const QString& menu_id,
                                 const QString& item_id) {
-    auto* bar = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBar"));
-    if (bar == nullptr) {
-        return {};
-    }
-    const QVariantList menus = bar->property("menus").toList();
+    (void)window;
+    const QVariantList menus = robot_replay::GetNativeMenuBarModel();
     for (const QVariant& mv : menus) {
         const QVariantMap menu = mv.toMap();
         if (menu.value(QStringLiteral("id")).toString() != menu_id) {
@@ -180,6 +213,33 @@ QVariantMap FindQmlMenuItemData(QQuickWindow* window,
         }
     }
     return {};
+}
+
+QVariantList FindNativeMenuItems(const QString& menu_id) {
+    const QVariantList menus = robot_replay::GetNativeMenuBarModel();
+    for (const QVariant& mv : menus) {
+        const QVariantMap menu = mv.toMap();
+        if (menu.value(QStringLiteral("id")).toString() == menu_id) {
+            return menu.value(QStringLiteral("items")).toList();
+        }
+    }
+    return {};
+}
+
+bool ClickQmlMenuItem(QQuickWindow* window, const QString& menu_id, const QString& item_id) {
+    const QVariantMap item = FindQmlMenuItemData(window, menu_id, item_id);
+    if (item.isEmpty()) {
+        std::cerr << "[FAIL] Could not find native menu item: " << menu_id.toStdString()
+                  << " -> " << item_id.toStdString() << "\n";
+        return false;
+    }
+    if (!robot_replay::TriggerNativeMenuItem(item_id)) {
+        std::cerr << "[FAIL] Native menu item is disabled or failed to trigger: "
+                  << item_id.toStdString() << "\n";
+        return false;
+    }
+    QTest::qWait(25);
+    return true;
 }
 
 }  // namespace
@@ -253,16 +313,10 @@ int main(int argc, char* argv[]) {
     controller.ExecuteCommand("ui.set_settings_window_open", close_settings);
     QTest::qWait(40);
 
-    // 2. 验证统一 QML View 菜单下 Displays Panel / Debug Panel 与 Main Status Bar 开关及其勾选态单向绑定
+    // 2. 验证统一 QML View 菜单下 Displays Panel / Debug Panel 开关及其勾选态单向绑定（状态栏永久默认开启，不再提供开关）
     if (!ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_displays")) ||
         controller.GetState().left_panel_visible) {
         std::cerr << "[FAIL] View -> Displays Panel toggle did not hide displays panel\n";
-        return 1;
-    }
-
-    if (!ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_main_status_bar")) ||
-        controller.GetState().status_bar_visible) {
-        std::cerr << "[FAIL] View -> Main Status Bar did not toggle main status bar\n";
         return 1;
     }
 
@@ -282,10 +336,9 @@ int main(int argc, char* argv[]) {
         FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_toggle_displays"));
     const QVariantMap displays_dock_data =
         FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_pos_displays_dock"));
-    if (displays_toggle_data.isEmpty() || displays_dock_data.isEmpty() ||
-        !displays_toggle_data.value(QStringLiteral("checked")).toBool() ||
-        !displays_dock_data.value(QStringLiteral("checked")).toBool()) {
-        std::cerr << "[FAIL] View -> Displays Panel checked state lost sync with AppController\n";
+    if (displays_toggle_data.isEmpty() || !displays_dock_data.isEmpty() ||
+        !displays_toggle_data.value(QStringLiteral("checked")).toBool()) {
+        std::cerr << "[FAIL] View -> Displays Panel checked state lost sync or removed Dock/Float option still present\n";
         return 1;
     }
 
@@ -404,7 +457,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // 6. 验证 Displays Panel 与 Debug Panel 已移除右上角按钮，改为标题栏右键菜单（Hide xxx Panel / Float Window）
+    // 6. 验证 Displays Panel 与 Debug Panel 停靠态自绘标题栏：左侧 Float 按钮、右侧 Close 按钮，完全禁用右键菜单与右键提示
     auto* left_panel = window->findChild<QQuickItem*>(QStringLiteral("leftPanel"));
     auto* debug_panel = window->findChild<QQuickItem*>(QStringLiteral("debugPanel"));
     if (left_panel == nullptr || debug_panel == nullptr) {
@@ -416,7 +469,7 @@ int main(int argc, char* argv[]) {
         left_panel->findChild<QQuickItem*>(QStringLiteral("panelDetachButton")) != nullptr ||
         debug_panel->findChild<QQuickItem*>(QStringLiteral("panelCloseButton")) != nullptr ||
         debug_panel->findChild<QQuickItem*>(QStringLiteral("panelDetachButton")) != nullptr) {
-        std::cerr << "[FAIL] Docked panel headers must NOT contain removed close or float buttons\n";
+        std::cerr << "[FAIL] Docked panel headers must NOT contain removed legacy close or float buttons\n";
         return 1;
     }
 
@@ -427,44 +480,36 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // 悬停在停靠面板标题栏上应在底部状态栏显示右键操作提示
+    // 悬停在停靠面板标题栏空白区不应再显示右键操作提示
     const QPoint left_hdr_pt = left_header->mapToScene(
         QPointF(left_header->width() * 0.5, left_header->height() * 0.5)).toPoint();
     QTest::mouseMove(window, left_hdr_pt);
     QTest::qWait(30);
     auto* status_strip_check = FindItemByObjectName(window->contentItem(), QStringLiteral("statusStrip"));
     if (status_strip_check == nullptr ||
-        !status_strip_check->property("hintText").toString().contains(QStringLiteral("Right-click"))) {
-        std::cerr << "[FAIL] Hovering docked panel header must show right-click hint in status bar\n";
+        status_strip_check->property("hintText").toString().contains(QStringLiteral("Right-click"))) {
+        std::cerr << "[FAIL] Hovering docked panel header must NOT show removed right-click hint in status bar\n";
         return 1;
     }
 
-    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, left_hdr_pt);
-    QTest::qWait(40);
-    const QVariantList left_hdr_menu = window->property("popupItems").toList();
-    if (!popup->isVisible() || left_hdr_menu.size() != 3 ||
-        left_hdr_menu[0].toMap().value(QStringLiteral("label")).toString() != QStringLiteral("Float Window") ||
-        left_hdr_menu[1].toMap().value(QStringLiteral("type")).toString() != QStringLiteral("separator") ||
-        left_hdr_menu[2].toMap().value(QStringLiteral("label")).toString() != QStringLiteral("Close") ||
-        !ClickText(window, QStringLiteral("Close"))) {
-        std::cerr << "[FAIL] Right-clicking Displays Panel header must open [Float Window, separator, Close]\n";
-        return 1;
-    }
-    if (controller.GetState().left_panel_visible) {
-        std::cerr << "[FAIL] Clicking 'Close' in Displays Panel header context menu did not hide left panel\n";
+    if (!VerifyDockedPanelHeaderNoRightClick(window, left_panel, "DisplaysPanel") ||
+        !VerifyDockedPanelHeaderNoRightClick(window, debug_panel, "DebugPanel")) {
         return 1;
     }
 
-    const QPoint debug_hdr_pt = debug_header->mapToScene(
-        QPointF(debug_header->width() * 0.5, debug_header->height() * 0.5)).toPoint();
-    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, debug_hdr_pt);
-    QTest::qWait(40);
-    if (!popup->isVisible() || !ClickText(window, QStringLiteral("Close"))) {
-        std::cerr << "[FAIL] Right-clicking Debug Panel header must open menu with 'Close'\n";
+    auto* left_close_btn = FindItemByObjectName(left_header, QStringLiteral("titleBarCloseButton"));
+    auto* debug_close_btn = FindItemByObjectName(debug_header, QStringLiteral("titleBarCloseButton"));
+    if (left_close_btn == nullptr || !left_close_btn->isVisible() ||
+        debug_close_btn == nullptr || !debug_close_btn->isVisible()) {
+        std::cerr << "[FAIL] Docked Displays/Debug headers must expose visible titleBarCloseButton\n";
         return 1;
     }
-    if (controller.GetState().debug_panel_visible) {
-        std::cerr << "[FAIL] Clicking 'Close' in Debug Panel header context menu did not hide debug panel\n";
+    if (!ClickQmlItem(window, left_close_btn) || controller.GetState().left_panel_visible) {
+        std::cerr << "[FAIL] Clicking titleBarCloseButton on Displays Panel must hide left panel\n";
+        return 1;
+    }
+    if (!ClickQmlItem(window, debug_close_btn) || controller.GetState().debug_panel_visible) {
+        std::cerr << "[FAIL] Clicking titleBarCloseButton on Debug Panel must hide debug panel\n";
         return 1;
     }
 
@@ -622,13 +667,14 @@ int main(int argc, char* argv[]) {
     controller.ExecuteCommand("ui.set_debug_panel_visible", show_debug);
     QTest::qWait(40);
 
-    auto* ui_tab = FindItemByObjectName(window->contentItem(), QStringLiteral("debugTabUi"));
     auto* ui_overlay = window->findChild<QQuickItem*>(QStringLiteral("uiDebugOverlay"));
-    if (ui_tab == nullptr || ui_overlay == nullptr) {
-        std::cerr << "[FAIL] Could not find debugTabUi or uiDebugOverlay\n";
+    if (ui_overlay == nullptr) {
+        std::cerr << "[FAIL] Could not find uiDebugOverlay\n";
         return 1;
     }
-    click_item(ui_tab);
+    if (!SelectDebugTab(window, QStringLiteral("UI"))) {
+        return 1;
+    }
 
     auto* select_all_btn = window->findChild<QQuickItem*>(QStringLiteral("uiDebugSelectAll"));
     auto* deselect_all_btn = window->findChild<QQuickItem*>(QStringLiteral("uiDebugDeselectAll"));
@@ -805,13 +851,14 @@ int main(int argc, char* argv[]) {
     controller.ExecuteCommand("ui.set_config_window_open", close_cfg);
     QTest::qWait(30);
 
-    auto* mem_tab = FindItemByObjectName(window->contentItem(), QStringLiteral("debugTabMemory"));
     auto* mem_view = window->findChild<QQuickItem*>(QStringLiteral("memoryDebugView"));
-    if (mem_tab == nullptr || mem_view == nullptr) {
-        std::cerr << "[FAIL] Could not find debugTabMemory or memoryDebugView\n";
+    if (mem_view == nullptr) {
+        std::cerr << "[FAIL] Could not find memoryDebugView\n";
         return 1;
     }
-    click_item(mem_tab);
+    if (!SelectDebugTab(window, QStringLiteral("Memory"))) {
+        return 1;
+    }
     if (!mem_view->isVisible()) {
         std::cerr << "[FAIL] Clicking Mem tab in Debug panel should show memoryDebugView\n";
         return 1;
@@ -868,6 +915,9 @@ int main(int argc, char* argv[]) {
         std::cerr << "[FAIL] Switching workspace with Unsaved Prompt enabled should open native UnsavedChangesWindow\n";
         return 1;
     }
+    if (!VerifyCustomWindowTitleBarHidden(unsaved_win, "UnsavedChangesWindow")) {
+        return 1;
+    }
 
     // 系统窗口关闭按钮即等价于“取消”：触发关闭后窗口隐藏且保持在 default 工作区
     unsaved_win->close();
@@ -912,6 +962,44 @@ int main(int argc, char* argv[]) {
     if (has_any_button(has_any_button, about_win->contentItem())) {
         std::cerr << "[FAIL] AboutWindow should not contain any buttons\n";
         return 1;
+    }
+
+    // 验证 About 窗口在宽松/紧凑模式及中/英文状态下宽高比均严格锁定为 3:2，且内容不溢出
+    {
+        const QString saved_density = view_model.LayoutDensityString();
+        const QString saved_language = view_model.LanguageString();
+        auto* about_content = FindItemByObjectName(about_win->contentItem(), QStringLiteral("aboutContent"));
+        auto* about_content_area = about_win->contentItem();
+        if (about_content == nullptr || about_content_area == nullptr) {
+            std::cerr << "[FAIL] AboutWindow must expose aboutContent\n";
+            return 1;
+        }
+        for (const char* density : {"compact", "comfortable"}) {
+            for (const char* lang : {"en", "zh_CN"}) {
+                view_model.setLayoutDensity(QString::fromLatin1(density));
+                view_model.setLanguage(QString::fromLatin1(lang));
+                QTest::qWait(40);
+                const int w = about_win->width();
+                const int h = about_win->height();
+                if (w <= 0 || h <= 0 || w * 2 != h * 3) {
+                    std::cerr << "[FAIL] AboutWindow aspect ratio must be 3:2 for density=" << density
+                              << " lang=" << lang << " got " << w << "x" << h << "\n";
+                    return 1;
+                }
+                const qreal avail_h = about_content_area->height();
+                const qreal content_h = about_content->implicitHeight();
+                if (content_h > avail_h || about_content->y() < 0.0 ||
+                    about_content->y() + content_h > avail_h + 0.5) {
+                    std::cerr << "[FAIL] AboutWindow content overflows contentArea for density=" << density
+                              << " lang=" << lang << " contentH=" << content_h << " availH=" << avail_h
+                              << " y=" << about_content->y() << "\n";
+                    return 1;
+                }
+            }
+        }
+        view_model.setLayoutDensity(saved_density);
+        view_model.setLanguage(saved_language);
+        QTest::qWait(30);
     }
 
     // 关闭 About 窗口，确认隐藏干净
@@ -986,6 +1074,14 @@ int main(int argc, char* argv[]) {
             upd_log_r.SetField("follow", true);
             controller.ExecuteCommand("renderer.update", upd_log_r);
         }
+
+        // 勾选/新增 LogView 渲染器不应自动打开 Logs Panel，需通过显式打开窗口展示
+        if (controller.GetState().logs_panel_visible) {
+            std::cerr << "[FAIL] Enabling LogView renderer must NOT auto-open Logs Panel\n";
+            return 1;
+        }
+        view_model.setLogPanelVisible(true);
+        QTest::qWait(40);
 
         // 切换至 Fixed Speed (MAX) 以便后台模拟全速跑完，专门验证 LogView 绝不随模拟进度提前刷出全部日志
         robot_replay::JsonValue fm = robot_replay::JsonValue::MakeObject();
@@ -1714,8 +1810,8 @@ int main(int argc, char* argv[]) {
         }
 
         // 16.2 统一可停靠组件 AppPanel（Displays Panel / Logs Panel / Debug Panel）：
-        // - 标题栏仅首字母大写且移除右上角按钮，右键点击标题栏弹出 Hide xxx Panel / Float Window；
-        // - 浮动后独立窗口标题统一为 "Displays Panel"，标题栏右键菜单为 Minimize / Maximize / 分隔线 / Hide Displays Panel / Dock Window。
+        // - 停靠态自绘标题栏左侧为 Float 按钮、右侧为 Close 按钮，完全禁用右键菜单；
+        // - 浮动后独立窗口标题统一为 "Displays Panel"，内层自绘标题栏左侧保留 Dock 按钮且同样无右键菜单。
         robot_replay::JsonValue show_left_again = robot_replay::JsonValue::MakeObject();
         show_left_again.SetField("visible", true);
         controller.ExecuteCommand("ui.set_left_panel_visible", show_left_again);
@@ -1738,6 +1834,17 @@ int main(int argc, char* argv[]) {
             std::cerr << "[FAIL] Docked Displays AppPanel must place Float on the left and Close on the right\n";
             return 1;
         }
+        // 验证停靠态面板右侧 Close 按钮真实可点击（隐藏面板后再恢复显示）
+        if (!ClickQmlItem(window, lp_close_btn) || controller.GetState().left_panel_visible) {
+            std::cerr << "[FAIL] Clicking docked Displays panel Close button must hide the panel\n";
+            return 1;
+        }
+        controller.ExecuteCommand("ui.set_left_panel_visible", show_left_again);
+        QTest::qWait(40);
+        if (!lp->isVisible()) {
+            std::cerr << "[FAIL] Displays panel should reappear after re-enabling visibility\n";
+            return 1;
+        }
         if (first_card == nullptr || type_badge == nullptr || type_field == nullptr ||
             !type_field->property("readOnly").toBool()) {
             std::cerr << "[FAIL] Every renderer card must provide both rendererTypeBadge and read-only rendererTypeField\n";
@@ -1749,17 +1856,11 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        const QPoint lp_hdr_pt = lp_header->mapToScene(
-            QPointF(lp_header->width() * 0.35, lp_header->height() * 0.5)).toPoint();
-        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, lp_hdr_pt);
-        QTest::qWait(40);
-        // 停靠态面板右键菜单仅包含 Float Window 与 Close，绝不包含 Status Bar
-        if (FindTextCenterInWindow(window->contentItem(), QStringLiteral("Status Bar")).x() >= 0) {
-            std::cerr << "[FAIL] Docked panel right-click menu must NOT expose Status Bar option\n";
+        if (!VerifyDockedPanelHeaderNoRightClick(window, lp, "DockedDisplaysPanel")) {
             return 1;
         }
-        if (!ClickText(window, QStringLiteral("Float Window"))) {
-            std::cerr << "[FAIL] Right-clicking Displays Panel header must expose 'Float Window'\n";
+        if (!ClickQmlItem(window, lp_float_btn)) {
+            std::cerr << "[FAIL] Clicking titleBarFloatButton on docked Displays Panel failed\n";
             return 1;
         }
         QTest::qWait(60);
@@ -1769,25 +1870,22 @@ int main(int argc, char* argv[]) {
             lp->isVisible() ||
             detached_layers_win->title() != QStringLiteral("Displays Panel") ||
             detached_layers_win->modality() != Qt::NonModal ||
-            (detached_layers_win->flags() & Qt::FramelessWindowHint) != Qt::FramelessWindowHint) {
-            std::cerr << "[FAIL] Detaching Displays Panel must hide docked panel and open frameless non-modal window 'Displays Panel'\n";
+            (detached_layers_win->flags() & Qt::FramelessWindowHint) != 0) {
+            std::cerr << "[FAIL] Detaching Displays Panel must hide docked panel and open native non-modal window 'Displays Panel'\n";
             return 1;
         }
-        auto* disp_tb = FindItemByObjectName(detached_layers_win->contentItem(), QStringLiteral("windowTitleBar"));
-        auto* disp_tb_dock = disp_tb != nullptr ? FindItemByObjectName(disp_tb, QStringLiteral("titleBarDockButton")) : nullptr;
-        auto* disp_tb_close = disp_tb != nullptr ? FindItemByObjectName(disp_tb, QStringLiteral("titleBarCloseButton")) : nullptr;
-        auto* disp_tb_min = disp_tb != nullptr ? FindItemByObjectName(disp_tb, QStringLiteral("titleBarMinimizeButton")) : nullptr;
-        auto* disp_tb_max = disp_tb != nullptr ? FindItemByObjectName(disp_tb, QStringLiteral("titleBarMaximizeButton")) : nullptr;
-        if (disp_tb == nullptr || disp_tb_dock == nullptr || !disp_tb_dock->isVisible() ||
-            disp_tb_close == nullptr || !disp_tb_close->isVisible() ||
-            disp_tb_min == nullptr || !disp_tb_min->isVisible() ||
-            disp_tb_max == nullptr || !disp_tb_max->isVisible() ||
-            disp_tb_dock->mapToScene(QPointF(0, 0)).x() >= disp_tb_min->mapToScene(QPointF(0, 0)).x() - 40.0) {
-            std::cerr << "[FAIL] Floating Displays window titlebar must place Dock on the left and Min/Max/Close on the right\n";
+        if (!VerifyCustomWindowTitleBarHidden(detached_layers_win, "DetachedDisplaysWindow")) {
+            return 1;
+        }
+        auto* disp_dock_row = FindItemByObjectName(detached_layers_win->contentItem(), QStringLiteral("detachedDockActionRow"));
+        auto* disp_tb_dock = disp_dock_row != nullptr ? FindItemByObjectName(disp_dock_row, QStringLiteral("titleBarDockButton")) : nullptr;
+        if (disp_dock_row == nullptr || disp_tb_dock == nullptr || !disp_tb_dock->isVisible() ||
+            disp_tb_dock->mapToScene(QPointF(0, 0)).x() > 12.0) {
+            std::cerr << "[FAIL] Floating Displays window must place standalone Dock button on the top-left row\n";
             return 1;
         }
 
-        // 验证独立 Displays 窗口带有 3 行状态栏且可通过 View -> Displays -> Status Bar 独立开关
+        // 验证独立 Displays 窗口永久带有 3 行状态栏且 View -> Options -> Displays Panel 不再包含 Status Bar 开关
         auto* displays_status_bar = FindItemByObjectName(
             detached_layers_win->contentItem(), QStringLiteral("detachedPanelStatusBar"));
         auto* displays_status_text = FindItemByObjectName(
@@ -1798,31 +1896,12 @@ int main(int argc, char* argv[]) {
             std::cerr << "[FAIL] Detached Displays window must include a visible 3-line bottom status bar\n";
             return 1;
         }
-        if (!ClickQmlSubMenuItem(window,
-                                 QStringLiteral("view"),
-                                 QStringLiteral("view_pos_displays"),
-                                 QStringLiteral("view_pos_displays_status_bar")) ||
-            displays_status_bar->isVisible()) {
-            std::cerr << "[FAIL] Toggling View -> Options -> Displays Panel -> Status Bar should hide detached window status bar\n";
-            return 1;
-        }
-        if (!ClickQmlSubMenuItem(window,
-                                 QStringLiteral("view"),
-                                 QStringLiteral("view_pos_displays"),
-                                 QStringLiteral("view_pos_displays_status_bar")) ||
-            !displays_status_bar->isVisible()) {
-            std::cerr << "[FAIL] Re-toggling View -> Options -> Displays Panel -> Status Bar should restore detached window status bar\n";
-            return 1;
-        }
-
-        // 验证 View -> Options -> Displays Panel 二级菜单统一命名为 Dock Window / Float Window，且不再显示窗口内 inside 按钮
-        const QVariantMap disp_dock_data =
-            FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_pos_displays_dock"));
-        const QVariantMap disp_float_data =
-            FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_pos_displays_float"));
-        if (disp_dock_data.value(QStringLiteral("label")).toString() != QStringLiteral("Dock Window") ||
-            disp_float_data.value(QStringLiteral("label")).toString() != QStringLiteral("Float Window")) {
-            std::cerr << "[FAIL] View -> Options -> Displays Panel submenu must use 'Dock Window' and 'Float Window'\n";
+        // 验证 View 菜单已移除各面板 Dock Window / Float Window 选项子菜单，且浮动窗口不包含旧版 inside 按钮
+        if (!FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_pos_displays")).isEmpty() ||
+            !FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_pos_displays_dock")).isEmpty() ||
+            !FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_pos_displays_float")).isEmpty() ||
+            !FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_pos_displays_status_bar")).isEmpty()) {
+            std::cerr << "[FAIL] View menu must NOT expose removed Dock/Float or Status Bar options\n";
             return 1;
         }
         if (FindItemByObjectName(detached_layers_win->contentItem(), QStringLiteral("displaysDockInButton")) != nullptr) {
@@ -1830,129 +1909,46 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        // 验证主窗口原生标题栏右键菜单：[Main Status Bar, ---, Minimize, Maximize, Close]，且勾选态实时同步
-        const QStringList main_tb_items = view_model.windowTitlebarMenuItems(window);
-        if (main_tb_items != QStringList{QStringLiteral("Main Status Bar"),
-                                         QStringLiteral("---"),
-                                         QStringLiteral("Minimize"),
-                                         QStringLiteral("Maximize"),
-                                         QStringLiteral("Close")}) {
-            std::cerr << "[FAIL] Main window must register native titlebar menu [Main Status Bar, ---, Minimize, Maximize, Close]\n";
-            return 1;
-        }
-        const bool main_sb_checked_before = view_model.windowTitlebarStatusBarChecked(window);
-        if (main_sb_checked_before != controller.GetState().status_bar_visible ||
-            !view_model.triggerWindowTitlebarToggleStatusBar(window) ||
-            view_model.windowTitlebarStatusBarChecked(window) == main_sb_checked_before) {
-            std::cerr << "[FAIL] Main window titlebar Main Status Bar toggle did not sync state\n";
-            return 1;
-        }
-        view_model.triggerWindowTitlebarToggleStatusBar(window);
-
-        // 验证独立 Displays Panel 窗口标题栏右键菜单（Dock Window / --- / Status Bar / --- / Minimize / Maximize / Close），
-        // 支持实时切换独立状态栏、点击最小化/最大化按钮并触发 Dock Window 回归停靠状态
-        const QStringList disp_tb_items = view_model.windowTitlebarMenuItems(detached_layers_win);
-        if (disp_tb_items != QStringList{QStringLiteral("Dock Window"),
-                                         QStringLiteral("---"),
-                                         QStringLiteral("Status Bar"),
-                                         QStringLiteral("---"),
-                                         QStringLiteral("Minimize"),
-                                         QStringLiteral("Maximize"),
-                                         QStringLiteral("Close")}) {
-            std::cerr << "[FAIL] Detached Displays Panel window must register titlebar menu [Dock Window, ---, Status Bar, ---, Minimize, Maximize, Close]\n";
-            return 1;
-        }
-        // 真实右键点击浮动窗 QML 标题栏，验证弹出统一 AppPopupMenu 含 Dock / Status Bar / Minimize / Maximize / Close
-        const QPoint disp_tb_pt = disp_tb->mapToScene(
-            QPointF(disp_tb->width() * 0.35, disp_tb->height() * 0.5)).toPoint();
-        QTest::mouseClick(detached_layers_win, Qt::RightButton, Qt::NoModifier, disp_tb_pt);
-        QTest::qWait(40);
-        auto* disp_ctx_menu = FindItemByObjectName(
-            detached_layers_win->contentItem(), QStringLiteral("titleBarContextMenu"));
-        if (disp_ctx_menu == nullptr || !disp_ctx_menu->isVisible() ||
-            FindTextCenterInWindow(detached_layers_win->contentItem(), QStringLiteral("Dock Window")).x() < 0 ||
-            FindTextCenterInWindow(detached_layers_win->contentItem(), QStringLiteral("Status Bar")).x() < 0 ||
-            FindTextCenterInWindow(detached_layers_win->contentItem(), QStringLiteral("Minimize")).x() < 0 ||
-            FindTextCenterInWindow(detached_layers_win->contentItem(), QStringLiteral("Maximize")).x() < 0 ||
-            FindTextCenterInWindow(detached_layers_win->contentItem(), QStringLiteral("Close")).x() < 0) {
-            std::cerr << "[FAIL] Right-clicking floating Displays QML titlebar must show [Dock Window, Status Bar, Minimize, Maximize, Close]\n";
-            return 1;
-        }
-        if (!ClickText(detached_layers_win, QStringLiteral("Status Bar"))) {
-            return 1;
-        }
-        QTest::qWait(40);
-        if (displays_status_bar->isVisible()) {
-            std::cerr << "[FAIL] Clicking Status Bar in floating Displays QML titlebar menu must hide status bar\n";
-            return 1;
-        }
-        view_model.triggerWindowTitlebarToggleStatusBar(detached_layers_win);
-        QTest::qWait(30);
-
-        // 真实点击浮动窗 Maximize / Restore 与 Minimize 按钮验证功能生效
-        if (!ClickQmlItem(detached_layers_win, disp_tb_max) ||
-            !view_model.isWindowMaximized(detached_layers_win)) {
-            std::cerr << "[FAIL] Clicking Maximize button on floating Displays window must maximize it\n";
-            return 1;
-        }
-        if (!ClickQmlItem(detached_layers_win, disp_tb_max) ||
-            view_model.isWindowMaximized(detached_layers_win)) {
-            std::cerr << "[FAIL] Clicking Restore button on maximized floating Displays window must restore it\n";
-            return 1;
-        }
-        if (!ClickQmlItem(detached_layers_win, disp_tb_min) ||
-            detached_layers_win->visibility() != QWindow::Minimized) {
-            std::cerr << "[FAIL] Clicking Minimize button on floating Displays window must minimize it\n";
-            return 1;
-        }
-        view_model.restoreWindow(detached_layers_win);
-        QTest::qWait(40);
-
         if (!ClickQmlItem(detached_layers_win, disp_tb_dock)) {
             std::cerr << "[FAIL] Clicking titleBarDockButton on floating Displays failed\n";
             return 1;
         }
         QTest::qWait(50);
         if (detached_layers_win->isVisible() || !lp->isVisible() || lp->property("detached").toBool()) {
-            std::cerr << "[FAIL] Clicking Dock button in unified titlebar must dock Displays back to sidebar\n";
+            std::cerr << "[FAIL] Clicking Dock button must dock Displays back to sidebar\n";
             return 1;
         }
 
-        // 再次通过标题栏右键菜单弹出并触发原生标题栏 Close：隐藏面板并复位 detached，再从 View -> Displays -> Sidebar 打开应恢复停靠
-        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, lp_hdr_pt);
-        QTest::qWait(40);
-        if (!ClickText(window, QStringLiteral("Float Window"))) {
+        // 再次通过停靠态 Float 按钮弹出并关闭原生窗口：隐藏面板并复位 detached，再从 View 菜单打开应恢复停靠
+        if (!ClickQmlItem(window, lp_float_btn)) {
+            std::cerr << "[FAIL] Clicking titleBarFloatButton to re-float Displays Panel failed\n";
             return 1;
         }
         QTest::qWait(50);
-        if (!view_model.triggerWindowTitlebarClose(detached_layers_win)) {
-            std::cerr << "[FAIL] Triggering titlebar Close on Displays Panel failed\n";
-            return 1;
-        }
+        detached_layers_win->close();
         QTest::qWait(50);
         if (detached_layers_win->isVisible() || controller.GetState().left_panel_visible ||
             lp->property("detached").toBool()) {
-            std::cerr << "[FAIL] Triggering titlebar Close should hide panel and reset detached flag\n";
+            std::cerr << "[FAIL] Closing detached Displays window should hide panel and reset detached flag\n";
             return 1;
         }
 
-        // 将隐藏态的 Displays Panel 切回 Dock Window 后再勾选显示，应恢复停靠
-        if (!ClickQmlSubMenuItem(window,
-                                 QStringLiteral("view"),
-                                 QStringLiteral("view_pos_displays"),
-                                 QStringLiteral("view_pos_displays_dock")) ||
-            !ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_displays"))) {
+        // 关闭浮动态 Displays Panel 后，直接从 View 菜单重新打开必须默认以 Dock 模式启动
+        if (!ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_displays"))) {
             return 1;
         }
         QTest::qWait(40);
         if (!controller.GetState().left_panel_visible || !lp->isVisible() || detached_layers_win->isVisible()) {
-            std::cerr << "[FAIL] Reopening closed detached panel after switching to Dock Window must dock it back\n";
+            std::cerr << "[FAIL] Reopening closed detached panel must always start in Dock mode\n";
             return 1;
         }
 
-        // 16.2.5 验证多 LogView 停靠等分、动态 View -> Logs - <name> 菜单、独立窗口标题 "Logs - <name>" 与 Window 菜单窗口列表
+        // 16.2.5 验证统一单一 Logs Panel：标题栏下方下拉列表切换已勾选 LogView、空态提示、标题栏 Float/Dock 按钮与 Window 菜单
         {
-            // 先确保第一个 LogView 启用，再新增第二个 LogView 并同时打开 Debug，三者在右侧停靠栏应上下 3 等分
+            // 先关闭 Logs Panel，验证勾选/新增 LogView 渲染器不会自动打开 Logs Panel
+            view_model.setLogPanelVisible(false);
+            QTest::qWait(30);
+
             std::string first_log_id;
             for (const auto& r : controller.GetState().renderers) {
                 if (r && r->Kind() == robot_replay::RendererKind::LogView) {
@@ -1975,166 +1971,193 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
             const std::string second_log_id = *add_log2_res.data.FindField("id")->AsString();
-            if (!controller.GetState().debug_panel_visible) {
-                ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_debug"));
-                QTest::qWait(60);
+            QTest::qWait(40);
+            if (controller.GetState().logs_panel_visible) {
+                std::cerr << "[FAIL] Adding/enabling LogView renderers must NOT auto-open Logs Panel\n";
+                return 1;
             }
 
-            auto* log_panel_1 = FindItemByObjectName(window->contentItem(), QStringLiteral("logPanel"));
-            auto* log_panel_2 = FindItemByObjectName(
+            // 通过 View 菜单显式打开单一 Logs Panel 与 Debug Panel：二者在右侧边栏上下 2 等分
+            if (!ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_logs"))) {
+                return 1;
+            }
+            if (!controller.GetState().debug_panel_visible) {
+                ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_debug"));
+            }
+            QTest::qWait(60);
+
+            auto* log_panel = FindItemByObjectName(window->contentItem(), QStringLiteral("logPanel"));
+            auto* legacy_log_panel_2 = FindItemByObjectName(
                 window->contentItem(), QStringLiteral("logPanel_") + QString::fromStdString(second_log_id));
             auto* dbg_panel = window->findChild<QQuickItem*>(QStringLiteral("debugPanel"));
-            if (log_panel_1 == nullptr || log_panel_2 == nullptr || dbg_panel == nullptr ||
-                !log_panel_1->isVisible() || !log_panel_2->isVisible() || !dbg_panel->isVisible() ||
+            if (log_panel == nullptr || legacy_log_panel_2 != nullptr || dbg_panel == nullptr ||
+                !log_panel->isVisible() || !dbg_panel->isVisible() ||
+                log_panel->property("title").toString() != QStringLiteral("Logs Panel") ||
                 dbg_panel->property("title").toString() != QStringLiteral("Debug Panel") ||
-                std::abs(log_panel_1->height() - log_panel_2->height()) > 3.0 ||
-                std::abs(log_panel_2->height() - dbg_panel->height()) > 3.0) {
-                std::cerr << "[FAIL] Two docked Logs + Debug must split right sidebar height equally (h1="
-                          << (log_panel_1 ? log_panel_1->height() : -1) << ", h2="
-                          << (log_panel_2 ? log_panel_2->height() : -1) << ", hDbg="
+                std::abs(log_panel->height() - dbg_panel->height()) > 3.0) {
+                std::cerr << "[FAIL] Unified single Logs Panel + Debug must split right sidebar equally (hLog="
+                          << (log_panel ? log_panel->height() : -1) << ", hDbg="
                           << (dbg_panel ? dbg_panel->height() : -1) << ")\n";
                 return 1;
             }
-
-            // 验证动态 View -> Options -> Logs Panel - Planner Log 二级菜单存在，且选择 Float Window 后独立窗口标题为 "Logs Panel - Planner Log"
-            const QString log2_pos_id =
-                QStringLiteral("view_pos_log_") + QString::fromStdString(second_log_id);
-            const QVariantMap log2_menu_data =
-                FindQmlMenuItemData(window, QStringLiteral("view"), log2_pos_id);
-            if (log2_menu_data.value(QStringLiteral("label")).toString() != QStringLiteral("Logs Panel - Planner Log")) {
-                std::cerr << "[FAIL] Dynamic View submenu 'Logs Panel - Planner Log' missing or wrong title\n";
+            if (!VerifyDockedPanelHeaderNoRightClick(window, log_panel, "DockedLogPanel") ||
+                !VerifyDockedPanelHeaderNoRightClick(window, dbg_panel, "DockedDebugPanel")) {
                 return 1;
             }
 
-            if (!ClickQmlSubMenuItem(window,
-                                     QStringLiteral("view"),
-                                     log2_pos_id,
-                                     log2_pos_id + QStringLiteral("_float"))) {
+            // 验证 Logs Panel 标题栏下方下拉列表仅列出已勾选 LogView 并支持切换
+            auto* log_selector_drop = FindItemByObjectName(log_panel, QStringLiteral("logViewSelectorDropdown"));
+            auto* log_empty_text = FindItemByObjectName(log_panel, QStringLiteral("logEmptyStateText"));
+            if (log_selector_drop == nullptr || !log_selector_drop->isVisible() ||
+                !log_selector_drop->property("enabledState").toBool() ||
+                (log_empty_text != nullptr && log_empty_text->isVisible())) {
+                std::cerr << "[FAIL] Logs Panel must show enabled logViewSelectorDropdown and hide empty state when LogViews are enabled\n";
+                return 1;
+            }
+            view_model.setActiveLogViewId(QString::fromStdString(second_log_id));
+            QTest::qWait(40);
+            if (view_model.ActiveLogViewId() != QString::fromStdString(second_log_id) ||
+                log_selector_drop->property("displayTextOverride").toString() != QStringLiteral("Planner Log")) {
+                std::cerr << "[FAIL] Switching Logs Panel dropdown to second LogView failed\n";
+                return 1;
+            }
+
+            // 取消勾选全部 LogView 渲染器：Logs Panel 不自动关闭，下拉列表为空并显示空态提示
+            robot_replay::JsonValue dis_first_tmp = robot_replay::JsonValue::MakeObject();
+            dis_first_tmp.SetField("id", first_log_id);
+            dis_first_tmp.SetField("enabled", false);
+            controller.ExecuteCommand("renderer.update", dis_first_tmp);
+            robot_replay::JsonValue dis_second_tmp = robot_replay::JsonValue::MakeObject();
+            dis_second_tmp.SetField("id", second_log_id);
+            dis_second_tmp.SetField("enabled", false);
+            controller.ExecuteCommand("renderer.update", dis_second_tmp);
+            QTest::qWait(40);
+            if (!controller.GetState().logs_panel_visible || !log_panel->isVisible() ||
+                log_selector_drop->property("enabledState").toBool() ||
+                log_empty_text == nullptr || !log_empty_text->isVisible()) {
+                std::cerr << "[FAIL] Unchecking all LogViews must keep Logs Panel open and display empty state prompt\n";
+                return 1;
+            }
+
+            // 重新勾选 LogView 后恢复列表，并通过停靠标题栏左侧 Float 按钮进入浮动窗口
+            en_first.SetField("enabled", true);
+            controller.ExecuteCommand("renderer.update", en_first);
+            robot_replay::JsonValue en_second = robot_replay::JsonValue::MakeObject();
+            en_second.SetField("id", second_log_id);
+            en_second.SetField("enabled", true);
+            controller.ExecuteCommand("renderer.update", en_second);
+            QTest::qWait(40);
+
+            auto* log_float_btn = FindItemByObjectName(log_panel, QStringLiteral("titleBarFloatButton"));
+            if (log_float_btn == nullptr || !ClickQmlItem(window, log_float_btn)) {
+                std::cerr << "[FAIL] Clicking titleBarFloatButton on docked Logs Panel failed\n";
                 return 1;
             }
             QTest::qWait(60);
 
-            auto* log2_win = log_panel_2->property("detachedWindowItem").value<QQuickWindow*>();
-            if (log2_win == nullptr || !log2_win->isVisible() ||
-                log2_win->title() != QStringLiteral("Logs Panel - Planner Log")) {
-                std::cerr << "[FAIL] Detached second LogView window must be visible with title 'Logs Panel - Planner Log'\n";
+            auto* log_win = log_panel->property("detachedWindowItem").value<QQuickWindow*>();
+            if (log_win == nullptr || !log_win->isVisible() ||
+                log_win->title() != QStringLiteral("Logs Panel")) {
+                std::cerr << "[FAIL] Detached Logs Panel window must be visible with title 'Logs Panel'\n";
                 return 1;
             }
-            if (FindItemByObjectName(log2_win->contentItem(), QStringLiteral("logsDockInButton")) != nullptr) {
+            if (FindItemByObjectName(log_win->contentItem(), QStringLiteral("logsDockInButton")) != nullptr) {
                 std::cerr << "[FAIL] Detached Logs window must NOT contain removed inside button\n";
                 return 1;
             }
-            const QStringList log2_tb_items = view_model.windowTitlebarMenuItems(log2_win);
-            if (log2_tb_items != QStringList{QStringLiteral("Dock Window"),
-                                             QStringLiteral("---"),
-                                             QStringLiteral("Status Bar"),
-                                             QStringLiteral("---"),
-                                             QStringLiteral("Minimize"),
-                                             QStringLiteral("Maximize"),
-                                             QStringLiteral("Close")}) {
-                std::cerr << "[FAIL] Detached Logs window must register titlebar menu [Dock Window, ---, Status Bar, ---, Minimize, Maximize, Close]\n";
+            if (!VerifyCustomWindowTitleBarHidden(log_win, "DetachedLogsWindow")) {
                 return 1;
             }
 
-            // 验证独立 Logs 窗口在开启底部 3 行状态栏时，高亮行严格位于状态栏之上（无遮挡），且仍遵循最小滚动距离规则
-            auto* log2_status = FindItemByObjectName(log2_win->contentItem(), QStringLiteral("detachedPanelStatusBar"));
-            auto* log2_list = FindItemByObjectName(log2_win->contentItem(), QStringLiteral("logListView"));
-            if (log2_status == nullptr || log2_list == nullptr || !log2_status->isVisible()) {
+            // 验证独立 Logs 窗口永久开启底部 3 行状态栏，且日志列表严格位于状态栏之上（无遮挡）
+            auto* log_status = FindItemByObjectName(log_win->contentItem(), QStringLiteral("detachedPanelStatusBar"));
+            auto* log_list = FindItemByObjectName(log_win->contentItem(), QStringLiteral("logListView"));
+            if (log_status == nullptr || log_list == nullptr || !log_status->isVisible()) {
                 std::cerr << "[FAIL] Detached Logs window must expose visible 3-line status bar and logListView\n";
                 return 1;
             }
-            const double log2_list_bottom =
-                log2_list->mapToScene(QPointF(0, log2_list->height())).y();
-            const double log2_status_top = log2_status->mapToScene(QPointF(0, 0)).y();
-            if (log2_list_bottom > log2_status_top + 0.5) {
+            const double log_list_bottom =
+                log_list->mapToScene(QPointF(0, log_list->height())).y();
+            const double log_status_top = log_status->mapToScene(QPointF(0, 0)).y();
+            if (log_list_bottom > log_status_top + 0.5) {
                 std::cerr << "[FAIL] Detached logListView bottom must stay strictly above 3-line status bar ("
-                          << log2_list_bottom << " > " << log2_status_top << ")\n";
+                          << log_list_bottom << " > " << log_status_top << ")\n";
                 return 1;
             }
 
-            // 验证窗口内状态栏可由 View -> Options -> Logs Panel - Planner Log -> Status Bar 独立切换且列表可视区同步扩展
-            const double log2_height_with_sb = log2_list->height();
-            if (!ClickQmlSubMenuItem(window,
-                                     QStringLiteral("view"),
-                                     log2_pos_id,
-                                     log2_pos_id + QStringLiteral("_status_bar"))) {
-                return 1;
-            }
-            QTest::qWait(40);
-            if (log2_status->isVisible() || log2_list->height() <= log2_height_with_sb + 40.0) {
-                std::cerr << "[FAIL] Toggling Logs Status Bar off must hide it and expand logListView height\n";
-                return 1;
-            }
-            if (!ClickQmlSubMenuItem(window,
-                                     QStringLiteral("view"),
-                                     log2_pos_id,
-                                     log2_pos_id + QStringLiteral("_status_bar"))) {
-                return 1;
-            }
-            QTest::qWait(40);
-
-            // 验证 Window 菜单仅列出主窗口与当前打开的独立窗口项，且点击切换活动窗口时对勾正确同步
-            const QString win_log2_id =
-                QStringLiteral("window_activate_log_") + QString::fromStdString(second_log_id);
+            // 验证 Window 菜单列出主窗口与当前打开的独立 Logs Panel 窗口
+            const QString win_logs_id = QStringLiteral("window_activate_logs");
             const QVariantMap win_main_data =
                 FindQmlMenuItemData(window, QStringLiteral("window"), QStringLiteral("window_activate_main"));
-            const QVariantMap win_log2_data =
-                FindQmlMenuItemData(window, QStringLiteral("window"), win_log2_id);
-            if (win_main_data.isEmpty() || win_log2_data.isEmpty() ||
-                win_log2_data.value(QStringLiteral("label")).toString() != QStringLiteral("Logs Panel - Planner Log")) {
-                std::cerr << "[FAIL] Window menu must list Robot Replay and Logs Panel - Planner Log\n";
+            const QVariantMap win_logs_data =
+                FindQmlMenuItemData(window, QStringLiteral("window"), win_logs_id);
+            if (win_main_data.isEmpty() || win_logs_data.isEmpty() ||
+                win_logs_data.value(QStringLiteral("label")).toString() != QStringLiteral("Logs Panel")) {
+                std::cerr << "[FAIL] Window menu must list Robot Replay and Logs Panel\n";
                 return 1;
             }
 
-            ClickQmlMenuItem(window, QStringLiteral("window"), win_log2_id);
+            ClickQmlMenuItem(window, QStringLiteral("window"), win_logs_id);
             QTest::qWait(40);
-            if (!FindQmlMenuItemData(window, QStringLiteral("window"), win_log2_id).value(QStringLiteral("checked")).toBool() ||
+            if (!FindQmlMenuItemData(window, QStringLiteral("window"), win_logs_id).value(QStringLiteral("checked")).toBool() ||
                 FindQmlMenuItemData(window, QStringLiteral("window"), QStringLiteral("window_activate_main")).value(QStringLiteral("checked")).toBool()) {
-                std::cerr << "[FAIL] Selecting 'Logs Panel - Planner Log' in Window menu must check it as active window\n";
+                std::cerr << "[FAIL] Selecting 'Logs Panel' in Window menu must check it as active window\n";
                 return 1;
             }
 
             ClickQmlMenuItem(window, QStringLiteral("window"), QStringLiteral("window_activate_main"));
             QTest::qWait(40);
             if (!FindQmlMenuItemData(window, QStringLiteral("window"), QStringLiteral("window_activate_main")).value(QStringLiteral("checked")).toBool() ||
-                FindQmlMenuItemData(window, QStringLiteral("window"), win_log2_id).value(QStringLiteral("checked")).toBool()) {
+                FindQmlMenuItemData(window, QStringLiteral("window"), win_logs_id).value(QStringLiteral("checked")).toBool()) {
                 std::cerr << "[FAIL] Selecting 'Robot Replay' in Window menu must check main window as active\n";
                 return 1;
             }
 
-            // 验证 Debug 浮动窗口同样具备系统标题栏右键菜单且无旧版 inside 按钮
-            if (!ClickQmlSubMenuItem(window,
-                                     QStringLiteral("view"),
-                                     QStringLiteral("view_pos_debug"),
-                                     QStringLiteral("view_pos_debug_float"))) {
+            // 关闭浮动 Logs Panel 后再次通过 View 菜单打开，必须以 Dock 模式出现
+            log_win->close();
+            QTest::qWait(40);
+            if (log_win->isVisible() || controller.GetState().logs_panel_visible) {
+                std::cerr << "[FAIL] Closing floating Logs Panel must hide it\n";
+                return 1;
+            }
+            if (!ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_logs"))) {
+                return 1;
+            }
+            QTest::qWait(40);
+            if (!controller.GetState().logs_panel_visible || !log_panel->isVisible() || log_win->isVisible()) {
+                std::cerr << "[FAIL] Reopening closed floating Logs Panel must start in Dock mode\n";
+                return 1;
+            }
+
+            // 验证 Debug 浮动窗口通过 Float 按钮弹出，无自绘标题栏，第一行提供独立 Dock 按钮
+            auto* dbg_float_btn = FindItemByObjectName(dbg_panel, QStringLiteral("titleBarFloatButton"));
+            if (dbg_float_btn == nullptr || !ClickQmlItem(window, dbg_float_btn)) {
+                std::cerr << "[FAIL] Clicking titleBarFloatButton on docked Debug Panel failed\n";
                 return 1;
             }
             QTest::qWait(50);
             auto* dbg_win = dbg_panel->property("detachedWindowItem").value<QQuickWindow*>();
             if (dbg_win == nullptr || !dbg_win->isVisible() ||
                 dbg_win->title() != QStringLiteral("Debug Panel") ||
-                FindItemByObjectName(dbg_win->contentItem(), QStringLiteral("debugDockInButton")) != nullptr ||
-                view_model.windowTitlebarMenuItems(dbg_win) !=
-                    QStringList{QStringLiteral("Dock Window"),
-                                QStringLiteral("---"),
-                                QStringLiteral("Status Bar"),
-                                QStringLiteral("---"),
-                                QStringLiteral("Minimize"),
-                                QStringLiteral("Maximize"),
-                                QStringLiteral("Close")}) {
-                std::cerr << "[FAIL] Floating Debug Panel window must register titlebar menu [Dock Window, ---, Status Bar, ---, Minimize, Maximize, Close] and omit removed inside button\n";
+                FindItemByObjectName(dbg_win->contentItem(), QStringLiteral("debugDockInButton")) != nullptr) {
+                std::cerr << "[FAIL] Floating Debug Panel window must open with native frame and omit removed inside button\n";
                 return 1;
             }
-            if (!view_model.triggerWindowTitlebarDock(dbg_win)) {
+            if (!VerifyCustomWindowTitleBarHidden(dbg_win, "DetachedDebugWindow")) {
+                return 1;
+            }
+            auto* dbg_dock_btn = FindItemByObjectName(dbg_win->contentItem(), QStringLiteral("titleBarDockButton"));
+            if (dbg_dock_btn == nullptr || !ClickQmlItem(dbg_win, dbg_dock_btn)) {
+                std::cerr << "[FAIL] Clicking Dock button on floating Debug window failed\n";
                 return 1;
             }
             QTest::qWait(50);
             if (dbg_win->isVisible() || !dbg_panel->isVisible()) {
-                std::cerr << "[FAIL] Triggering Dock Window on floating Debug titlebar menu must re-dock Debug\n";
+                std::cerr << "[FAIL] Clicking Dock button on floating Debug window must re-dock Debug\n";
                 return 1;
             }
 
-            // 清理临时新增的第二个 LogView 并关闭 Debug/第一个 LogView 恢复干净状态
+            // 清理临时新增的第二个 LogView 并关闭 Logs/Debug 恢复干净状态
             robot_replay::JsonValue rm_log2 = robot_replay::JsonValue::MakeObject();
             rm_log2.SetField("id", second_log_id);
             controller.ExecuteCommand("renderer.remove", rm_log2);
@@ -2142,6 +2165,7 @@ int main(int argc, char* argv[]) {
             dis_first.SetField("id", first_log_id);
             dis_first.SetField("enabled", false);
             controller.ExecuteCommand("renderer.update", dis_first);
+            view_model.setLogPanelVisible(false);
             QTest::qWait(40);
             if (controller.GetState().debug_panel_visible) {
                 ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_debug"));
@@ -2229,65 +2253,58 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    // 16.5 验证独立自绘 QML 菜单栏组件（AppMenuBar）：
-    // - 位于主窗口最顶部，包含 Robot Replay 图标 / File / View / Window 四项；
-    // - View 菜单第一组仅控制显隐勾选，第二组各窗口 Position 子菜单仅含 Dock / Float Window，二者完全正交；
+    // 16.5 验证主窗口左侧自定义 QML 菜单栏已彻底移除，改为原生全局菜单栏同步：
+    // - 场景树中不再存在 appMenuBar 或任何自定义顶层触发按钮；
+    // - 原生全局菜单栏包含 Robot Replay / File / View / Window 四项，所有菜单项均保持现状；
     // - Window 菜单仅列出当前已打开的窗口名并支持点击置前。
     {
-        auto* custom_menu_bar = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBar"));
-        auto* trig_app = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBarTrigger_app"));
-        auto* trig_file = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBarTrigger_file"));
-        auto* trig_view = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBarTrigger_view"));
-        auto* trig_win = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBarTrigger_window"));
-        if (custom_menu_bar == nullptr || !custom_menu_bar->isVisible() ||
-            custom_menu_bar->mapToScene(QPointF(0, 0)).y() > 1.5 ||
-            trig_app == nullptr || trig_file == nullptr ||
-            trig_view == nullptr || trig_win == nullptr) {
-            std::cerr << "[FAIL] Custom AppMenuBar must be visible at window top with app/file/view/window triggers\n";
+        if (FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBar")) != nullptr ||
+            FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBarTrigger_app")) != nullptr ||
+            FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBarTrigger_file")) != nullptr ||
+            FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBarTrigger_view")) != nullptr ||
+            FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuBarTrigger_window")) != nullptr) {
+            std::cerr << "[FAIL] Custom QML AppMenuBar must be completely removed from main window\n";
             return 1;
         }
 
-        // 1) 验证 Robot Replay 图标菜单：包含 About / Preferences... / Quit，点击 About 打开关于窗口
-        click_item(trig_app);
-        QTest::qWait(30);
-        auto* item_about = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_app_about"));
-        auto* item_prefs = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_app_preferences"));
-        auto* item_quit = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_app_quit"));
-        if (item_about == nullptr || item_prefs == nullptr || item_quit == nullptr ||
-            !item_about->isVisible()) {
-            std::cerr << "[FAIL] Custom app icon menu must expose About, Preferences..., and Quit\n";
+        const QVariantList native_menus = robot_replay::GetNativeMenuBarModel();
+        if (native_menus.size() != 4 ||
+            native_menus[0].toMap().value(QStringLiteral("id")).toString() != QStringLiteral("app") ||
+            native_menus[1].toMap().value(QStringLiteral("id")).toString() != QStringLiteral("file") ||
+            native_menus[2].toMap().value(QStringLiteral("id")).toString() != QStringLiteral("view") ||
+            native_menus[3].toMap().value(QStringLiteral("id")).toString() != QStringLiteral("window")) {
+            std::cerr << "[FAIL] Native global menu bar must expose app/file/view/window top menus\n";
             return 1;
         }
-        click_item(item_about);
+
+        // 1) 验证应用菜单：包含 About / Preferences... / Quit，触发 About 打开关于窗口
+        if (FindQmlMenuItemData(window, QStringLiteral("app"), QStringLiteral("app_about")).isEmpty() ||
+            FindQmlMenuItemData(window, QStringLiteral("app"), QStringLiteral("app_preferences")).isEmpty() ||
+            FindQmlMenuItemData(window, QStringLiteral("app"), QStringLiteral("app_quit")).isEmpty()) {
+            std::cerr << "[FAIL] Native app menu must expose About, Preferences..., and Quit\n";
+            return 1;
+        }
+        if (!ClickQmlMenuItem(window, QStringLiteral("app"), QStringLiteral("app_about"))) {
+            return 1;
+        }
         QTest::qWait(40);
         auto* custom_about_win = window->findChild<QQuickWindow*>(QStringLiteral("aboutWindow"));
         if (custom_about_win == nullptr || !custom_about_win->isVisible()) {
-            std::cerr << "[FAIL] Clicking About in custom AppMenuBar must open AboutWindow\n";
+            std::cerr << "[FAIL] Triggering About in native menu bar must open AboutWindow\n";
             return 1;
         }
         custom_about_win->close();
         QTest::qWait(30);
 
         // 2) 验证 File 菜单：包含 Open Log Directory... / Save Layout / Revert Layout Changes
-        click_item(trig_file);
-        QTest::qWait(30);
-        auto* item_open = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_file_open_log_dir"));
-        auto* item_save = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_file_save_layout"));
-        auto* item_revert = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_file_revert_layout"));
-        if (item_open == nullptr || item_save == nullptr || item_revert == nullptr ||
-            !item_open->isVisible()) {
-            std::cerr << "[FAIL] Custom File menu must expose Open Log Directory..., Save Layout, and Revert Layout Changes\n";
-            return 1;
-        }
-        // 再次点击 File 顶层按钮应关闭菜单
-        click_item(trig_file);
-        QTest::qWait(20);
-        if (custom_menu_bar->property("menuOpen").toBool()) {
-            std::cerr << "[FAIL] Clicking active custom menu bar trigger must toggle menu closed\n";
+        if (FindQmlMenuItemData(window, QStringLiteral("file"), QStringLiteral("file_open_log_dir")).isEmpty() ||
+            FindQmlMenuItemData(window, QStringLiteral("file"), QStringLiteral("file_save_layout")).isEmpty() ||
+            FindQmlMenuItemData(window, QStringLiteral("file"), QStringLiteral("file_revert_layout")).isEmpty()) {
+            std::cerr << "[FAIL] Native File menu must expose Open Log Directory..., Save Layout, and Revert Layout Changes\n";
             return 1;
         }
 
-        // 3) 验证 View 菜单：第一组显隐与第二组 Position (仅 Dock / Float Window) 完全正交
+        // 3) 验证 View 菜单：仅保留 Layout 显隐开关，不含已移除的 Options 与各窗口 Dock/Float 子菜单
         // 先确保 Displays 当前处于可见且停靠状态
         robot_replay::JsonValue show_disp = robot_replay::JsonValue::MakeObject();
         show_disp.SetField("visible", true);
@@ -2303,250 +2320,84 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        // 3a) 打开 View -> 验证 Options 不可点击分组小标题及其下精简面板名称，
-        // 且停靠态时 Status Bar 处于禁用态；点击 Float Window 弹出独立窗后 Status Bar 变为可用并可切换
-        click_item(trig_view);
-        QTest::qWait(30);
-        const QVariantList view_primary_items = custom_menu_bar->property("activePrimaryItems").toList();
+        const QVariantList view_primary_items = FindNativeMenuItems(QStringLiteral("view"));
         bool found_layout_section = false;
         bool found_options_section = false;
-        bool found_disp_options_item = false;
-        bool found_dbg_options_item = false;
+        bool found_any_pos_item = false;
         for (const QVariant& item_var : view_primary_items) {
             const QVariantMap m = item_var.toMap();
+            const QString id_str = m.value(QStringLiteral("id")).toString();
             if (m.value(QStringLiteral("type")).toString() == QStringLiteral("section") &&
                 m.value(QStringLiteral("label")).toString() == QStringLiteral("Layout")) {
                 found_layout_section = true;
             } else if (m.value(QStringLiteral("type")).toString() == QStringLiteral("section") &&
                        m.value(QStringLiteral("label")).toString() == QStringLiteral("Options")) {
                 found_options_section = true;
-            } else if (m.value(QStringLiteral("id")).toString() == QStringLiteral("view_pos_displays") &&
-                       m.value(QStringLiteral("label")).toString() == QStringLiteral("Displays Panel")) {
-                found_disp_options_item = true;
-            } else if (m.value(QStringLiteral("id")).toString() == QStringLiteral("view_pos_debug") &&
-                       m.value(QStringLiteral("label")).toString() == QStringLiteral("Debug Panel")) {
-                found_dbg_options_item = true;
+            } else if (id_str.startsWith(QStringLiteral("view_pos_"))) {
+                found_any_pos_item = true;
             }
         }
-        auto* layout_section = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuSection_view_layout"));
-        auto* options_section = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuSection_view_options"));
-        auto* item_disp_pos = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_pos_displays"));
-        auto* item_dbg_pos = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_pos_debug"));
-        auto* item_toggle_sb = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_toggle_main_status_bar"));
-        if (layout_section == nullptr || options_section == nullptr ||
-            item_disp_pos == nullptr || item_dbg_pos == nullptr ||
-            item_toggle_sb == nullptr || !found_layout_section || !found_options_section ||
-            !found_disp_options_item || !found_dbg_options_item) {
-            std::cerr << "[FAIL] Custom View menu missing 'Layout'/'Options' section headers or concise panel option items\n";
+        if (FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_toggle_logs")).isEmpty() ||
+            !FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_toggle_main_status_bar")).isEmpty() ||
+            !found_layout_section || found_options_section || found_any_pos_item) {
+            std::cerr << "[FAIL] Native View menu must expose Layout toggles including single Logs Panel, and NO Options/Dock/Float items\n";
             return 1;
         }
-        // 点击不可交互的 Options 小标题不应收起菜单
-        click_item(options_section);
-        QTest::qWait(20);
-        if (!custom_menu_bar->property("menuOpen").toBool()) {
-            std::cerr << "[FAIL] Clicking non-interactive 'Options' section header must not close menu\n";
+
+        // 通过停靠态 Displays Panel 标题栏左侧 Float 按钮弹出浮动窗口（唯一进入 Float 模式的入口）
+        auto* lp_float_btn2 = FindItemByObjectName(lp_item, QStringLiteral("titleBarFloatButton"));
+        if (lp_float_btn2 == nullptr || !ClickQmlItem(window, lp_float_btn2)) {
+            std::cerr << "[FAIL] Clicking titleBarFloatButton on docked Displays Panel failed\n";
             return 1;
         }
-        click_item(item_disp_pos);
-        QTest::qWait(30);
-        auto* sub_disp_dock = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_pos_displays_dock"));
-        auto* sub_disp_float = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_pos_displays_float"));
-        auto* sub_disp_sb = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_pos_displays_status_bar"));
-        const QVariantList sub_items = custom_menu_bar->property("activeSubmenuItems").toList();
-        if (sub_disp_dock == nullptr || sub_disp_float == nullptr || sub_disp_sb == nullptr ||
-            sub_items.size() != 4 ||
-            sub_items[0].toMap().value(QStringLiteral("label")).toString() != QStringLiteral("Dock Window") ||
-            sub_items[1].toMap().value(QStringLiteral("label")).toString() != QStringLiteral("Float Window") ||
-            sub_items[2].toMap().value(QStringLiteral("type")).toString() != QStringLiteral("separator") ||
-            sub_items[3].toMap().value(QStringLiteral("label")).toString() != QStringLiteral("Status Bar") ||
-            sub_items[3].toMap().value(QStringLiteral("enabled")).toBool()) {
-            std::cerr << "[FAIL] Displays Panel Position submenu must be [Dock Window, Float Window, separator, disabled Status Bar] while docked\n";
-            return 1;
-        }
-        click_item(sub_disp_float);
         QTest::qWait(50);
         if (!controller.GetState().left_panel_visible || !lp_detached_win->isVisible() ||
             window->property("displaysPosition").toString() != QStringLiteral("float")) {
-            std::cerr << "[FAIL] Setting Displays Panel Position -> Float Window while visible must float Displays Panel\n";
+            std::cerr << "[FAIL] Clicking titleBarFloatButton must float Displays Panel\n";
             return 1;
         }
-
-        // 3a-2) 切换至 Float Window 后，Status Bar 菜单项必须变为可用状态且能切换独立窗口状态栏
-        click_item(trig_view);
-        QTest::qWait(30);
-        item_disp_pos = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_pos_displays"));
-        if (item_disp_pos == nullptr) {
-            std::cerr << "[FAIL] Missing Displays Panel Position item after floating\n";
-            return 1;
-        }
-        click_item(item_disp_pos);
-        QTest::qWait(30);
-        const QVariantList sub_items_float = custom_menu_bar->property("activeSubmenuItems").toList();
-        sub_disp_sb = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_pos_displays_status_bar"));
-        if (sub_disp_sb == nullptr || sub_items_float.size() != 4 ||
-            !sub_items_float[3].toMap().value(QStringLiteral("enabled")).toBool()) {
-            std::cerr << "[FAIL] Position -> Status Bar must be enabled when panel position is Float Window\n";
-            return 1;
-        }
-        const bool disp_sb_before = lp_item->property("statusBarVisible").toBool();
-        click_item(sub_disp_sb);
-        QTest::qWait(40);
-        if (lp_item->property("statusBarVisible").toBool() == disp_sb_before) {
-            std::cerr << "[FAIL] Clicking Position -> Status Bar while floating must toggle panel status bar\n";
-            return 1;
-        }
-        // 恢复独立窗口状态栏可见状态
-        click_item(trig_view);
-        QTest::qWait(30);
-        item_disp_pos = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_pos_displays"));
-        click_item(item_disp_pos);
-        QTest::qWait(30);
-        sub_disp_sb = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_pos_displays_status_bar"));
-        click_item(sub_disp_sb);
-        QTest::qWait(40);
 
         // 3b) 在 Window 菜单中确认仅列出当前打开窗口（Robot Replay + Displays，无 Minimize/Zoom/Bring All to Front）
-        click_item(trig_win);
-        QTest::qWait(30);
-        const QVariantList win_menu_items = custom_menu_bar->property("activePrimaryItems").toList();
-        auto* win_item_main = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_window_activate_main"));
-        auto* win_item_disp = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_window_activate_displays"));
-        if (win_item_main == nullptr || win_item_disp == nullptr || win_menu_items.size() != 2) {
-            std::cerr << "[FAIL] Custom Window menu must list only open window names (expected 2, got "
+        const QVariantList win_menu_items = FindNativeMenuItems(QStringLiteral("window"));
+        if (FindQmlMenuItemData(window, QStringLiteral("window"), QStringLiteral("window_activate_main")).isEmpty() ||
+            FindQmlMenuItemData(window, QStringLiteral("window"), QStringLiteral("window_activate_displays")).isEmpty() ||
+            win_menu_items.size() != 2) {
+            std::cerr << "[FAIL] Native Window menu must list only open window names (expected 2, got "
                       << win_menu_items.size() << ")\n";
             return 1;
         }
-        click_item(win_item_main);
-        QTest::qWait(30);
-
-        // 3c) 在 View 第一组取消勾选 Displays：隐藏窗口，但 Displays Position 仍保持 Float Window
-        click_item(trig_view);
-        QTest::qWait(30);
-        auto* item_toggle_disp = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_toggle_displays"));
-        if (item_toggle_disp == nullptr) {
-            std::cerr << "[FAIL] Missing View -> Displays visibility toggle item\n";
+        if (!ClickQmlMenuItem(window, QStringLiteral("window"), QStringLiteral("window_activate_main"))) {
             return 1;
         }
-        click_item(item_toggle_disp);
+        QTest::qWait(30);
+
+        // 3c) 在 View 菜单取消勾选 Displays：隐藏浮动窗口并将模式重置为 Dock
+        if (!ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_displays"))) {
+            return 1;
+        }
         QTest::qWait(40);
         if (controller.GetState().left_panel_visible || lp_detached_win->isVisible() ||
-            window->property("displaysPosition").toString() != QStringLiteral("float")) {
-            std::cerr << "[FAIL] Unchecking Displays in View Group 1 must hide it while preserving Float Window position\n";
-            return 1;
-        }
-
-        // 3d) 在 View 第一组重新勾选 Displays：必须按记忆的 Float Window 形态恢复弹出
-        click_item(trig_view);
-        QTest::qWait(30);
-        item_toggle_disp = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_toggle_displays"));
-        if (item_toggle_disp == nullptr) {
-            std::cerr << "[FAIL] Missing View -> Displays item on reopen\n";
-            return 1;
-        }
-        click_item(item_toggle_disp);
-        QTest::qWait(50);
-        if (!controller.GetState().left_panel_visible || !lp_detached_win->isVisible() ||
-            window->property("displaysPosition").toString() != QStringLiteral("float")) {
-            std::cerr << "[FAIL] Re-checking Displays in View Group 1 must restore its Float Window position\n";
-            return 1;
-        }
-
-        // 3e) 再次隐藏后，在隐藏态把 Displays Position 改为 Dock：窗口应保持隐藏；再勾选显示则以停靠态出现
-        click_item(trig_view);
-        QTest::qWait(30);
-        item_toggle_disp = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_toggle_displays"));
-        if (item_toggle_disp == nullptr) {
-            std::cerr << "[FAIL] Missing View -> Displays item on second hide\n";
-            return 1;
-        }
-        click_item(item_toggle_disp);
-        QTest::qWait(40);
-
-        click_item(trig_view);
-        QTest::qWait(30);
-        item_disp_pos = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_pos_displays"));
-        if (item_disp_pos == nullptr) {
-            std::cerr << "[FAIL] Missing Displays Position item while hidden\n";
-            return 1;
-        }
-        click_item(item_disp_pos);
-        QTest::qWait(30);
-        sub_disp_dock = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_pos_displays_dock"));
-        if (sub_disp_dock == nullptr) {
-            std::cerr << "[FAIL] Missing Displays Position -> Dock item while hidden\n";
-            return 1;
-        }
-        click_item(sub_disp_dock);
-        QTest::qWait(40);
-        if (controller.GetState().left_panel_visible ||
             window->property("displaysPosition").toString() != QStringLiteral("dock")) {
-            std::cerr << "[FAIL] Changing Displays Position while hidden must keep it hidden and update position to Dock\n";
+            std::cerr << "[FAIL] Closing floating Displays Panel must hide it and reset dock mode to Dock\n";
             return 1;
         }
 
-        click_item(trig_view);
-        QTest::qWait(30);
-        item_toggle_disp = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_toggle_displays"));
-        if (item_toggle_disp == nullptr) {
-            std::cerr << "[FAIL] Missing View -> Displays item on final reopen\n";
+        // 3d) 在 View 菜单重新勾选 Displays：关闭后再打开必须默认以 Dock 模式出现
+        if (!ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_displays"))) {
             return 1;
         }
-        click_item(item_toggle_disp);
-        QTest::qWait(40);
-        if (!controller.GetState().left_panel_visible || !lp_item->isVisible() || lp_detached_win->isVisible()) {
-            std::cerr << "[FAIL] Re-checking Displays after switching hidden position to Dock must show it docked\n";
+        QTest::qWait(50);
+        if (!controller.GetState().left_panel_visible || !lp_item->isVisible() || lp_detached_win->isVisible() ||
+            window->property("displaysPosition").toString() != QStringLiteral("dock")) {
+            std::cerr << "[FAIL] Re-opening closed floating Displays Panel must start in Dock mode\n";
             return 1;
         }
 
-        // 3f) 验证 View 第一组 Main Status Bar 开关可正常切换
-        const bool sb_before = controller.GetState().status_bar_visible;
-        click_item(trig_view);
-        QTest::qWait(30);
-        item_toggle_sb = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_toggle_main_status_bar"));
-        if (item_toggle_sb == nullptr) {
-            std::cerr << "[FAIL] Missing Main Status Bar toggle item\n";
+        // 3f) 验证主状态栏永久默认可见
+        if (auto* main_sb = FindItemByObjectName(window->contentItem(), QStringLiteral("statusStrip"));
+            main_sb == nullptr || !main_sb->isVisible()) {
+            std::cerr << "[FAIL] Main status bar must always stay visible\n";
             return 1;
-        }
-        click_item(item_toggle_sb);
-        QTest::qWait(30);
-        if (controller.GetState().status_bar_visible == sb_before) {
-            std::cerr << "[FAIL] Clicking View -> Main Status Bar in custom AppMenuBar must toggle status bar\n";
-            return 1;
-        }
-        // 恢复原状态栏可见性
-        click_item(trig_view);
-        QTest::qWait(30);
-        item_toggle_sb = FindItemByObjectName(window->contentItem(), QStringLiteral("appMenuItem_view_toggle_main_status_bar"));
-        if (item_toggle_sb == nullptr) {
-            std::cerr << "[FAIL] Missing Main Status Bar toggle item on restore\n";
-            return 1;
-        }
-        click_item(item_toggle_sb);
-        QTest::qWait(30);
-
-        // 3g) 验证动态 LogView 同时出现在 View 第一组与第二组 Position 子菜单中
-        std::string sample_log_id;
-        for (const auto& r : controller.GetState().renderers) {
-            if (r && r->Kind() == robot_replay::RendererKind::LogView) {
-                sample_log_id = r->id;
-                break;
-            }
-        }
-        if (!sample_log_id.empty()) {
-            click_item(trig_view);
-            QTest::qWait(30);
-            auto* log_toggle = FindItemByObjectName(
-                window->contentItem(),
-                QStringLiteral("appMenuItem_view_toggle_log_") + QString::fromStdString(sample_log_id));
-            auto* log_pos = FindItemByObjectName(
-                window->contentItem(),
-                QStringLiteral("appMenuItem_view_pos_log_") + QString::fromStdString(sample_log_id));
-            if (log_toggle == nullptr || log_pos == nullptr) {
-                std::cerr << "[FAIL] Dynamic LogView must appear in both View Group 1 and Group 2 Position submenus\n";
-                return 1;
-            }
-            click_item(trig_view);
-            QTest::qWait(20);
         }
     }
 
@@ -2758,121 +2609,15 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        // 打开再关闭 About，并验证统一自绘标题栏（About 仅 Close；Preferences/Configuration 仅 Maximize+Close；主窗 Min+Max+Close）
-        auto* main_tb = FindItemByObjectName(window->contentItem(), QStringLiteral("windowTitleBar"));
-        auto* main_tb_min = main_tb != nullptr ? FindItemByObjectName(main_tb, QStringLiteral("titleBarMinimizeButton")) : nullptr;
-        auto* main_tb_max = main_tb != nullptr ? FindItemByObjectName(main_tb, QStringLiteral("titleBarMaximizeButton")) : nullptr;
-        auto* main_tb_close = main_tb != nullptr ? FindItemByObjectName(main_tb, QStringLiteral("titleBarCloseButton")) : nullptr;
-        if ((window->flags() & Qt::FramelessWindowHint) != Qt::FramelessWindowHint ||
-            main_tb == nullptr || main_tb_min == nullptr || !main_tb_min->isVisible() ||
-            main_tb_max == nullptr || !main_tb_max->isVisible() ||
-            main_tb_close == nullptr || !main_tb_close->isVisible()) {
-            std::cerr << "[FAIL] Main window must be frameless with unified titlebar showing Minimize/Maximize/Close\n";
-            return 1;
-        }
-        // 右键主窗口标题栏空白区，验证弹出 [Main Status Bar, Minimize, Maximize, Close]
-        const QPoint main_tb_pt = main_tb->mapToScene(
-            QPointF(main_tb->width() * 0.5, main_tb->height() * 0.5)).toPoint();
-        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, main_tb_pt);
-        QTest::qWait(40);
-        if (FindTextCenterInWindow(window->contentItem(), QStringLiteral("Main Status Bar")).x() < 0 ||
-            FindTextCenterInWindow(window->contentItem(), QStringLiteral("Minimize")).x() < 0 ||
-            FindTextCenterInWindow(window->contentItem(), QStringLiteral("Maximize")).x() < 0 ||
-            FindTextCenterInWindow(window->contentItem(), QStringLiteral("Close")).x() < 0) {
-            std::cerr << "[FAIL] Right-clicking main window QML titlebar must show [Main Status Bar, Minimize, Maximize, Close]\n";
-            return 1;
-        }
-        const bool main_sb_was_visible = controller.GetState().status_bar_visible;
-        if (!ClickText(window, QStringLiteral("Main Status Bar")) ||
-            controller.GetState().status_bar_visible == main_sb_was_visible) {
-            std::cerr << "[FAIL] Clicking Main Status Bar in main QML titlebar menu must toggle status bar\n";
-            return 1;
-        }
-        // 恢复主状态栏
-        QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, main_tb_pt);
-        QTest::qWait(30);
-        ClickText(window, QStringLiteral("Main Status Bar"));
-        QTest::qWait(30);
-
-        // 验证窗口最小化/最大化/恢复图标资源已打包且在正常态与最大化态间正确切换
-        if (QImage(QStringLiteral(":/ui_icons/minimize.png")).isNull() ||
-            QImage(QStringLiteral(":/ui_icons/maximize.png")).isNull() ||
-            QImage(QStringLiteral(":/ui_icons/restore.png")).isNull()) {
-            std::cerr << "[FAIL] Expected minimize/maximize/restore icons to be embedded in ui_icons resource\n";
-            return 1;
-        }
-        auto* main_tb_min_icon = FindItemByObjectName(main_tb_min, QStringLiteral("titleBarMinimizeIcon"));
-        auto* main_tb_max_icon = FindItemByObjectName(main_tb_max, QStringLiteral("titleBarMaximizeIcon"));
-        if (main_tb_min_icon == nullptr || !main_tb_min_icon->isVisible() ||
-            main_tb_min_icon->property("source").toString() != QStringLiteral(":/ui_icons/minimize.png") ||
-            main_tb_max_icon == nullptr || !main_tb_max_icon->isVisible() ||
-            main_tb_max_icon->property("source").toString() != QStringLiteral(":/ui_icons/maximize.png")) {
-            std::cerr << "[FAIL] Main window titlebar must render minimize.png and maximize.png in normal state\n";
+        // 验证主窗口使用标准原生窗体且无自绘标题栏与自绘外框
+        if (!VerifyCustomWindowTitleBarHidden(window, "MainWindow")) {
             return 1;
         }
 
-        // 真实点击主窗口 Maximize / Restore 与 Minimize 按钮
-        if (!ClickQmlItem(window, main_tb_max) ||
-            !view_model.isWindowMaximized(window)) {
-            std::cerr << "[FAIL] Clicking Maximize button on main window must maximize it\n";
-            return 1;
-        }
-        if (!main_tb_max_icon->isVisible() ||
-            main_tb_max_icon->property("source").toString() != QStringLiteral(":/ui_icons/restore.png")) {
-            std::cerr << "[FAIL] Maximized main window titlebar must switch to restore.png icon\n";
-            return 1;
-        }
-        if (!ClickQmlItem(window, main_tb_max) ||
-            view_model.isWindowMaximized(window)) {
-            std::cerr << "[FAIL] Clicking Restore button on maximized main window must restore it\n";
-            return 1;
-        }
-        if (!main_tb_max_icon->isVisible() ||
-            main_tb_max_icon->property("source").toString() != QStringLiteral(":/ui_icons/maximize.png")) {
-            std::cerr << "[FAIL] Restored main window titlebar must switch back to maximize.png icon\n";
-            return 1;
-        }
-        if (!ClickQmlItem(window, main_tb_min) ||
-            window->visibility() != QWindow::Minimized) {
-            std::cerr << "[FAIL] Clicking Minimize button on main window must minimize it\n";
-            return 1;
-        }
-        view_model.restoreWindow(window);
-        QTest::qWait(40);
-
-        // 验证 Preferences 仅 Close 按钮与右键菜单；Configuration 仅 Maximize + Close 按钮与右键菜单且最大化生效
-        auto verify_close_only_modal = [](QQuickWindow* modal_win, const char* name) -> bool {
-            if ((modal_win->flags() & Qt::FramelessWindowHint) != Qt::FramelessWindowHint) {
-                std::cerr << "[FAIL] " << name << " must be frameless\n";
-                return false;
-            }
-            auto* tb = FindItemByObjectName(modal_win->contentItem(), QStringLiteral("windowTitleBar"));
-            auto* b_min = tb ? FindItemByObjectName(tb, QStringLiteral("titleBarMinimizeButton")) : nullptr;
-            auto* b_max = tb ? FindItemByObjectName(tb, QStringLiteral("titleBarMaximizeButton")) : nullptr;
-            auto* b_close = tb ? FindItemByObjectName(tb, QStringLiteral("titleBarCloseButton")) : nullptr;
-            if (tb == nullptr || (b_min != nullptr && b_min->isVisible()) ||
-                (b_max != nullptr && b_max->isVisible()) ||
-                b_close == nullptr || !b_close->isVisible()) {
-                std::cerr << "[FAIL] " << name << " titlebar must show ONLY Close button\n";
-                return false;
-            }
-            const QPoint pt = tb->mapToScene(QPointF(tb->width() * 0.5, tb->height() * 0.5)).toPoint();
-            QTest::mouseClick(modal_win, Qt::RightButton, Qt::NoModifier, pt);
-            QTest::qWait(30);
-            const bool ok =
-                FindTextCenterInWindow(modal_win->contentItem(), QStringLiteral("Close")).x() >= 0 &&
-                FindTextCenterInWindow(modal_win->contentItem(), QStringLiteral("Maximize")).x() < 0 &&
-                FindTextCenterInWindow(modal_win->contentItem(), QStringLiteral("Minimize")).x() < 0;
-            if (!ok) {
-                std::cerr << "[FAIL] " << name << " titlebar right-click menu must show ONLY Close\n";
-                return false;
-            }
-            return true;
-        };
-
+        // 验证 Preferences / Configuration / About 均使用标准原生窗体且无自绘标题栏
         view_model.setSettingsWindowOpen(true);
         QTest::qWait(40);
-        if (!verify_close_only_modal(settings_win_check, "SettingsWindow")) {
+        if (!VerifyCustomWindowTitleBarHidden(settings_win_check, "SettingsWindow")) {
             return 1;
         }
         view_model.setSettingsWindowOpen(false);
@@ -2880,73 +2625,17 @@ int main(int argc, char* argv[]) {
 
         view_model.setConfigWindowOpen(true);
         QTest::qWait(40);
-        {
-            if ((config_win_check->flags() & Qt::FramelessWindowHint) != Qt::FramelessWindowHint) {
-                std::cerr << "[FAIL] ConfigurationWindow must be frameless\n";
-                return 1;
-            }
-            auto* tb = FindItemByObjectName(config_win_check->contentItem(), QStringLiteral("windowTitleBar"));
-            auto* b_min = tb ? FindItemByObjectName(tb, QStringLiteral("titleBarMinimizeButton")) : nullptr;
-            auto* b_max = tb ? FindItemByObjectName(tb, QStringLiteral("titleBarMaximizeButton")) : nullptr;
-            auto* b_close = tb ? FindItemByObjectName(tb, QStringLiteral("titleBarCloseButton")) : nullptr;
-            if (tb == nullptr || (b_min != nullptr && b_min->isVisible()) ||
-                b_max == nullptr || !b_max->isVisible() ||
-                b_close == nullptr || !b_close->isVisible()) {
-                std::cerr << "[FAIL] ConfigurationWindow titlebar must show ONLY Maximize and Close buttons\n";
-                return 1;
-            }
-            const QPoint pt = tb->mapToScene(QPointF(tb->width() * 0.5, tb->height() * 0.5)).toPoint();
-            QTest::mouseClick(config_win_check, Qt::RightButton, Qt::NoModifier, pt);
-            QTest::qWait(30);
-            if (FindTextCenterInWindow(config_win_check->contentItem(), QStringLiteral("Maximize")).x() < 0 ||
-                FindTextCenterInWindow(config_win_check->contentItem(), QStringLiteral("Close")).x() < 0 ||
-                FindTextCenterInWindow(config_win_check->contentItem(), QStringLiteral("Minimize")).x() >= 0) {
-                std::cerr << "[FAIL] ConfigurationWindow titlebar right-click menu must show ONLY Maximize and Close\n";
-                return 1;
-            }
-            // 点击右键菜单中的 Maximize，验证参数配置窗口真实进入最大化，再点按钮还原
-            if (!ClickText(config_win_check, QStringLiteral("Maximize")) ||
-                !view_model.isWindowMaximized(config_win_check)) {
-                std::cerr << "[FAIL] Clicking Maximize in ConfigurationWindow must maximize it\n";
-                return 1;
-            }
-            if (!ClickQmlItem(config_win_check, b_max) ||
-                view_model.isWindowMaximized(config_win_check)) {
-                std::cerr << "[FAIL] Clicking Restore in ConfigurationWindow must restore it\n";
-                return 1;
-            }
+        if (!VerifyCustomWindowTitleBarHidden(config_win_check, "ConfigurationWindow")) {
+            return 1;
         }
         view_model.setConfigWindowOpen(false);
         QTest::qWait(30);
 
-        // 打开再关闭 About，验证仅 Close 按钮与右键菜单，且关完还能再次打开，隐藏态 QCloseEvent 必须 accepted == true
+        // 打开再关闭 About，验证标准原生窗体、关完还能再次打开、隐藏态 QCloseEvent 必须 accepted == true
         window->setProperty("aboutWindowOpen", true);
         QTest::qWait(30);
-        if (!about_win_check->isVisible() ||
-            (about_win_check->flags() & Qt::FramelessWindowHint) != Qt::FramelessWindowHint) {
-            std::cerr << "[FAIL] AboutWindow should be visible and frameless when opened\n";
+        if (!VerifyCustomWindowTitleBarHidden(about_win_check, "AboutWindow")) {
             return 1;
-        }
-        {
-            auto* ab_tb = FindItemByObjectName(about_win_check->contentItem(), QStringLiteral("windowTitleBar"));
-            auto* ab_min = ab_tb ? FindItemByObjectName(ab_tb, QStringLiteral("titleBarMinimizeButton")) : nullptr;
-            auto* ab_max = ab_tb ? FindItemByObjectName(ab_tb, QStringLiteral("titleBarMaximizeButton")) : nullptr;
-            auto* ab_close = ab_tb ? FindItemByObjectName(ab_tb, QStringLiteral("titleBarCloseButton")) : nullptr;
-            if (ab_tb == nullptr || (ab_min != nullptr && ab_min->isVisible()) ||
-                (ab_max != nullptr && ab_max->isVisible()) ||
-                ab_close == nullptr || !ab_close->isVisible()) {
-                std::cerr << "[FAIL] AboutWindow titlebar must show ONLY Close button\n";
-                return 1;
-            }
-            const QPoint ab_pt = ab_tb->mapToScene(QPointF(ab_tb->width() * 0.5, ab_tb->height() * 0.5)).toPoint();
-            QTest::mouseClick(about_win_check, Qt::RightButton, Qt::NoModifier, ab_pt);
-            QTest::qWait(30);
-            if (FindTextCenterInWindow(about_win_check->contentItem(), QStringLiteral("Close")).x() < 0 ||
-                FindTextCenterInWindow(about_win_check->contentItem(), QStringLiteral("Maximize")).x() >= 0 ||
-                FindTextCenterInWindow(about_win_check->contentItem(), QStringLiteral("Minimize")).x() >= 0) {
-                std::cerr << "[FAIL] AboutWindow titlebar right-click menu must show ONLY Close\n";
-                return 1;
-            }
         }
         about_win_check->close();
         QTest::qWait(30);
@@ -3083,6 +2772,64 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
+        // 验证选择模式下禁用鼠标中键/右键平移与滚轮缩放
+        auto* gl_vp = window->findChild<robot_replay::GlViewportItem*>();
+        if (gl_vp == nullptr) {
+            std::cerr << "[FAIL] Failed to find GlViewportItem in main window\n";
+            return 1;
+        }
+        const QPoint vp_center =
+            gl_vp->mapToScene(QPointF(gl_vp->width() * 0.5, gl_vp->height() * 0.5)).toPoint();
+        const QPoint vp_drag_end(vp_center.x() + 60, vp_center.y() + 40);
+        const double cam_tx_sel = view_model.CameraTargetX();
+        const double cam_ty_sel = view_model.CameraTargetY();
+        const double cam_tz_sel = view_model.CameraTargetZ();
+        const double cam_dist_sel = view_model.CameraDistance();
+
+        // 右键拖拽不应平移
+        QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, vp_center);
+        QTest::mouseMove(window, vp_drag_end);
+        QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, vp_drag_end);
+        QTest::qWait(30);
+        if (std::abs(view_model.CameraTargetX() - cam_tx_sel) > 1e-6 ||
+            std::abs(view_model.CameraTargetY() - cam_ty_sel) > 1e-6 ||
+            std::abs(view_model.CameraTargetZ() - cam_tz_sel) > 1e-6) {
+            std::cerr << "[FAIL] Right-drag pan must be disabled in Select mode\n";
+            return 1;
+        }
+
+        // 中键拖拽不应平移
+        QTest::mousePress(window, Qt::MiddleButton, Qt::NoModifier, vp_center);
+        QTest::mouseMove(window, vp_drag_end);
+        QTest::mouseRelease(window, Qt::MiddleButton, Qt::NoModifier, vp_drag_end);
+        QTest::qWait(30);
+        if (std::abs(view_model.CameraTargetX() - cam_tx_sel) > 1e-6 ||
+            std::abs(view_model.CameraTargetY() - cam_ty_sel) > 1e-6 ||
+            std::abs(view_model.CameraTargetZ() - cam_tz_sel) > 1e-6) {
+            std::cerr << "[FAIL] Middle-drag pan must be disabled in Select mode\n";
+            return 1;
+        }
+
+        // 鼠标滚轮不应缩放
+        {
+            QWheelEvent sel_wheel_evt(
+                QPointF(vp_center),
+                QPointF(window->mapToGlobal(vp_center)),
+                QPoint(0, 0),
+                QPoint(0, 120),
+                Qt::NoButton,
+                Qt::NoModifier,
+                Qt::NoScrollPhase,
+                false
+            );
+            QCoreApplication::sendEvent(window, &sel_wheel_evt);
+            QTest::qWait(30);
+            if (std::abs(view_model.CameraDistance() - cam_dist_sel) > 1e-6) {
+                std::cerr << "[FAIL] Mouse wheel zoom must be disabled in Select mode\n";
+                return 1;
+            }
+        }
+
         // 点击 Play 回到播放模式：关闭选择模式，但保持 Selection Panel 仍为打开状态
         if (!ClickQmlItem(window, vp_play_btn)) {
             return 1;
@@ -3092,6 +2839,38 @@ int main(int argc, char* argv[]) {
             !vp_play_btn->property("active").toBool() || vp_select_btn->property("active").toBool()) {
             std::cerr << "[FAIL] Clicking viewport Play must exit Select mode while keeping Selection Panel open\n";
             return 1;
+        }
+
+        // 回到播放模式后，右键平移与滚轮缩放应恢复可用
+        const double cam_tx_play = view_model.CameraTargetX();
+        const double cam_ty_play = view_model.CameraTargetY();
+        const double cam_dist_play = view_model.CameraDistance();
+        QTest::mousePress(window, Qt::RightButton, Qt::NoModifier, vp_center);
+        QTest::mouseMove(window, vp_drag_end);
+        QTest::mouseRelease(window, Qt::RightButton, Qt::NoModifier, vp_drag_end);
+        QTest::qWait(30);
+        if (std::abs(view_model.CameraTargetX() - cam_tx_play) < 1e-6 &&
+            std::abs(view_model.CameraTargetY() - cam_ty_play) < 1e-6) {
+            std::cerr << "[FAIL] Right-drag pan must work again after exiting Select mode\n";
+            return 1;
+        }
+        {
+            QWheelEvent play_wheel_evt(
+                QPointF(vp_center),
+                QPointF(window->mapToGlobal(vp_center)),
+                QPoint(0, 0),
+                QPoint(0, 120),
+                Qt::NoButton,
+                Qt::NoModifier,
+                Qt::NoScrollPhase,
+                false
+            );
+            QCoreApplication::sendEvent(window, &play_wheel_evt);
+            QTest::qWait(30);
+            if (std::abs(view_model.CameraDistance() - cam_dist_play) < 1e-6) {
+                std::cerr << "[FAIL] Mouse wheel zoom must work again after exiting Select mode\n";
+                return 1;
+            }
         }
 
         // 切换粒度（Element -> Object -> Element）与包含/穿透选项按钮
@@ -3117,11 +2896,10 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        // 测试 View -> Options -> Selection Panel 浮动与回归停靠
-        if (!ClickQmlSubMenuItem(window,
-                                 QStringLiteral("view"),
-                                 QStringLiteral("view_pos_selection"),
-                                 QStringLiteral("view_pos_selection_float"))) {
+        // 测试 Selection Panel 通过标题栏左侧 Float / Dock 按钮浮动与回归停靠
+        auto* sel_float_btn = FindItemByObjectName(sel_panel, QStringLiteral("titleBarFloatButton"));
+        if (sel_float_btn == nullptr || !ClickQmlItem(window, sel_float_btn)) {
+            std::cerr << "[FAIL] Clicking titleBarFloatButton on Selection Panel failed\n";
             return 1;
         }
         QTest::qWait(40);
@@ -3131,10 +2909,9 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        if (!ClickQmlSubMenuItem(window,
-                                 QStringLiteral("view"),
-                                 QStringLiteral("view_pos_selection"),
-                                 QStringLiteral("view_pos_selection_dock"))) {
+        auto* sel_dock_btn = FindItemByObjectName(sel_win->contentItem(), QStringLiteral("titleBarDockButton"));
+        if (sel_dock_btn == nullptr || !ClickQmlItem(sel_win, sel_dock_btn)) {
+            std::cerr << "[FAIL] Clicking titleBarDockButton on floating Selection Panel failed\n";
             return 1;
         }
         QTest::qWait(40);
@@ -3210,14 +2987,16 @@ int main(int argc, char* argv[]) {
             std::cerr << "[FAIL] Failed to add Details/Images renderers in UI test\n";
             return 1;
         }
-        controller.ExecuteCommand("workspace.save_layout");
         QTest::qWait(40);
 
+        // 新增/勾选 Details 与 Images 渲染器不再自动打开对应窗口，且未打开时不构建渲染模型
         auto* det_panel = window->findChild<QQuickItem*>(QStringLiteral("detailsPanel"));
         auto* img_panel = window->findChild<QQuickItem*>(QStringLiteral("imagesPanel"));
-        if (det_panel == nullptr || !det_panel->isVisible() ||
-            img_panel == nullptr || !img_panel->isVisible()) {
-            std::cerr << "[FAIL] Details and Images panels must be visible and docked on right sidebar\n";
+        if (det_panel == nullptr || det_panel->isVisible() ||
+            img_panel == nullptr || img_panel->isVisible() ||
+            controller.GetState().details_panel_visible ||
+            controller.GetState().images_panel_visible) {
+            std::cerr << "[FAIL] Adding Details/Images renderers must NOT auto-open Details/Images panels\n";
             return 1;
         }
 
@@ -3236,7 +3015,26 @@ int main(int argc, char* argv[]) {
         robot_replay::JsonValue seek_30000 = robot_replay::JsonValue::MakeObject();
         seek_30000.SetField("timestamp_ms", static_cast<int64_t>(30000));
         controller.ExecuteCommand("playback.seek", seek_30000);
+        QTest::qWait(40);
+
+        // 窗口未打开时后台数据已正常刷新，但渲染模型应为空（跳过渲染）
+        if (!view_model.DetailsGroupsModel().isEmpty() || !view_model.ImagesGroupsModel().isEmpty()) {
+            std::cerr << "[FAIL] Closed Details/Images panels must skip UI rendering model generation\n";
+            return 1;
+        }
+
+        // 显式打开 Details / Images 窗口后，立即展示后台已刷新的最新数据
+        if (!ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_details")) ||
+            !ClickQmlMenuItem(window, QStringLiteral("view"), QStringLiteral("view_toggle_images"))) {
+            return 1;
+        }
+        controller.ExecuteCommand("workspace.save_layout");
         QTest::qWait(60);
+
+        if (!det_panel->isVisible() || !img_panel->isVisible()) {
+            std::cerr << "[FAIL] Details and Images panels must be visible and docked on right sidebar after opening\n";
+            return 1;
+        }
 
         if (view_model.DetailsGroupsModel().size() != 2 ||
             view_model.ImagesGroupsModel().size() != 2) {
@@ -3372,6 +3170,9 @@ int main(int argc, char* argv[]) {
         auto* picker_win = window->findChild<QQuickWindow*>(QStringLiteral("directoryPickerWindow"));
         if (picker_win == nullptr || !picker_win->isVisible()) {
             std::cerr << "[FAIL] Clicking Browse... must open QML modal directoryPickerWindow\n";
+            return 1;
+        }
+        if (!VerifyCustomWindowTitleBarHidden(picker_win, "DirectoryPickerWindow")) {
             return 1;
         }
 
@@ -3602,6 +3403,9 @@ int main(int argc, char* argv[]) {
         auto* tracks_win = window->findChild<QQuickWindow*>(QStringLiteral("tracksWindow"));
         if (tracks_win == nullptr || !tracks_win->isVisible()) {
             std::cerr << "[FAIL] Clicking Tracks button must open TracksWindow\n";
+            return 1;
+        }
+        if (!VerifyCustomWindowTitleBarHidden(tracks_win, "TracksWindow")) {
             return 1;
         }
         if (tracks_win->modality() != Qt::NonModal) {
@@ -4303,6 +4107,44 @@ int main(int argc, char* argv[]) {
             std::cerr << "[FAIL] Clicking Full Speed must switch asyncLoadMode back to 'full_speed'\n";
             return 1;
         }
+
+        // 验证 Preferences 窗口中的非等宽字体与等宽字体下拉列表选择及即时切换
+        auto* ui_font_dd = FindItemByObjectName(
+            pref_win->contentItem(), QStringLiteral("prefUiFontDropdown"));
+        auto* mono_font_dd = FindItemByObjectName(
+            pref_win->contentItem(), QStringLiteral("prefMonoFontDropdown"));
+        if (ui_font_dd == nullptr || mono_font_dd == nullptr) {
+            std::cerr << "[FAIL] Could not find UI/Mono font dropdowns in SettingsWindow\n";
+            return 1;
+        }
+        if (view_model.UiFontId() != QStringLiteral("sarasa_ui_sc") ||
+            view_model.MonoFontId() != QStringLiteral("maple_mono_cn")) {
+            std::cerr << "[FAIL] Unexpected default uiFont/monoFont ids\n";
+            return 1;
+        }
+        QMetaObject::invokeMethod(ui_font_dd, "optionSelected",
+                                  Q_ARG(QString, QStringLiteral("IBM Plex Sans SC")));
+        QTest::qWait(20);
+        if (view_model.UiFontId() != QStringLiteral("ibm_plex_sans_sc") ||
+            view_model.UiFontFamily() != QStringLiteral("IBM Plex Sans SC")) {
+            std::cerr << "[FAIL] Selecting IBM Plex Sans SC from dropdown did not update uiFont/uiFontFamily\n";
+            return 1;
+        }
+        QMetaObject::invokeMethod(mono_font_dd, "optionSelected",
+                                  Q_ARG(QString, QStringLiteral("Sarasa Mono SC")));
+        QTest::qWait(20);
+        if (view_model.MonoFontId() != QStringLiteral("sarasa_mono_sc") ||
+            view_model.MonoFontFamily() != QStringLiteral("Sarasa Mono SC")) {
+            std::cerr << "[FAIL] Selecting Sarasa Mono SC from dropdown did not update monoFont/monoFontFamily\n";
+            return 1;
+        }
+        // 恢复默认字体选项
+        QMetaObject::invokeMethod(ui_font_dd, "optionSelected",
+                                  Q_ARG(QString, QStringLiteral("Sarasa UI SC")));
+        QMetaObject::invokeMethod(mono_font_dd, "optionSelected",
+                                  Q_ARG(QString, QStringLiteral("Maple Mono CN")));
+        QTest::qWait(20);
+
         view_model.setSettingsWindowOpen(false);
         QTest::qWait(30);
     }
@@ -4310,10 +4152,9 @@ int main(int argc, char* argv[]) {
     // 验证关闭主窗口时，归属于主窗口的浮动独立窗口也一并自动关闭
     auto* final_lp = window->findChild<QQuickItem*>(QStringLiteral("leftPanel"));
     if (final_lp != nullptr) {
-        if (!ClickQmlSubMenuItem(window,
-                                 QStringLiteral("view"),
-                                 QStringLiteral("view_pos_displays"),
-                                 QStringLiteral("view_pos_displays_float"))) {
+        auto* final_lp_float_btn = FindItemByObjectName(final_lp, QStringLiteral("titleBarFloatButton"));
+        if (final_lp_float_btn == nullptr || !ClickQmlItem(window, final_lp_float_btn)) {
+            std::cerr << "[FAIL] Clicking titleBarFloatButton on Displays Panel before main window close check failed\n";
             return 1;
         }
         QTest::qWait(40);
@@ -4352,18 +4193,12 @@ int main(int argc, char* argv[]) {
             robot_replay::JsonValue open_tracks = robot_replay::JsonValue::MakeObject();
             open_tracks.SetField("open", true);
             c_save.ExecuteCommand("ui.set_tracks_window_open", open_tracks);
-            a.SetField("visible", false);
-            c_save.ExecuteCommand("ui.set_status_bar_visible", a);
 
-            // 浮动 Debug 面板并关闭其浮动状态栏
+            // 浮动 Debug 面板
             robot_replay::JsonValue dbg_float = robot_replay::JsonValue::MakeObject();
             dbg_float.SetField("panel", "debug");
             dbg_float.SetField("mode", "float");
             c_save.ExecuteCommand("ui.set_panel_dock_mode", dbg_float);
-            robot_replay::JsonValue dbg_sb = robot_replay::JsonValue::MakeObject();
-            dbg_sb.SetField("panel", "debug");
-            dbg_sb.SetField("visible", false);
-            c_save.ExecuteCommand("ui.set_panel_status_bar_visible", dbg_sb);
 
             // 调整左侧边栏顺序（Selection 在上，Displays 在下）与高度权重（0.3 / 0.7）
             robot_replay::JsonValue lsb = robot_replay::JsonValue::MakeObject();
@@ -4488,8 +4323,8 @@ int main(int argc, char* argv[]) {
                 return 1;
             }
 
-            if (status2->isVisible()) {
-                std::cerr << "[FAIL] Restored Main Status Bar should remain hidden\n";
+            if (!status2->isVisible()) {
+                std::cerr << "[FAIL] Restored Main Status Bar must always be visible\n";
                 return 1;
             }
             if (!tracks2->isVisible() ||
@@ -4504,8 +4339,8 @@ int main(int argc, char* argv[]) {
                 std::cerr << "[FAIL] Clicking View -> Tracks Window must toggle TracksWindow closed\n";
                 return 1;
             }
-            if (!dbg2->property("detached").toBool() || dbg2->property("statusBarVisible").toBool()) {
-                std::cerr << "[FAIL] Restored Debug Panel must open in floating mode with its status bar hidden\n";
+            if (!dbg2->property("detached").toBool()) {
+                std::cerr << "[FAIL] Restored Debug Panel must open in floating mode\n";
                 return 1;
             }
             const double sel_y = sel2->mapToScene(QPointF(0, 0)).y();
@@ -4604,6 +4439,165 @@ int main(int argc, char* argv[]) {
 
                 vm_load.setSettingsWindowOpen(false);
                 QTest::qWait(30);
+            }
+
+            // 验证所有可拖拽分隔线悬停/按下时视觉加宽至 3px 蓝色高亮、拖拽时跨区域甩动不断开，以及弹出菜单滚轮不穿透到 3D 视口
+            {
+                auto* left_splitter_mouse = FindItemByObjectName(
+                    win2->contentItem(), QStringLiteral("leftSidebarSplitterMouse"));
+                auto* left_splitter_hl = FindItemByObjectName(
+                    win2->contentItem(), QStringLiteral("leftSidebarSplitterHighlight"));
+                auto* left_dock_mouse = FindItemByObjectName(
+                    win2->contentItem(), QStringLiteral("leftDockSplitterMouse"));
+                auto* left_dock_hl = FindItemByObjectName(
+                    win2->contentItem(), QStringLiteral("leftDockSplitterHighlight"));
+                if (left_splitter_mouse == nullptr || left_splitter_hl == nullptr ||
+                    left_dock_mouse == nullptr || left_dock_hl == nullptr) {
+                    std::cerr << "[FAIL] Missing sidebar/dock splitter items for resize regression check\n";
+                    return 1;
+                }
+
+                // 1) 常态 1px；按下左侧边栏分隔线后加宽至 3px，跨视口大幅甩动鼠标不松开时始终保持拖拽态并实时调宽
+                QTest::mouseMove(win2, QPoint(10, 10));
+                QTest::qWait(30);
+                if (std::abs(left_splitter_hl->width() - 1.0) > 0.5 ||
+                    std::abs(left_dock_hl->height() - 1.0) > 0.5) {
+                    std::cerr << "[FAIL] Splitter highlight should be 1px when idle\n";
+                    return 1;
+                }
+
+                const int start_left_w = win2->property("leftPanelWidth").toInt();
+                const QPoint left_spl_pt = left_splitter_mouse->mapToScene(
+                    QPointF(left_splitter_mouse->width() * 0.5, left_splitter_mouse->height() * 0.5)).toPoint();
+                QTest::mouseMove(win2, left_spl_pt);
+                QTest::qWait(30);
+                if (std::abs(left_splitter_hl->width() - 3.0) > 0.5) {
+                    std::cerr << "[FAIL] Left sidebar splitter highlight must widen to 3px on hover (got "
+                              << left_splitter_hl->width() << ")\n";
+                    return 1;
+                }
+
+                QTest::mousePress(win2, Qt::LeftButton, Qt::NoModifier, left_spl_pt);
+                QTest::qWait(20);
+                const QPoint whip_pt1(left_spl_pt.x() + 90, std::min(win2->height() - 20, left_spl_pt.y() + 180));
+                const QPoint whip_pt2(left_spl_pt.x() - 40, std::max(20, left_spl_pt.y() - 150));
+                const QPoint whip_pt3(left_spl_pt.x() + 60, left_spl_pt.y() + 120);
+                QTest::mouseMove(win2, whip_pt1);
+                QTest::qWait(20);
+                const int w_after_1 = win2->property("leftPanelWidth").toInt();
+                QTest::mouseMove(win2, whip_pt2);
+                QTest::qWait(20);
+                const int w_after_2 = win2->property("leftPanelWidth").toInt();
+                QTest::mouseMove(win2, whip_pt3);
+                QTest::qWait(20);
+                const int w_after_3 = win2->property("leftPanelWidth").toInt();
+                const bool still_pressed = left_splitter_mouse->property("pressed").toBool();
+                const qreal pressed_hl_w = left_splitter_hl->width();
+                QTest::mouseRelease(win2, Qt::LeftButton, Qt::NoModifier, whip_pt3);
+                QTest::qWait(30);
+
+                if (!still_pressed || std::abs(pressed_hl_w - 3.0) > 0.5 ||
+                    !(w_after_1 > start_left_w + 40 && w_after_2 < start_left_w - 15 && w_after_3 > start_left_w + 30)) {
+                    std::cerr << "[FAIL] Left sidebar splitter drag must remain active when whipping mouse across widgets "
+                              << "(still_pressed=" << still_pressed << ", hl_w=" << pressed_hl_w
+                              << ", widths=" << start_left_w << "->" << w_after_1 << "->" << w_after_2 << "->" << w_after_3 << ")\n";
+                    return 1;
+                }
+
+                // 2) 左侧上下停靠分隔线按下时加高至 3px，水平大幅甩出左侧栏外也不中断调高
+                const QPoint dock_spl_pt = left_dock_mouse->mapToScene(
+                    QPointF(left_dock_mouse->width() * 0.5, left_dock_mouse->height() * 0.5)).toPoint();
+                const qreal start_sel_h = sel2->height();
+                QTest::mousePress(win2, Qt::LeftButton, Qt::NoModifier, dock_spl_pt);
+                QTest::qWait(20);
+                const QPoint dock_whip_pt(std::min(win2->width() - 40, dock_spl_pt.x() + 320), dock_spl_pt.y() + 60);
+                QTest::mouseMove(win2, dock_whip_pt);
+                QTest::qWait(20);
+                const bool dock_still_pressed = left_dock_mouse->property("pressed").toBool();
+                const qreal dock_hl_h = left_dock_hl->height();
+                const qreal after_sel_h = sel2->height();
+                QTest::mouseRelease(win2, Qt::LeftButton, Qt::NoModifier, dock_whip_pt);
+                QTest::qWait(30);
+                if (!dock_still_pressed || std::abs(dock_hl_h - 3.0) > 0.5 || after_sel_h <= start_sel_h + 25.0) {
+                    std::cerr << "[FAIL] Left dock splitter drag must remain active and widen to 3px when whipping mouse "
+                              << "(pressed=" << dock_still_pressed << ", hl_h=" << dock_hl_h
+                              << ", sel_h=" << start_sel_h << "->" << after_sel_h << ")\n";
+                    return 1;
+                }
+
+                // 3) 点击 Add Renderer 弹出列表覆盖在视口上时，在重叠区域滚动鼠标滚轮不得改变 3D 视口缩放
+                auto* add_renderer_btn = FindItemByObjectName(
+                    win2->contentItem(), QStringLiteral("addRendererButton"));
+                auto* popup_menu = FindItemByObjectName(
+                    win2->contentItem(), QStringLiteral("framePopupMenu"));
+                auto* viewport_item = FindItemByObjectName(
+                    win2->contentItem(), QStringLiteral("glViewport"));
+                if (add_renderer_btn == nullptr || popup_menu == nullptr || viewport_item == nullptr) {
+                    std::cerr << "[FAIL] Missing addRendererButton/framePopupMenu/glViewport for popup wheel check\n";
+                    return 1;
+                }
+
+                if (!ClickQmlItem(win2, add_renderer_btn)) {
+                    return 1;
+                }
+                QTest::qWait(40);
+                if (!popup_menu->isVisible()) {
+                    std::cerr << "[FAIL] Clicking addRendererButton must open framePopupMenu\n";
+                    return 1;
+                }
+
+                const QRectF popup_rect(
+                    popup_menu->mapToScene(QPointF(0, 0)),
+                    QSizeF(popup_menu->width(), popup_menu->height()));
+                const QRectF vp_rect(
+                    viewport_item->mapToScene(QPointF(0, 0)),
+                    QSizeF(viewport_item->width(), viewport_item->height()));
+                const QRectF overlap_rect = popup_rect.intersected(vp_rect);
+                const QPoint wheel_pt = overlap_rect.isValid()
+                    ? overlap_rect.center().toPoint()
+                    : popup_rect.center().toPoint();
+                const double dist_before_popup_wheel = vm_load.CameraDistance();
+                for (int dy : {-120, 120, -240}) {
+                    QWheelEvent popup_wheel_evt(
+                        QPointF(wheel_pt),
+                        QPointF(win2->mapToGlobal(wheel_pt)),
+                        QPoint(0, 0),
+                        QPoint(0, dy),
+                        Qt::NoButton,
+                        Qt::NoModifier,
+                        Qt::NoScrollPhase,
+                        false
+                    );
+                    QCoreApplication::sendEvent(win2, &popup_wheel_evt);
+                    QTest::qWait(20);
+                }
+                if (std::abs(vm_load.CameraDistance() - dist_before_popup_wheel) > 1e-6) {
+                    std::cerr << "[FAIL] Scrolling mouse wheel over Add Renderer popup must not zoom 3D viewport "
+                              << "(dist: " << dist_before_popup_wheel << " -> " << vm_load.CameraDistance() << ")\n";
+                    return 1;
+                }
+
+                // 收起弹出列表后，同一重叠坐标处的滚轮应恢复正常缩放 3D 视口
+                QMetaObject::invokeMethod(win2, "closePopup");
+                QTest::qWait(30);
+                if (overlap_rect.isValid()) {
+                    QWheelEvent vp_wheel_evt(
+                        QPointF(wheel_pt),
+                        QPointF(win2->mapToGlobal(wheel_pt)),
+                        QPoint(0, 0),
+                        QPoint(0, 120),
+                        Qt::NoButton,
+                        Qt::NoModifier,
+                        Qt::NoScrollPhase,
+                        false
+                    );
+                    QCoreApplication::sendEvent(win2, &vp_wheel_evt);
+                    QTest::qWait(30);
+                    if (std::abs(vm_load.CameraDistance() - dist_before_popup_wheel) < 1e-6) {
+                        std::cerr << "[FAIL] After closing popup, wheel at viewport overlap point must resume zooming\n";
+                        return 1;
+                    }
+                }
             }
 
             win2->close();

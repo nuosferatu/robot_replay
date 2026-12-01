@@ -198,11 +198,9 @@ void TestTraceObservability() {
 void TestThemeAndUiLayoutCommands() {
     robot_replay::AppController controller;
 
-    // 默认应为暗色主题，边栏与状态栏默认显示，Debug 栏与设置窗默认关闭
+    // 默认应为暗色主题，Debug 栏与设置窗默认关闭
     ExpectTrue(controller.GetState().theme == robot_replay::ThemeMode::Dark,
                "default theme should be Dark");
-    ExpectTrue(controller.GetState().status_bar_visible,
-               "status bar should be visible by default");
     ExpectTrue(!controller.GetState().debug_panel_visible,
                "debug panel should be hidden by default");
     ExpectTrue(!controller.GetState().settings_window_open,
@@ -253,13 +251,7 @@ void TestThemeAndUiLayoutCommands() {
     ExpectTrue(!controller.ExecuteCommand("ui.set_icon_style", bad_icon).ok,
                "invalid icon style should fail");
 
-    // 验证状态栏、Debug 栏与设置窗口的开关命令
-    robot_replay::JsonValue hide_args = robot_replay::JsonValue::MakeObject();
-    hide_args.SetField("visible", false);
-    ExpectTrue(controller.ExecuteCommand("ui.set_status_bar_visible", hide_args).ok,
-               "ui.set_status_bar_visible(false) should succeed");
-    ExpectTrue(!controller.GetState().status_bar_visible, "status bar should now be hidden");
-
+    // 验证 Debug 栏与设置窗口的开关命令（状态栏已改为永久默认开启，不再提供开关命令）
     robot_replay::JsonValue show_args = robot_replay::JsonValue::MakeObject();
     show_args.SetField("visible", true);
     ExpectTrue(controller.ExecuteCommand("ui.set_debug_panel_visible", show_args).ok,

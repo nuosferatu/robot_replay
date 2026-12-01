@@ -88,6 +88,8 @@ if(ROBOT_REPLAY_BUILD_GUI)
         ../src/app/track_timeline_item.cc
         ../src/app/app_view_model.h
         ../src/app/app_view_model.cc
+        ../src/app/font_loader.h
+        ../src/app/font_loader.cc
         ../src/app/platform_window_stub.cc
     )
 

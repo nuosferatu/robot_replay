@@ -4,6 +4,7 @@
 
 #include <QGuiApplication>
 #include <QIcon>
+#include <QVariantMap>
 #include <QWindow>
 
 #include "app/app_icon_renderer.h"
@@ -13,14 +14,44 @@ namespace robot_replay {
 namespace {
 
 QIcon g_current_app_icon;
-std::unordered_map<QWindow*, WindowTitlebarMenuConfig> g_linux_titlebar_menus;
+QVariantList g_native_menu_model;
+std::function<void(const QString&)> g_on_menu_item_triggered;
+std::function<void()> g_on_menu_about_to_open;
+
+bool FindEnabledMenuItemInList(const QVariantList& items, const QString& item_id) {
+    for (const QVariant& iv : items) {
+        const QVariantMap item = iv.toMap();
+        const QString type = item.value(QStringLiteral("type")).toString();
+        if (type == QStringLiteral("separator") || type == QStringLiteral("section")) {
+            continue;
+        }
+        const bool enabled = !item.contains(QStringLiteral("enabled")) ||
+                             item.value(QStringLiteral("enabled")).toBool();
+        if (item.value(QStringLiteral("id")).toString() == item_id) {
+            return enabled;
+        }
+        const QVariantList sub = item.value(QStringLiteral("submenu")).toList();
+        if (!sub.isEmpty() && enabled && FindEnabledMenuItemInList(sub, item_id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IsNativeMenuItemEnabled(const QVariantList& menus, const QString& item_id) {
+    for (const QVariant& mv : menus) {
+        if (FindEnabledMenuItemInList(mv.toMap().value(QStringLiteral("items")).toList(), item_id)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 }  // namespace
 
 const PlatformCapabilities& GetPlatformCapabilities() {
     static constexpr PlatformCapabilities kCaps{
         /*needs_post_theme_window_repaint=*/false,
-        /*supports_native_titlebar_dock_menu=*/false,
         /*supports_dynamic_icon_style=*/true,
         /*supports_native_titlebar_theme=*/false,
     };
@@ -28,108 +59,6 @@ const PlatformCapabilities& GetPlatformCapabilities() {
 }
 
 void ConfigurePlatformEnglishLocale() {}
-
-void ConfigureNativeWindow(QWindow* window, bool /*only_close_button*/) {
-    if (window != nullptr && !g_current_app_icon.isNull()) {
-        window->setIcon(g_current_app_icon);
-    }
-}
-
-void RegisterWindowTitlebarMenu(QWindow* window, WindowTitlebarMenuConfig config) {
-    if (window == nullptr) {
-        return;
-    }
-    // Linux（X11/Wayland）桌面环境由窗口管理器控制标题栏右键菜单，暂仅保存配置供程序化触发
-    g_linux_titlebar_menus[window] = std::move(config);
-}
-
-void UnregisterWindowTitlebarMenu(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    g_linux_titlebar_menus.erase(window);
-}
-
-void ClearWindowTitlebarMenus() {
-    g_linux_titlebar_menus.clear();
-}
-
-QStringList GetWindowTitlebarMenuItems(QWindow* window) {
-    if (window == nullptr) {
-        return {};
-    }
-    const auto it = g_linux_titlebar_menus.find(window);
-    if (it == g_linux_titlebar_menus.end()) {
-        return {};
-    }
-    QStringList items;
-    if (it->second.has_dock) {
-        items.push_back(QStringLiteral("Dock Window"));
-        items.push_back(QStringLiteral("---"));
-    }
-    if (!it->second.status_bar_label.isEmpty()) {
-        items.push_back(it->second.status_bar_label);
-        items.push_back(QStringLiteral("---"));
-    }
-    items.push_back(QStringLiteral("Minimize"));
-    items.push_back(QStringLiteral("Maximize"));
-    items.push_back(QStringLiteral("Close"));
-    return items;
-}
-
-bool IsWindowTitlebarStatusBarChecked(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    const auto it = g_linux_titlebar_menus.find(window);
-    if (it == g_linux_titlebar_menus.end() || !it->second.is_status_bar_checked) {
-        return false;
-    }
-    return it->second.is_status_bar_checked();
-}
-
-bool TriggerWindowTitlebarDockAction(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    const auto it = g_linux_titlebar_menus.find(window);
-    if (it == g_linux_titlebar_menus.end() || !it->second.has_dock || !it->second.on_dock_window) {
-        return false;
-    }
-    auto cb = it->second.on_dock_window;
-    cb();
-    return true;
-}
-
-bool TriggerWindowTitlebarStatusBarToggle(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    const auto it = g_linux_titlebar_menus.find(window);
-    if (it == g_linux_titlebar_menus.end() || !it->second.on_toggle_status_bar) {
-        return false;
-    }
-    auto cb = it->second.on_toggle_status_bar;
-    cb();
-    return true;
-}
-
-bool TriggerWindowTitlebarCloseAction(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    const auto it = g_linux_titlebar_menus.find(window);
-    if (it == g_linux_titlebar_menus.end()) {
-        return false;
-    }
-    if (it->second.on_close_window) {
-        auto cb = it->second.on_close_window;
-        cb();
-        return true;
-    }
-    window->close();
-    return true;
-}
 
 void BringAllWindowsToFront(QWindow* main_window) {
     if (main_window != nullptr) {
@@ -164,45 +93,6 @@ void ActivateNativeWindow(QWindow* window) {
     window->requestActivate();
 }
 
-void MinimizeNativeWindow(QWindow* window) {
-    if (window != nullptr) {
-        window->showMinimized();
-    }
-}
-
-bool IsNativeWindowMaximized(QWindow* window) {
-    return window != nullptr && window->visibility() == QWindow::Maximized;
-}
-
-void RestoreNativeWindow(QWindow* window) {
-    if (window != nullptr &&
-        (window->visibility() == QWindow::Maximized || window->visibility() == QWindow::Minimized)) {
-        window->showNormal();
-    }
-}
-
-void ToggleZoomNativeWindow(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    if (window->visibility() == QWindow::Maximized) {
-        window->showNormal();
-    } else {
-        window->showMaximized();
-    }
-}
-
-void ToggleFullScreenNativeWindow(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    if (window->visibility() == QWindow::FullScreen) {
-        window->showNormal();
-    } else {
-        window->showFullScreen();
-    }
-}
-
 void ApplyApplicationIconStyle(const QString& icon_resource_path, bool rounded_rect) {
     const QImage styled = RenderStyledIconImage(icon_resource_path, rounded_rect);
     if (styled.isNull()) {
@@ -226,5 +116,33 @@ void ApplyApplicationIconStyle(const QString& icon_resource_path, bool rounded_r
 }
 
 void ApplyPlatformThemeMode(ThemeMode /*mode*/) {}
+
+void SyncNativeMenuBar(const QVariantList& menus,
+                       std::function<void(const QString&)> on_item_triggered,
+                       std::function<void()> on_about_to_open) {
+    g_native_menu_model = menus;
+    g_on_menu_item_triggered = std::move(on_item_triggered);
+    g_on_menu_about_to_open = std::move(on_about_to_open);
+}
+
+void ClearNativeMenuBar() {
+    g_native_menu_model.clear();
+    g_on_menu_item_triggered = nullptr;
+    g_on_menu_about_to_open = nullptr;
+}
+
+QVariantList GetNativeMenuBarModel() {
+    return g_native_menu_model;
+}
+
+bool TriggerNativeMenuItem(const QString& item_id) {
+    if (item_id.isEmpty() || !g_on_menu_item_triggered ||
+        !IsNativeMenuItemEnabled(g_native_menu_model, item_id)) {
+        return false;
+    }
+    auto cb = g_on_menu_item_triggered;
+    cb(item_id);
+    return true;
+}
 
 }  // namespace robot_replay

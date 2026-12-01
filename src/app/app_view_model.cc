@@ -221,14 +221,32 @@ QVariant JsonValueToQVariant(const JsonValue& val) {
 
 AppViewModel::AppViewModel(AppController& controller, QString ui_font_family,
                            QString mono_font_family, QObject* parent)
+    : AppViewModel(controller,
+                   LoadedFontFamilies{
+                       ui_font_family.isEmpty() ? QStringLiteral("Sarasa UI SC")
+                                                : std::move(ui_font_family),
+                       mono_font_family.isEmpty() ? QStringLiteral("Maple Mono CN")
+                                                  : std::move(mono_font_family),
+                       {},
+                       {}},
+                   parent) {}
+
+AppViewModel::AppViewModel(AppController& controller, LoadedFontFamilies loaded_fonts,
+                           QObject* parent)
     : QObject(parent),
       controller_(controller),
-      ui_font_family_(std::move(ui_font_family)),
-      mono_font_family_(std::move(mono_font_family)),
+      loaded_fonts_(std::move(loaded_fonts)),
+      ui_font_family_(loaded_fonts_.ResolveUiFamily(
+          QString::fromStdString(controller.GetState().ui_font))),
+      mono_font_family_(loaded_fonts_.ResolveMonoFamily(
+          QString::fromStdString(controller.GetState().mono_font))),
       tooltips_catalog_(LoadTooltipsCatalog(controller.ConfigDir(), controller.GetState().language)),
       applied_icon_style_(controller.GetState().icon_style),
       applied_theme_mode_(controller.GetState().theme),
-      applied_language_(controller.GetState().language) {
+      applied_language_(controller.GetState().language),
+      applied_ui_font_(controller.GetState().ui_font),
+      applied_mono_font_(controller.GetState().mono_font) {
+    ApplyDefaultApplicationFont(ui_font_family_);
     // 启动时同步平台原生窗口外观（仅手动 Dark / Light）
     ApplyPlatformThemeMode(applied_theme_mode_);
 
@@ -263,6 +281,19 @@ AppViewModel::AppViewModel(AppController& controller, QString ui_font_family,
         if (state.language != applied_language_) {
             applied_language_ = state.language;
             tooltips_catalog_ = LoadTooltipsCatalog(controller_.ConfigDir(), applied_language_);
+        }
+        if (state.ui_font != applied_ui_font_) {
+            applied_ui_font_ = state.ui_font;
+            ui_font_family_ = loaded_fonts_.ResolveUiFamily(
+                QString::fromStdString(applied_ui_font_));
+            ApplyDefaultApplicationFont(ui_font_family_);
+            need_window_repaint = true;
+        }
+        if (state.mono_font != applied_mono_font_) {
+            applied_mono_font_ = state.mono_font;
+            mono_font_family_ = loaded_fonts_.ResolveMonoFamily(
+                QString::fromStdString(applied_mono_font_));
+            need_window_repaint = true;
         }
         if (state.settings_window_open != applied_settings_open_) {
             const bool closing = applied_settings_open_ && !state.settings_window_open;
@@ -373,6 +404,14 @@ QString AppViewModel::AsyncLoadModeString() const {
     return QString::fromStdString(AsyncLoadModeToString(controller_.GetState().async_load_mode));
 }
 
+QString AppViewModel::UiFontId() const {
+    return QString::fromStdString(controller_.GetState().ui_font);
+}
+
+QString AppViewModel::MonoFontId() const {
+    return QString::fromStdString(controller_.GetState().mono_font);
+}
+
 bool AppViewModel::ShowGrid() const {
     return controller_.GetState().viewport.show_grid;
 }
@@ -449,10 +488,6 @@ bool AppViewModel::CameraExpanded() const {
     return controller_.GetState().camera_expanded;
 }
 
-bool AppViewModel::StatusBarVisible() const {
-    return controller_.GetState().status_bar_visible;
-}
-
 bool AppViewModel::DebugPanelVisible() const {
     return controller_.GetState().debug_panel_visible;
 }
@@ -462,30 +497,15 @@ bool AppViewModel::SelectionPanelVisible() const {
 }
 
 bool AppViewModel::LogPanelVisible() const {
-    for (const auto& r : controller_.GetState().renderers) {
-        if (r && r->Kind() == RendererKind::LogView && r->enabled) {
-            return true;
-        }
-    }
-    return false;
+    return controller_.GetState().logs_panel_visible;
 }
 
 bool AppViewModel::DetailsPanelVisible() const {
-    for (const auto& r : controller_.GetState().renderers) {
-        if (r && r->Kind() == RendererKind::Details && r->enabled) {
-            return true;
-        }
-    }
-    return false;
+    return controller_.GetState().details_panel_visible;
 }
 
 bool AppViewModel::ImagesPanelVisible() const {
-    for (const auto& r : controller_.GetState().renderers) {
-        if (r && r->Kind() == RendererKind::Images && r->enabled) {
-            return true;
-        }
-    }
-    return false;
+    return controller_.GetState().images_panel_visible;
 }
 
 bool AppViewModel::SettingsWindowOpen() const {
@@ -1301,26 +1321,58 @@ QVariantList AppViewModel::WorkspaceConfigGroups() const {
                 continue;
             }
             const bool is_bool = val.IsBool();
+            QString widget_str =
+                is_bool ? QStringLiteral("checkbox") : QStringLiteral("text_input");
+            QString type_str = is_bool ? QStringLiteral("bool") : QStringLiteral("text_input");
+            QString label_str = QString::fromStdString(key);
+            QStringList options_list;
+            bool is_visible = true;
+
+            // 若当前构建未启用 gRPC 工作区注册（group_spec == nullptr），仍为 algorithm 分组提供结构化控件与条件显隐
+            if (group_spec == nullptr && group_name == "algorithm") {
+                if (key == "mode") {
+                    widget_str = QStringLiteral("radio");
+                    type_str = QStringLiteral("radio");
+                    label_str = QStringLiteral("Process Mode");
+                    options_list = {QStringLiteral("Managed"), QStringLiteral("Attach")};
+                } else if (key == "server_binary") {
+                    label_str = QStringLiteral("Server Binary");
+                    if (const auto* mode_val = group_val.FindField("mode");
+                        mode_val != nullptr && mode_val->AsString().has_value()) {
+                        is_visible = (*mode_val->AsString() == "Managed");
+                    }
+                } else if (key == "endpoint") {
+                    label_str = QStringLiteral("Endpoint");
+                    if (const auto* mode_val = group_val.FindField("mode");
+                        mode_val != nullptr && mode_val->AsString().has_value()) {
+                        is_visible = (*mode_val->AsString() == "Attach");
+                    }
+                } else if (key == "output_prefix") {
+                    label_str = QStringLiteral("Output Topic Prefix");
+                }
+            }
+
             QVariantMap entry;
             entry.insert(QStringLiteral("key"), QString::fromStdString(key));
-            entry.insert(QStringLiteral("label"), QString::fromStdString(key));
+            entry.insert(QStringLiteral("label"), label_str);
             entry.insert(QStringLiteral("tooltip"), QString());
-            entry.insert(QStringLiteral("widget"),
-                         is_bool ? QStringLiteral("checkbox") : QStringLiteral("text_input"));
-            entry.insert(QStringLiteral("type"),
-                         is_bool ? QStringLiteral("bool") : QStringLiteral("text_input"));
+            entry.insert(QStringLiteral("widget"), widget_str);
+            entry.insert(QStringLiteral("type"), type_str);
             entry.insert(QStringLiteral("value"), JsonValueToQVariant(val));
-            entry.insert(QStringLiteral("options"), QStringList());
-            entry.insert(QStringLiteral("visible"), true);
+            entry.insert(QStringLiteral("options"), options_list);
+            entry.insert(QStringLiteral("visible"), is_visible);
             items.append(entry);
         }
 
         if (!items.isEmpty()) {
             QVariantMap group_map;
             group_map.insert(QStringLiteral("groupName"), QString::fromStdString(group_name));
-            group_map.insert(
-                QStringLiteral("title"),
-                QString::fromStdString(group_spec ? group_spec->DisplayTitle() : group_name));
+            QString title_str =
+                QString::fromStdString(group_spec ? group_spec->DisplayTitle() : group_name);
+            if (group_spec == nullptr && group_name == "algorithm") {
+                title_str = QStringLiteral("Algorithm (gRPC)");
+            }
+            group_map.insert(QStringLiteral("title"), title_str);
             group_map.insert(QStringLiteral("items"), items);
             groups.append(group_map);
         }
@@ -2252,7 +2304,6 @@ QVariantList AppViewModel::LogViewsModel() const {
         entry.insert(QStringLiteral("showTag"), log_cfg->show_tag);
         entry.insert(QStringLiteral("follow"), log_cfg->follow);
         entry.insert(QStringLiteral("panelMode"), QString::fromStdString(log_cfg->panel_mode));
-        entry.insert(QStringLiteral("statusBarVisible"), log_cfg->status_bar_visible);
         list.append(entry);
     }
     return list;
@@ -2280,23 +2331,50 @@ LogListModel* AppViewModel::EnsureLogModel(const std::string& renderer_id) {
     return model;
 }
 
+const LogViewRendererConfig* AppViewModel::ResolveActiveLogViewConfig() const {
+    const auto& renderers = controller_.GetState().renderers;
+    if (!selected_log_view_id_.empty()) {
+        for (const auto& r : renderers) {
+            const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+            if (log_cfg != nullptr && log_cfg->enabled && log_cfg->id == selected_log_view_id_) {
+                return log_cfg;
+            }
+        }
+    }
+    for (const auto& r : renderers) {
+        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+        if (log_cfg != nullptr && log_cfg->enabled) {
+            return log_cfg;
+        }
+    }
+    return nullptr;
+}
+
 void AppViewModel::SyncLogModels() {
-    std::unordered_set<std::string> active_ids;
+    std::unordered_set<std::string> existing_ids;
+    const auto& state = controller_.GetState();
     const auto& pb = controller_.Playback().GetState();
     const WorldSnapshot& snap = controller_.Playback().GetCurrentSnapshot();
 
-    for (const auto& r : controller_.GetState().renderers) {
+    for (const auto& r : state.renderers) {
         const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
-        if (log_cfg == nullptr) {
-            continue;
+        if (log_cfg != nullptr) {
+            existing_ids.insert(log_cfg->id);
         }
-        active_ids.insert(log_cfg->id);
-        LogListModel* model = EnsureLogModel(log_cfg->id);
-        model->Sync(pb, snap, *log_cfg);
+    }
+
+    const LogViewRendererConfig* active_cfg = ResolveActiveLogViewConfig();
+    selected_log_view_id_ = active_cfg != nullptr ? active_cfg->id : std::string();
+
+    // 仅在 Logs 面板打开且存在当前选中的 LogView 时同步其展示模型；
+    // 未打开或未切到的 LogView 仍在后台 TimelineStore 正常刷新数据，但不触发 UI 模型同步与渲染。
+    if (state.logs_panel_visible && active_cfg != nullptr) {
+        LogListModel* model = EnsureLogModel(active_cfg->id);
+        model->Sync(pb, snap, *active_cfg);
     }
 
     for (auto it = log_models_.begin(); it != log_models_.end();) {
-        if (active_ids.find(it->first) == active_ids.end()) {
+        if (existing_ids.find(it->first) == existing_ids.end()) {
             if (it->second != nullptr) {
                 it->second->ResetEmpty();
                 it->second->deleteLater();
@@ -2313,109 +2391,63 @@ QObject* AppViewModel::logModelFor(const QString& renderer_id) {
     if (target_id.empty()) {
         return nullptr;
     }
-    const auto existing = log_models_.find(target_id);
-    if (existing != log_models_.end()) {
-        return existing->second;
-    }
     LogListModel* model = EnsureLogModel(target_id);
-    for (const auto& r : controller_.GetState().renderers) {
-        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
-        if (log_cfg != nullptr && log_cfg->id == target_id) {
-            model->Sync(controller_.Playback().GetState(),
-                        controller_.Playback().GetCurrentSnapshot(), *log_cfg);
-            break;
+    if (controller_.GetState().logs_panel_visible) {
+        for (const auto& r : controller_.GetState().renderers) {
+            const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
+            if (log_cfg != nullptr && log_cfg->id == target_id && log_cfg->enabled) {
+                model->Sync(controller_.Playback().GetState(),
+                            controller_.Playback().GetCurrentSnapshot(), *log_cfg);
+                break;
+            }
         }
     }
     return model;
 }
 
 QVariantList AppViewModel::VisibleLogsModel() const {
-    for (const auto& r : controller_.GetState().renderers) {
-        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
-        if (log_cfg != nullptr && log_cfg->enabled && !log_cfg->topic.empty()) {
-            return BuildVisibleLogsForConfig(*log_cfg);
-        }
+    const auto* log_cfg = ResolveActiveLogViewConfig();
+    if (log_cfg != nullptr && !log_cfg->topic.empty()) {
+        return BuildVisibleLogsForConfig(*log_cfg);
     }
     return {};
 }
 
 QString AppViewModel::ActiveLogViewId() const {
-    for (const auto& r : controller_.GetState().renderers) {
-        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
-        if (log_cfg != nullptr && log_cfg->enabled) {
-            return QString::fromStdString(log_cfg->id);
-        }
-    }
-    return QString();
+    const auto* log_cfg = ResolveActiveLogViewConfig();
+    return log_cfg != nullptr ? QString::fromStdString(log_cfg->id) : QString();
 }
 
 QStringList AppViewModel::LogViewAvailableTags() const {
-    QStringList avail_tags{QStringLiteral("All"), QStringLiteral("Tagged")};
-    for (const auto& r : controller_.GetState().renderers) {
-        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
-        if (log_cfg == nullptr || !log_cfg->enabled) {
-            continue;
-        }
-        const auto& pb_state = controller_.Playback().GetState();
-        if (pb_state.has_data && !log_cfg->topic.empty() &&
-            (pb_state.max_viewed_ts_ms > 0 || pb_state.current_ts_ms > 0)) {
-            const int64_t upper_ts = std::max(pb_state.current_ts_ms, pb_state.max_viewed_ts_ms);
-            for (const auto& t :
-                 controller_.Playback().Store().ListLogTagsUpTo(log_cfg->topic, upper_ts)) {
-                avail_tags.append(QString::fromStdString(t));
-            }
-        }
-        const QString cur_tag = log_cfg->tag_filter.empty()
-                                    ? QStringLiteral("All")
-                                    : QString::fromStdString(log_cfg->tag_filter);
-        if (cur_tag != QStringLiteral("All") && cur_tag != QStringLiteral("Tagged") &&
-            !avail_tags.contains(cur_tag)) {
-            avail_tags.append(cur_tag);
-        }
-        break;
+    const auto* log_cfg = ResolveActiveLogViewConfig();
+    if (log_cfg == nullptr) {
+        return QStringList{QStringLiteral("All"), QStringLiteral("Tagged")};
     }
-    return avail_tags;
+    return BuildAvailableTagsForConfig(*log_cfg);
 }
 
 QString AppViewModel::LogViewTagFilter() const {
-    for (const auto& r : controller_.GetState().renderers) {
-        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
-        if (log_cfg != nullptr && log_cfg->enabled) {
-            return log_cfg->tag_filter.empty() ? QStringLiteral("All")
-                                               : QString::fromStdString(log_cfg->tag_filter);
-        }
+    const auto* log_cfg = ResolveActiveLogViewConfig();
+    if (log_cfg != nullptr) {
+        return log_cfg->tag_filter.empty() ? QStringLiteral("All")
+                                           : QString::fromStdString(log_cfg->tag_filter);
     }
     return QStringLiteral("All");
 }
 
 bool AppViewModel::LogViewRainbowColors() const {
-    for (const auto& r : controller_.GetState().renderers) {
-        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
-        if (log_cfg != nullptr && log_cfg->enabled) {
-            return log_cfg->rainbow_colors;
-        }
-    }
-    return true;
+    const auto* log_cfg = ResolveActiveLogViewConfig();
+    return log_cfg != nullptr ? log_cfg->rainbow_colors : true;
 }
 
 bool AppViewModel::LogViewShowTag() const {
-    for (const auto& r : controller_.GetState().renderers) {
-        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
-        if (log_cfg != nullptr && log_cfg->enabled) {
-            return log_cfg->show_tag;
-        }
-    }
-    return true;
+    const auto* log_cfg = ResolveActiveLogViewConfig();
+    return log_cfg != nullptr ? log_cfg->show_tag : true;
 }
 
 bool AppViewModel::LogViewFollow() const {
-    for (const auto& r : controller_.GetState().renderers) {
-        const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
-        if (log_cfg != nullptr && log_cfg->enabled) {
-            return log_cfg->follow;
-        }
-    }
-    return true;
+    const auto* log_cfg = ResolveActiveLogViewConfig();
+    return log_cfg != nullptr ? log_cfg->follow : true;
 }
 
 double AppViewModel::DetailsDecayMs() const {
@@ -2429,6 +2461,9 @@ double AppViewModel::ImagesDecayMs() const {
 QVariantList AppViewModel::DetailsGroupsModel() const {
     QVariantList groups;
     const auto& state = controller_.GetState();
+    if (!state.details_panel_visible) {
+        return groups;
+    }
     const WorldSnapshot snap = controller_.Playback().GetCurrentSnapshot();
     if (!snap.valid) {
         return groups;
@@ -2484,6 +2519,9 @@ QVariantList AppViewModel::DetailsGroupsModel() const {
 QVariantList AppViewModel::ImagesGroupsModel() const {
     QVariantList groups;
     const auto& state = controller_.GetState();
+    if (!state.images_panel_visible) {
+        return groups;
+    }
     const WorldSnapshot snap = controller_.Playback().GetCurrentSnapshot();
     if (!snap.valid) {
         return groups;
@@ -2644,6 +2682,18 @@ void AppViewModel::setAsyncLoadMode(const QString& mode) {
     controller_.ExecuteCommand("ui.set_async_load_mode", args);
 }
 
+void AppViewModel::setUiFont(const QString& font_id) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("font", font_id.toStdString());
+    controller_.ExecuteCommand("ui.set_ui_font", args);
+}
+
+void AppViewModel::setMonoFont(const QString& font_id) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("font", font_id.toStdString());
+    controller_.ExecuteCommand("ui.set_mono_font", args);
+}
+
 void AppViewModel::setGridVisible(bool visible) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("visible", visible);
@@ -2666,12 +2716,6 @@ void AppViewModel::setLeftPanelVisible(bool visible) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("visible", visible);
     controller_.ExecuteCommand("ui.set_left_panel_visible", args);
-}
-
-void AppViewModel::setStatusBarVisible(bool visible) {
-    JsonValue args = JsonValue::MakeObject();
-    args.SetField("visible", visible);
-    controller_.ExecuteCommand("ui.set_status_bar_visible", args);
 }
 
 void AppViewModel::setDebugPanelVisible(bool visible) {
@@ -2765,98 +2809,32 @@ QWindow* AppViewModel::ActiveAppWindow() const {
     return nullptr;
 }
 
-QWindow* AppViewModel::ResolveTargetWindow(QWindow* fallback_window) const {
-    if (QWindow* active = ActiveAppWindow()) {
-        return active;
-    }
-    return fallback_window;
+void AppViewModel::syncNativeMenuBar(const QVariantList& menus) {
+    QPointer<AppViewModel> self(this);
+    SyncNativeMenuBar(
+        menus,
+        [self](const QString& item_id) {
+            if (!self.isNull()) {
+                emit self->nativeMenuItemTriggered(item_id);
+            }
+        },
+        [self]() {
+            if (!self.isNull()) {
+                emit self->nativeMenuAboutToOpen();
+            }
+        });
 }
 
-void AppViewModel::configureWindow(QWindow* window, bool only_close_button) const {
-    ConfigureNativeWindow(window, only_close_button);
+void AppViewModel::clearNativeMenuBar() {
+    ClearNativeMenuBar();
 }
 
-void AppViewModel::OnTitlebarMenuWindowDestroyed(QObject* obj) {
-    UnregisterWindowTitlebarMenu(static_cast<QWindow*>(obj));
+QVariantList AppViewModel::nativeMenuBarModel() const {
+    return GetNativeMenuBarModel();
 }
 
-void AppViewModel::registerMainWindowTitlebarMenu(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    QPointer<AppViewModel> self_guard(this);
-    QObject::connect(window, &QObject::destroyed, this,
-                     &AppViewModel::OnTitlebarMenuWindowDestroyed, Qt::UniqueConnection);
-
-    WindowTitlebarMenuConfig cfg;
-    cfg.has_dock = false;
-    cfg.status_bar_label = QStringLiteral("Main Status Bar");
-    cfg.is_status_bar_checked = [self_guard]() {
-        return !self_guard.isNull() && self_guard->StatusBarVisible();
-    };
-    cfg.on_toggle_status_bar = [self_guard]() {
-        if (!self_guard.isNull()) {
-            self_guard->setStatusBarVisible(!self_guard->StatusBarVisible());
-        }
-    };
-    RegisterWindowTitlebarMenu(window, std::move(cfg));
-}
-
-void AppViewModel::registerFloatingWindowTitlebarMenu(QWindow* window, QObject* panel_target) {
-    if (window == nullptr || panel_target == nullptr) {
-        return;
-    }
-    QPointer<QObject> target_guard(panel_target);
-    QObject::connect(window, &QObject::destroyed, this,
-                     &AppViewModel::OnTitlebarMenuWindowDestroyed, Qt::UniqueConnection);
-
-    WindowTitlebarMenuConfig cfg;
-    cfg.has_dock = true;
-    cfg.status_bar_label = QStringLiteral("Status Bar");
-    cfg.is_status_bar_checked = [target_guard]() {
-        return !target_guard.isNull() && target_guard->property("statusBarVisible").toBool();
-    };
-    cfg.on_toggle_status_bar = [target_guard]() {
-        if (!target_guard.isNull()) {
-            const bool cur = target_guard->property("statusBarVisible").toBool();
-            target_guard->setProperty("statusBarVisible", !cur);
-        }
-    };
-    cfg.on_dock_window = [target_guard]() {
-        if (!target_guard.isNull()) {
-            QMetaObject::invokeMethod(target_guard.data(), "dockToSidebar", Qt::QueuedConnection);
-        }
-    };
-    cfg.on_close_window = [target_guard]() {
-        if (!target_guard.isNull()) {
-            QMetaObject::invokeMethod(target_guard.data(), "hidePanel", Qt::QueuedConnection);
-        }
-    };
-    RegisterWindowTitlebarMenu(window, std::move(cfg));
-}
-
-void AppViewModel::unregisterWindowTitlebarMenu(QWindow* window) {
-    UnregisterWindowTitlebarMenu(window);
-}
-
-QStringList AppViewModel::windowTitlebarMenuItems(QWindow* window) const {
-    return GetWindowTitlebarMenuItems(window);
-}
-
-bool AppViewModel::windowTitlebarStatusBarChecked(QWindow* window) const {
-    return IsWindowTitlebarStatusBarChecked(window);
-}
-
-bool AppViewModel::triggerWindowTitlebarDock(QWindow* window) {
-    return TriggerWindowTitlebarDockAction(window);
-}
-
-bool AppViewModel::triggerWindowTitlebarToggleStatusBar(QWindow* window) {
-    return TriggerWindowTitlebarStatusBarToggle(window);
-}
-
-bool AppViewModel::triggerWindowTitlebarClose(QWindow* window) {
-    return TriggerWindowTitlebarCloseAction(window);
+bool AppViewModel::triggerNativeMenuItem(const QString& item_id) {
+    return TriggerNativeMenuItem(item_id);
 }
 
 void AppViewModel::bringAllWindowsToFront(QWindow* main_window) {
@@ -2882,57 +2860,6 @@ void AppViewModel::activateWindow(QWindow* window) {
     ActivateNativeWindow(window);
     last_active_window_ = window;
     emit activeAppWindowChanged();
-}
-
-void AppViewModel::minimizeWindow(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    MinimizeNativeWindow(window);
-    ++window_state_revision_;
-    emit windowStateRevisionChanged();
-}
-
-void AppViewModel::zoomWindow(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    ToggleZoomNativeWindow(window);
-    ++window_state_revision_;
-    emit windowStateRevisionChanged();
-}
-
-void AppViewModel::restoreWindow(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    RestoreNativeWindow(window);
-    ++window_state_revision_;
-    emit windowStateRevisionChanged();
-}
-
-bool AppViewModel::isWindowMaximized(QWindow* window) const {
-    return IsNativeWindowMaximized(window);
-}
-
-void AppViewModel::minimizeActiveWindow(QWindow* fallback_window) {
-    if (QWindow* target = ResolveTargetWindow(fallback_window)) {
-        minimizeWindow(target);
-    }
-}
-
-void AppViewModel::toggleZoomActiveWindow(QWindow* fallback_window) {
-    if (QWindow* target = ResolveTargetWindow(fallback_window)) {
-        zoomWindow(target);
-    }
-}
-
-void AppViewModel::toggleFullScreenActiveWindow(QWindow* fallback_window) {
-    if (QWindow* target = ResolveTargetWindow(fallback_window)) {
-        ToggleFullScreenNativeWindow(target);
-        ++window_state_revision_;
-        emit windowStateRevisionChanged();
-    }
 }
 
 void AppViewModel::scheduleRepaintAllWindows() {
@@ -3009,49 +2936,13 @@ QString AppViewModel::panelDockMode(const QString& panel_key) const {
     if (key == "images") {
         return QString::fromStdString(PanelDockModeToString(st.images_panel.mode));
     }
+    if (key == "logs" || key.rfind("log:", 0) == 0) {
+        return QString::fromStdString(PanelDockModeToString(st.logs_panel.mode));
+    }
     if (key == "debug") {
         return QString::fromStdString(PanelDockModeToString(st.debug_panel.mode));
     }
-    if (key.rfind("log:", 0) == 0) {
-        const std::string rid = key.substr(4);
-        for (const auto& r : st.renderers) {
-            if (const auto* lv = dynamic_cast<const LogViewRendererConfig*>(r.get());
-                lv && lv->id == rid) {
-                return QString::fromStdString(lv->panel_mode);
-            }
-        }
-    }
     return QStringLiteral("dock");
-}
-
-bool AppViewModel::panelStatusBarVisible(const QString& panel_key) const {
-    const std::string key = panel_key.toStdString();
-    const auto& st = controller_.GetState();
-    if (key == "displays") {
-        return st.displays_panel.status_bar_visible;
-    }
-    if (key == "selection") {
-        return st.selection_panel.status_bar_visible;
-    }
-    if (key == "details") {
-        return st.details_panel.status_bar_visible;
-    }
-    if (key == "images") {
-        return st.images_panel.status_bar_visible;
-    }
-    if (key == "debug") {
-        return st.debug_panel.status_bar_visible;
-    }
-    if (key.rfind("log:", 0) == 0) {
-        const std::string rid = key.substr(4);
-        for (const auto& r : st.renderers) {
-            if (const auto* lv = dynamic_cast<const LogViewRendererConfig*>(r.get());
-                lv && lv->id == rid) {
-                return lv->status_bar_visible;
-            }
-        }
-    }
-    return true;
 }
 
 void AppViewModel::setPanelDockMode(const QString& panel_key, const QString& mode) {
@@ -3064,16 +2955,6 @@ void AppViewModel::setPanelDockMode(const QString& panel_key, const QString& mod
     args.SetField("panel", panel_key.toStdString());
     args.SetField("mode", normalized.toStdString());
     controller_.ExecuteCommand("ui.set_panel_dock_mode", args);
-}
-
-void AppViewModel::setPanelStatusBarVisible(const QString& panel_key, bool visible) {
-    if (panelStatusBarVisible(panel_key) == visible) {
-        return;
-    }
-    JsonValue args = JsonValue::MakeObject();
-    args.SetField("panel", panel_key.toStdString());
-    args.SetField("visible", visible);
-    controller_.ExecuteCommand("ui.set_panel_status_bar_visible", args);
 }
 
 void AppViewModel::setSidebarLayout(const QString& side, const QStringList& panels,
@@ -3509,75 +3390,43 @@ void AppViewModel::setRendererFollow(const QString& id, bool follow) {
 }
 
 void AppViewModel::setLogPanelVisible(bool visible) {
-    if (!visible) {
-        closeLogPanel();
-        return;
-    }
-    for (const auto& r : controller_.GetState().renderers) {
-        if (r && r->Kind() == RendererKind::LogView) {
-            if (!r->enabled) {
-                setRendererEnabled(QString::fromStdString(r->id), true);
-            }
-            return;
-        }
-    }
-    addRenderer(QStringLiteral("log_view"));
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("visible", visible);
+    controller_.ExecuteCommand("ui.set_log_panel_visible", args);
 }
 
 void AppViewModel::closeLogPanel() {
-    for (const auto& r : controller_.GetState().renderers) {
-        if (r && r->Kind() == RendererKind::LogView && r->enabled) {
-            setRendererEnabled(QString::fromStdString(r->id), false);
-        }
+    setLogPanelVisible(false);
+}
+
+void AppViewModel::setActiveLogViewId(const QString& renderer_id) {
+    const std::string target_id = renderer_id.toStdString();
+    if (selected_log_view_id_ == target_id) {
+        return;
     }
+    selected_log_view_id_ = target_id;
+    SyncLogModels();
+    emit stateChanged();
 }
 
 void AppViewModel::setDetailsPanelVisible(bool visible) {
-    if (!visible) {
-        closeDetailsPanel();
-        return;
-    }
-    for (const auto& r : controller_.GetState().renderers) {
-        if (r && r->Kind() == RendererKind::Details) {
-            if (!r->enabled) {
-                setRendererEnabled(QString::fromStdString(r->id), true);
-            }
-            return;
-        }
-    }
-    addRenderer(QStringLiteral("details"));
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("visible", visible);
+    controller_.ExecuteCommand("ui.set_details_panel_visible", args);
 }
 
 void AppViewModel::closeDetailsPanel() {
-    for (const auto& r : controller_.GetState().renderers) {
-        if (r && r->Kind() == RendererKind::Details && r->enabled) {
-            setRendererEnabled(QString::fromStdString(r->id), false);
-        }
-    }
+    setDetailsPanelVisible(false);
 }
 
 void AppViewModel::setImagesPanelVisible(bool visible) {
-    if (!visible) {
-        closeImagesPanel();
-        return;
-    }
-    for (const auto& r : controller_.GetState().renderers) {
-        if (r && r->Kind() == RendererKind::Images) {
-            if (!r->enabled) {
-                setRendererEnabled(QString::fromStdString(r->id), true);
-            }
-            return;
-        }
-    }
-    addRenderer(QStringLiteral("images"));
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("visible", visible);
+    controller_.ExecuteCommand("ui.set_images_panel_visible", args);
 }
 
 void AppViewModel::closeImagesPanel() {
-    for (const auto& r : controller_.GetState().renderers) {
-        if (r && r->Kind() == RendererKind::Images && r->enabled) {
-            setRendererEnabled(QString::fromStdString(r->id), false);
-        }
-    }
+    setImagesPanelVisible(false);
 }
 
 void AppViewModel::setDetailsDecayMs(double decay_ms) {

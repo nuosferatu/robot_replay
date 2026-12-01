@@ -14,10 +14,10 @@ Item {
     property bool uiDebugActive: false
     property bool uiDebugShowLabels: true
     property int defaultDetachedWidth: 300
+    property bool optionsExpanded: false
     property var popupController: null
 
     property alias detached: panel.detached
-    property alias statusBarVisible: panel.statusBarVisible
     readonly property bool isDockedVisible: panel.isDockedVisible
     readonly property alias detachedWindowItem: panel.detachedWindowItem
     readonly property alias panelItem: panel
@@ -50,30 +50,6 @@ Item {
         uiDebugShowLabels: root.uiDebugShowLabels
         statusBarDefaultHint: I18n.tr("selection.default_hint")
 
-        onHeaderContextMenuRequested: function(anchorItem, localX, localY) {
-            if (!root.popupController) {
-                return
-            }
-            root.popupController.openContextMenu(
-                "panel_header_selection",
-                anchorItem,
-                localX,
-                localY,
-                [
-                    { id: "float", label: I18n.tr("common.float_window") },
-                    { type: "separator" },
-                    { id: "close", label: I18n.tr("common.close") }
-                ],
-                function(actionId) {
-                    if (actionId === "float") {
-                        panel.floatToWindow()
-                    } else if (actionId === "close") {
-                        root.closeRequested()
-                    }
-                },
-                140
-            )
-        }
         onDetachRequested: root.detachRequested()
         onDocked: root.docked()
         onCloseRequested: root.closeRequested()
@@ -90,10 +66,86 @@ Item {
                 anchors.right: parent.right
                 spacing: Theme.spacingXs
 
+                // 顶部选择规则可折叠卡片（默认折叠，点击标题栏展开/收起）
+                Rectangle {
+                    id: optionsCard
+                    objectName: "selectionOptionsCard"
+                    width: parent.width
+                    height: optionsCardCol.implicitHeight + 2
+                    color: Theme.bgElevated
+                    border.width: 1
+                    border.color: Theme.borderSubtle
+                    radius: Theme.radiusMd + 2
+
+                    Column {
+                        id: optionsCardCol
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: 1
+
+                        Rectangle {
+                            id: optionsCardHeader
+                            objectName: "selectionOptionsHeader"
+                            width: parent.width
+                            height: Theme.cardHeaderHeight
+                            color: Theme.bgHeader
+                            radius: Math.max(0, optionsCard.radius - 1)
+
+                            Rectangle {
+                                visible: root.optionsExpanded
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                height: parent.radius
+                                color: parent.color
+                            }
+
+                            Text {
+                                anchors.left: parent.left
+                                anchors.leftMargin: Theme.spacingSm
+                                anchors.right: optionsFoldIcon.left
+                                anchors.rightMargin: Theme.spacingXs
+                                anchors.verticalCenter: parent.verticalCenter
+                                elide: Text.ElideRight
+                                text: I18n.tr("selection.options")
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.fontSizeSm
+                                color: Theme.textPrimary
+                            }
+
+                            AppIcon {
+                                id: optionsFoldIcon
+                                anchors.right: parent.right
+                                anchors.rightMargin: Theme.spacingSm
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 11
+                                height: 11
+                                source: root.optionsExpanded
+                                            ? ":/ui_icons/card_expanded.png"
+                                            : ":/ui_icons/card_collapsed.png"
+                                color: Theme.iconDefault
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: root.optionsExpanded = !root.optionsExpanded
+                            }
+                        }
+
+                        Column {
+                            id: optionsBodyCol
+                            visible: root.optionsExpanded
+                            width: parent.width
+                            padding: Theme.spacingSm
+                            spacing: Theme.spacingXs
+
                 // 1. 选中粒度（Object 对象级 / Element 元素级，默认 Element）
                 Item {
-                    width: parent.width
-                    height: Theme.controlHeight
+                    width: parent.width - Theme.spacingSm * 2
+                    height: Math.max(Theme.controlHeight, Theme.cardHeaderHeight + 2)
 
                     readonly property int labelColWidth: 54
                     readonly property int segGap: 3
@@ -143,8 +195,8 @@ Item {
 
                 // 3. 包含规则（Intersect 相交即选 / Contain 完全包含）
                 Item {
-                    width: parent.width
-                    height: Theme.controlHeight
+                    width: parent.width - Theme.spacingSm * 2
+                    height: Math.max(Theme.controlHeight, Theme.cardHeaderHeight + 2)
 
                     readonly property int labelColWidth: 54
                     readonly property int segGap: 3
@@ -194,8 +246,8 @@ Item {
 
                 // 4. 穿透规则（Pass-Through 穿透全选 / Visible 仅可见面）
                 Item {
-                    width: parent.width
-                    height: Theme.controlHeight
+                    width: parent.width - Theme.spacingSm * 2
+                    height: Math.max(Theme.controlHeight, Theme.cardHeaderHeight + 2)
 
                     readonly property int labelColWidth: 54
                     readonly property int segGap: 3
@@ -240,6 +292,9 @@ Item {
                             }
                         ]
                         onSelected: function(val) { AppViewModel.setSelectionOcclusion(val) }
+                    }
+                }
+                        }
                     }
                 }
 

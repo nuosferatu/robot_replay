@@ -145,8 +145,7 @@ int main(int argc, char* argv[]) {
 
     robot_replay::AppViewModel view_model(
         controller,
-        fonts.ui_family,
-        fonts.mono_family
+        fonts
     );
 
     qmlRegisterType<robot_replay::GlViewportItem>(
@@ -182,15 +181,10 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    // 对主窗口应用平台原生标题居中配置
-    if (auto* main_window = qobject_cast<QWindow*>(engine.rootObjects().first())) {
-        robot_replay::ConfigureNativeWindow(main_window, false);
-    }
-
-    // 应用退出前停止后台加载线程与模拟会话，并注销标题栏事件监听器
+    // 应用退出前停止后台加载线程与模拟会话，并清理原生菜单栏
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&controller]() {
         controller.Playback().Stop();
-        robot_replay::ClearWindowTitlebarMenus();
+        robot_replay::ClearNativeMenuBar();
     });
 
     return app.exec();

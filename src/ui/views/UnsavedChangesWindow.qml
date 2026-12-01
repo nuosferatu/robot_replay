@@ -3,9 +3,8 @@ import QtQuick.Window
 import RobotReplay
 import RobotReplay.App 1.0
 
-// 工作区未保存变更确认系统模态窗口（统一无边框直角外壳 + 1px 外框 + 自绘标题栏）：
-// - 仅保留关闭按钮，右键标题栏仅提供 Close 选项（关闭即等价于取消）；
-// - 窗口内仅提供 Discard 与 Save 两个明确动作按钮。
+// 工作区未保存变更确认系统模态窗口（标准原生系统窗体）：
+// - 窗口内仅提供 Discard 与 Save 两个明确动作按钮（关闭窗口即等价于取消）。
 Window {
     id: unsavedWindow
     objectName: "unsavedChangesWindow"
@@ -20,8 +19,8 @@ Window {
 
     readonly property int contentPadding: Theme.spacingMd
     readonly property int rowWidth: 316
-    readonly property int targetWidth: rowWidth + contentPadding * 2 + 2
-    readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2 + Theme.titleBarHeight + 2
+    readonly property int targetWidth: rowWidth + contentPadding * 2
+    readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2
 
     width: targetWidth
     height: targetHeight
@@ -33,13 +32,10 @@ Window {
     title: I18n.tr("unsaved.title")
     color: Theme.bgSurface
     modality: Qt.ApplicationModal
-    flags: Qt.Dialog | Qt.FramelessWindowHint
+    flags: Qt.Dialog
 
     onVisibleChanged: {
-        unsavedWindowFrame.closeContextMenu()
-        if (visible) {
-            AppViewModel.configureWindow(unsavedWindow, true)
-        } else {
+        if (!visible) {
             AppViewModel.scheduleRepaintAllWindows()
         }
     }
@@ -47,30 +43,14 @@ Window {
     // 点击窗口关闭按钮即等价于“取消”，保持当前工作区与未保存修改不变
     onClosing: function(closeEvent) {
         void closeEvent
-        unsavedWindowFrame.closeContextMenu()
         if (unsavedWindow.visible) {
             unsavedWindow.cancelRequested()
         }
     }
 
-    AppWindowFrame {
-        id: unsavedWindowFrame
-        objectName: "unsavedWindowFrame"
+    Item {
+        id: unsavedWindowRoot
         anchors.fill: parent
-        targetWindow: unsavedWindow
-        title: unsavedWindow.title
-        backgroundColor: Theme.bgSurface
-        resizable: false
-        showClose: true
-        titleBarContextMenuItems: [
-            { id: "close", label: I18n.tr("common.close") }
-        ]
-        onCloseRequested: unsavedWindow.cancelRequested()
-        onContextMenuActionTriggered: function(actionId) {
-            if (actionId === "close") {
-                unsavedWindow.cancelRequested()
-            }
-        }
 
         Column {
             id: contentColumn

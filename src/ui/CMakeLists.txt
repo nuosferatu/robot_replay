@@ -37,15 +37,6 @@ set_source_files_properties(components/AppDropdown.qml
 set_source_files_properties(components/AppPopupMenu.qml
     PROPERTIES QT_RESOURCE_ALIAS "AppPopupMenu.qml"
 )
-set_source_files_properties(components/AppMenuBar.qml
-    PROPERTIES QT_RESOURCE_ALIAS "AppMenuBar.qml"
-)
-set_source_files_properties(components/AppTitleBar.qml
-    PROPERTIES QT_RESOURCE_ALIAS "AppTitleBar.qml"
-)
-set_source_files_properties(components/AppWindowFrame.qml
-    PROPERTIES QT_RESOURCE_ALIAS "AppWindowFrame.qml"
-)
 set_source_files_properties(components/AppSpeedController.qml
     PROPERTIES QT_RESOURCE_ALIAS "AppSpeedController.qml"
 )
@@ -119,9 +110,6 @@ qt_add_qml_module(robot_replay_ui
         components/AppSliderInput.qml
         components/AppDropdown.qml
         components/AppPopupMenu.qml
-        components/AppMenuBar.qml
-        components/AppTitleBar.qml
-        components/AppWindowFrame.qml
         components/AppSpeedController.qml
         components/AppTimelineSlider.qml
         components/AppStatusStrip.qml

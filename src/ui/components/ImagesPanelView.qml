@@ -22,7 +22,6 @@ Item {
     property var collapsedItemMap: ({})
 
     property alias detached: panel.detached
-    property alias statusBarVisible: panel.statusBarVisible
     readonly property bool isDockedVisible: panel.isDockedVisible
     readonly property alias detachedWindowItem: panel.detachedWindowItem
     readonly property alias panelItem: panel
@@ -109,30 +108,6 @@ Item {
         uiDebugShowLabels: root.uiDebugShowLabels
         statusBarDefaultHint: I18n.tr("images.default_hint")
 
-        onHeaderContextMenuRequested: function(anchorItem, localX, localY) {
-            if (!root.popupController) {
-                return
-            }
-            root.popupController.openContextMenu(
-                "panel_header_images",
-                anchorItem,
-                localX,
-                localY,
-                [
-                    { id: "float", label: I18n.tr("common.float_window") },
-                    { type: "separator" },
-                    { id: "close", label: I18n.tr("common.close") }
-                ],
-                function(actionId) {
-                    if (actionId === "float") {
-                        panel.floatToWindow()
-                    } else if (actionId === "close") {
-                        root.closeRequested()
-                    }
-                },
-                140
-            )
-        }
         onDetachRequested: root.detachRequested()
         onDocked: root.docked()
         onCloseRequested: root.closeRequested()
@@ -255,7 +230,7 @@ Item {
 
                     Repeater {
                         id: imagesGroupsRepeater
-                        model: AppViewModel.imagesGroupsModel
+                        model: root.panelVisible ? AppViewModel.imagesGroupsModel : []
 
                         delegate: Column {
                             id: groupDelegate
@@ -445,7 +420,7 @@ Item {
                                                             objectName: "imagesPreviewImage"
                                                             anchors.fill: parent
                                                             anchors.margins: 1
-                                                            source: imgCard.cardExpanded ? imgCard.imageUrl : ""
+                                                            source: (root.panelVisible && imgCard.cardExpanded) ? imgCard.imageUrl : ""
                                                             asynchronous: true
                                                             cache: false
                                                             smooth: true

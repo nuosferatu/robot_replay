@@ -26,25 +26,22 @@ QtObject {
             spacingLg: 14,
             controlHeight: 24,
             rowHeight: 24,
-            cardHeaderHeight: 26,
+            cardHeaderHeight: 28,
             menuItemHeight: 24,
             menuItemPadV: 8,
-            directoryBarHeight: 32,
+            directoryBarHeight: 38,
             toolbarHeight: 34,
-            titleBarHeight: 28,
             panelHeaderHeight: 28,
             statusBarHeight: 22,
-            settingsStatusBarHeight: 60,
+            settingsStatusBarHeight: 80,
             playbackBarHeight: 116,
             playbackControlRowHeight: 62,
             timelineHeight: 38,
-            radioFramePadding: 2,
+            radioFramePadding: 3,
             radioItemSpacing: 2,
-            titleBarButtonWidth: 30,
-            titleBarIconSize: 12,
             buttonMinWidth: 54,
             dropdownMinWidth: 100,
-            workspaceDropdownWidth: 112,
+            workspaceDropdownWidth: 152,
             fieldMinWidth: 120,
             fieldPadH: 6,
             sliderInputWidth: 42,
@@ -53,20 +50,27 @@ QtObject {
             iconSizeSm: 14,
             iconSizeMd: 16,
             iconSizeLg: 19,
-            playIconSize: 42,
-            playbackIconSize: 24,
+            playIconSize: 48,
+            playbackIconSize: 28,
             dropdownArrowSize: 11,
             badgeHeight: 16,
+            badgeFontSize: 10,
+            checkboxSize: 12,
             labelColWidth: 84,
             settingsRowWidth: 420,
             settingsOptionWidth: 113,
             configRowWidth: 440,
             configControlWidth: 188,
-            trackHeaderHeight: 28,
+            trackHeaderHeight: 34,
             trackRulerHeight: 26,
             trackTopicRowHeight: 26,
             tracksGroupDropdownWidth: 92,
-            tracksGroupDropdownHeight: 20
+            tracksGroupDropdownHeight: 24,
+            tracksLeftPaneWidth: 270,
+            tracksMinLeftPaneWidth: 230,
+            minLeftPanelWidth: 280,
+            minRightPanelWidth: 400,
+            minDetachedPanelWidth: 400
         },
         comfortable: {
             fontSizeXs: 13,
@@ -86,20 +90,17 @@ QtObject {
             menuItemPadV: 14,
             directoryBarHeight: 48,
             toolbarHeight: 46,
-            titleBarHeight: 40,
             panelHeaderHeight: 38,
             statusBarHeight: 32,
-            settingsStatusBarHeight: 78,
+            settingsStatusBarHeight: 100,
             playbackBarHeight: 144,
             playbackControlRowHeight: 78,
             timelineHeight: 48,
             radioFramePadding: 4,
             radioItemSpacing: 5,
-            titleBarButtonWidth: 42,
-            titleBarIconSize: 15,
             buttonMinWidth: 72,
             dropdownMinWidth: 130,
-            workspaceDropdownWidth: 142,
+            workspaceDropdownWidth: 180,
             fieldMinWidth: 150,
             fieldPadH: 10,
             sliderInputWidth: 54,
@@ -108,10 +109,12 @@ QtObject {
             iconSizeSm: 18,
             iconSizeMd: 20,
             iconSizeLg: 24,
-            playIconSize: 50,
-            playbackIconSize: 28,
+            playIconSize: 58,
+            playbackIconSize: 34,
             dropdownArrowSize: 13,
-            badgeHeight: 20,
+            badgeHeight: 22,
+            badgeFontSize: 12,
+            checkboxSize: 16,
             labelColWidth: 108,
             settingsRowWidth: 510,
             settingsOptionWidth: 146,
@@ -121,7 +124,12 @@ QtObject {
             trackRulerHeight: 34,
             trackTopicRowHeight: 36,
             tracksGroupDropdownWidth: 132,
-            tracksGroupDropdownHeight: 30
+            tracksGroupDropdownHeight: 30,
+            tracksLeftPaneWidth: 350,
+            tracksMinLeftPaneWidth: 280,
+            minLeftPanelWidth: 350,
+            minRightPanelWidth: 500,
+            minDetachedPanelWidth: 500
         }
     })
     readonly property var _m: _densityPresets[density] || _densityPresets.compact
@@ -164,20 +172,12 @@ QtObject {
     readonly property color statusWarn: isLight ? "#C27D12" : "#D69A32"
     readonly property color statusError: isLight ? "#C83737" : "#D9534F"
 
-    // 字体配置：优先使用随软件绑定的字体，加载失败时回退至系统默认字体
-    property string bundledUiFont: ""
-    property string bundledMonoFont: ""
+    // 字体配置：全平台统一强制使用随软件绑定的开源字体（不回退系统字体）
+    property string bundledUiFont: "Noto Sans SC"
+    property string bundledMonoFont: "Maple Mono CN"
 
-    readonly property string fontFamily: bundledUiFont.length > 0
-                                             ? bundledUiFont
-                                             : (Qt.platform.os === "osx"
-                                                    ? "Helvetica Neue"
-                                                    : (Qt.platform.os === "windows" ? "Segoe UI" : "Sans Serif"))
-    readonly property string monoFontFamily: bundledMonoFont.length > 0
-                                                 ? bundledMonoFont
-                                                 : (Qt.platform.os === "osx"
-                                                        ? "Menlo"
-                                                        : (Qt.platform.os === "windows" ? "Consolas" : "Monospace"))
+    readonly property string fontFamily: bundledUiFont.length > 0 ? bundledUiFont : "Noto Sans SC"
+    readonly property string monoFontFamily: bundledMonoFont.length > 0 ? bundledMonoFont : "Maple Mono CN"
     readonly property int fontSizeXs: _m.fontSizeXs
     readonly property int fontSizeSm: _m.fontSizeSm
     readonly property int fontSizeMd: _m.fontSizeMd
@@ -197,7 +197,6 @@ QtObject {
     readonly property int menuItemPadV: _m.menuItemPadV
     readonly property int directoryBarHeight: _m.directoryBarHeight
     readonly property int toolbarHeight: _m.toolbarHeight
-    readonly property int titleBarHeight: _m.titleBarHeight
     readonly property int panelHeaderHeight: _m.panelHeaderHeight
     readonly property int statusBarHeight: _m.statusBarHeight
     readonly property int settingsStatusBarHeight: _m.settingsStatusBarHeight
@@ -206,8 +205,6 @@ QtObject {
     readonly property int timelineHeight: _m.timelineHeight
     readonly property int radioFramePadding: _m.radioFramePadding
     readonly property int radioItemSpacing: _m.radioItemSpacing
-    readonly property int titleBarButtonWidth: _m.titleBarButtonWidth
-    readonly property int titleBarIconSize: _m.titleBarIconSize
     readonly property int buttonMinWidth: _m.buttonMinWidth
     readonly property int dropdownMinWidth: _m.dropdownMinWidth
     readonly property int workspaceDropdownWidth: _m.workspaceDropdownWidth
@@ -223,6 +220,8 @@ QtObject {
     readonly property int playbackIconSize: _m.playbackIconSize
     readonly property int dropdownArrowSize: _m.dropdownArrowSize
     readonly property int badgeHeight: _m.badgeHeight
+    readonly property int badgeFontSize: _m.badgeFontSize
+    readonly property int checkboxSize: _m.checkboxSize
     readonly property int labelColWidth: _m.labelColWidth
     readonly property int settingsRowWidth: _m.settingsRowWidth
     readonly property int settingsOptionWidth: _m.settingsOptionWidth
@@ -233,4 +232,9 @@ QtObject {
     readonly property int trackTopicRowHeight: _m.trackTopicRowHeight
     readonly property int tracksGroupDropdownWidth: _m.tracksGroupDropdownWidth
     readonly property int tracksGroupDropdownHeight: _m.tracksGroupDropdownHeight
+    readonly property int tracksLeftPaneWidth: _m.tracksLeftPaneWidth
+    readonly property int tracksMinLeftPaneWidth: _m.tracksMinLeftPaneWidth
+    readonly property int minLeftPanelWidth: _m.minLeftPanelWidth
+    readonly property int minRightPanelWidth: _m.minRightPanelWidth
+    readonly property int minDetachedPanelWidth: _m.minDetachedPanelWidth
 }

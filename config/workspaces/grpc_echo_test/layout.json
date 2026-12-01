@@ -14,39 +14,40 @@
     },
     "camera_expanded": false,
     "coord_frame": "map",
-    "debug_panel_visible": false,
+    "debug_panel_visible": true,
     "details_decay_ms": 100,
+    "details_panel_visible": true,
     "images_decay_ms": 100,
+    "images_panel_visible": true,
     "left_panel_visible": true,
-    "left_panel_width": 272,
+    "left_panel_width": 279,
+    "logs_panel_visible": true,
     "name": "grpc_echo_test",
     "panels": {
         "debug": {
-            "mode": "dock",
-            "status_bar_visible": true
+            "mode": "dock"
         },
         "details": {
-            "mode": "dock",
-            "status_bar_visible": true
+            "mode": "dock"
         },
         "displays": {
-            "mode": "dock",
-            "status_bar_visible": true
+            "mode": "dock"
         },
         "images": {
-            "mode": "dock",
-            "status_bar_visible": true
+            "mode": "dock"
+        },
+        "logs": {
+            "mode": "dock"
         },
         "selection": {
-            "mode": "dock",
-            "status_bar_visible": true
+            "mode": "dock"
         }
     },
     "renderers": [
         {
             "color_name": "gray",
             "enabled": true,
-            "expanded": false,
+            "expanded": true,
             "grid_major_cells": 8,
             "grid_resolution": 1,
             "grid_subdivisions": 5,
@@ -62,7 +63,7 @@
             "axis_z_color": "blue",
             "color_name": "cyan",
             "enabled": true,
-            "expanded": false,
+            "expanded": true,
             "head_radius": 0.07999999821,
             "head_ratio": 0.200000003,
             "id": "renderer_2",
@@ -75,7 +76,7 @@
             "bottom_color": "green",
             "decay_ms": 100,
             "enabled": false,
-            "expanded": false,
+            "expanded": true,
             "id": "renderer_8",
             "kind": "multi_tof_points",
             "name": "Multi ToF Points",
@@ -90,7 +91,7 @@
             "bottom_color": "green",
             "decay_ms": 100,
             "enabled": true,
-            "expanded": false,
+            "expanded": true,
             "id": "renderer_7",
             "kind": "multi_tof_points",
             "name": "Multi ToF Points (echo)",
@@ -103,7 +104,7 @@
         },
         {
             "enabled": true,
-            "expanded": false,
+            "expanded": true,
             "follow": true,
             "id": "renderer_10",
             "kind": "log_view",
@@ -111,7 +112,6 @@
             "panel_mode": "dock",
             "rainbow_colors": true,
             "show_tag": true,
-            "status_bar_visible": true,
             "tag_filter": "All",
             "topic": "/input/perceptor/log"
         },
@@ -125,13 +125,12 @@
             "panel_mode": "dock",
             "rainbow_colors": true,
             "show_tag": true,
-            "status_bar_visible": true,
             "tag_filter": "All",
             "topic": "/algo/grpc_status"
         },
         {
             "enabled": true,
-            "expanded": false,
+            "expanded": true,
             "follow": true,
             "id": "renderer_12",
             "kind": "log_view",
@@ -139,12 +138,11 @@
             "panel_mode": "dock",
             "rainbow_colors": true,
             "show_tag": true,
-            "status_bar_visible": true,
             "tag_filter": "All",
             "topic": "/echo/input/perceptor/log"
         }
     ],
-    "right_panel_width": 640,
+    "right_panel_width": 393,
     "selection_options": {
         "containment": "intersect",
         "granularity": "element",
@@ -164,7 +162,7 @@
                     "weight": 0.5
                 }
             ],
-            "width": 272
+            "width": 279
         },
         "right": {
             "panels": [
@@ -177,15 +175,7 @@
                     "weight": 1
                 },
                 {
-                    "id": "log:renderer_10",
-                    "weight": 1
-                },
-                {
-                    "id": "log:renderer_11",
-                    "weight": 1
-                },
-                {
-                    "id": "log:renderer_12",
+                    "id": "logs",
                     "weight": 1
                 },
                 {
@@ -193,10 +183,9 @@
                     "weight": 1
                 }
             ],
-            "width": 640
+            "width": 393
         }
     },
-    "status_bar_visible": true,
     "tracks_group_by": "renderer",
     "tracks_window_open": false
 }

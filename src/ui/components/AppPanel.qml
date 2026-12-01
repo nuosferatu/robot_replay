@@ -3,11 +3,9 @@ import QtQuick.Window
 import RobotReplay
 import RobotReplay.App 1.0
 
-// 统一可停靠/可弹出侧边栏基础组件（Displays、Logs、Debug 共用）：
-// - 停靠态与独立浮动态共用完全一致的统一自绘标题栏（AppTitleBar，28px、居中加粗标题、本体无悬浮高亮）：
-//   * 停靠态：最左侧为 Float Window（outside）按钮，最右侧为 Close 按钮，右键菜单仅含 Float Window / Close（无状态栏开关）；
-//   * 浮动态：无边框直角窗 + 1px 外框（AppWindowFrame），最左侧为 Dock Window（inside）按钮，
-//     最右侧为 Minimize / Maximize / Close 按钮，右键标题栏菜单含 Dock Window / Status Bar（勾选）/ Minimize / Maximize / Close。
+// 统一可停靠/可弹出侧边栏基础组件（Displays、Selection、Details、Images、Logs、Debug 共用）：
+// - 停靠态：顶部面板行包含左侧 Float 按钮、居中面板名与右侧 Close 按钮；
+// - 浮动态：标准原生系统窗体，无自绘标题栏，仅在窗口内容区第一行单独放置一个 Dock 按钮。
 Rectangle {
     id: root
 
@@ -17,18 +15,15 @@ Rectangle {
     property bool closable: true
     property bool detachable: true
     property bool detached: false
-    property bool statusBarVisible: true
     property string statusBarDefaultHint: ""
-    property string headerStatusHint: TooltipBus.text("status.panel_header")
     property int detachedDefaultWidth: 340
     property int detachedDefaultHeight: 560
-    property int detachedMinWidth: 240
-    property int detachedMinHeight: 240
+    property int detachedMinWidth: Theme.minDetachedPanelWidth
+    property int detachedMinHeight: Math.max(240, 200 + detachedStatusBarHeight)
     property bool uiDebugActive: false
     property bool uiDebugShowLabels: true
-    property bool localizeChrome: true
 
-    readonly property int detachedStatusBarHeight: 60
+    readonly property int detachedStatusBarHeight: Theme.settingsStatusBarHeight
     readonly property bool isDockedVisible: panelVisible && !detached
     readonly property alias detachedWindowItem: detachedWindow
     readonly property alias contentHostItem: contentHost
@@ -38,7 +33,6 @@ Rectangle {
     signal closeRequested()
     signal detachRequested()
     signal docked()
-    signal headerContextMenuRequested(Item anchorItem, real localX, real localY)
 
     visible: isDockedVisible
     color: Theme.bgSurface
@@ -49,12 +43,6 @@ Rectangle {
         if (!panelVisible && detached) {
             detachedWindow.closeHostedPopup()
             detached = false
-        }
-    }
-
-    onWindowTitleChanged: {
-        if (detachedWindow.visible) {
-            AppViewModel.configureWindow(detachedWindow, false)
         }
     }
 
@@ -74,7 +62,7 @@ Rectangle {
         )
         detachedWindow.height = Math.max(
             root.detachedMinHeight,
-            Math.round(root.height > 0 ? root.height : root.detachedDefaultHeight)
+            Math.round(root.height > 0 ? root.height : root.detachedDefaultHeight) + root.detachedStatusBarHeight
         )
         root.detached = true
     }
@@ -98,40 +86,66 @@ Rectangle {
         root.closeRequested()
     }
 
-    Component.onDestruction: {
-        TooltipBus.clearStatusHintFor(headerBar)
-        AppViewModel.unregisterWindowTitlebarMenu(detachedWindow)
-    }
-
     Column {
         anchors.fill: parent
 
-        AppTitleBar {
+        Item {
             id: headerBar
             objectName: "panelHeaderBar"
             width: parent.width
+            height: visible ? (Theme.controlHeight + Theme.spacingXs * 2) : 0
             visible: root.title.length > 0
-            barHeight: Theme.panelHeaderHeight
-            title: root.title
-            targetWindow: null
-            showFloat: root.detachable
-            showDock: false
-            showMinimize: false
-            showMaximize: false
-            showClose: root.closable
-            headerStatusHint: root.headerStatusHint
 
-            onFloatRequested: root.floatToWindow()
-            onCloseRequested: root.closeRequested()
-            onContextMenuRequested: function(anchorItem, localX, localY) {
-                root.headerContextMenuRequested(anchorItem, localX, localY)
+            // 左侧 Float 按钮（与独立窗口模式按钮样式一致）
+            AppButton {
+                id: floatBtn
+                objectName: "titleBarFloatButton"
+                visible: root.detachable
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.spacingXs
+                anchors.verticalCenter: parent.verticalCenter
+                iconSource: ":/ui_icons/outside.png"
+                iconSize: 12
+                tooltipText: TooltipBus.text("panel.float")
+                onClicked: root.floatToWindow()
+            }
+
+            Text {
+                objectName: "panelHeaderTitleText"
+                anchors.left: floatBtn.visible ? floatBtn.right : parent.left
+                anchors.leftMargin: 6
+                anchors.right: closeBtn.visible ? closeBtn.left : parent.right
+                anchors.rightMargin: 6
+                anchors.verticalCenter: parent.verticalCenter
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                text: root.title
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSm
+                font.weight: Font.Bold
+                color: Theme.textPrimary
+            }
+
+            // 右侧 Close 按钮（与独立窗口模式按钮样式一致）
+            AppButton {
+                id: closeBtn
+                objectName: "titleBarCloseButton"
+                visible: root.closable
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.spacingXs
+                anchors.verticalCenter: parent.verticalCenter
+                iconSource: ":/ui_icons/close.png"
+                iconSize: 11
+                tooltipText: I18n.tr("common.close")
+                onClicked: root.closeRequested()
             }
         }
 
         Item {
             id: dockedBody
             width: parent.width
-            height: parent.height - (root.title.length > 0 ? headerBar.height : 0)
+            height: parent.height - headerBar.height
         }
     }
 
@@ -142,7 +156,7 @@ Rectangle {
         anchors.fill: parent
     }
 
-    // 非模态独立无边框直角窗口（统一 1px 外框 + 自绘标题栏：仅含 Dock 与 Close 按钮）
+    // 非模态独立浮动窗口（标准原生系统窗体，无自绘标题栏，第一行单独放置 Dock 按钮）
     Window {
         id: detachedWindow
         objectName: root.objectName.length > 0 ? (root.objectName + "DetachedWindow") : "panelDetachedWindow"
@@ -167,7 +181,7 @@ Rectangle {
         title: root.windowTitle.length > 0 ? root.windowTitle : root.title
         color: Theme.bgSurface
         modality: Qt.NonModal
-        flags: Qt.Window | Qt.FramelessWindowHint
+        flags: Qt.Window
         visible: root.panelVisible && root.detached
 
         function closeHostedPopup() {
@@ -179,7 +193,6 @@ Rectangle {
         }
 
         function openHostedPopup(tag, anchorItem, items, callback, multiSelect, minWidth, deletable, deleteCallback) {
-            detachedWindowFrame.closeContextMenu()
             if (popupOpen && activePopupTag === tag) {
                 closeHostedPopup()
                 return
@@ -211,7 +224,6 @@ Rectangle {
         }
 
         function openHostedContextMenu(tag, anchorItem, localX, localY, items, callback, menuWidth) {
-            detachedWindowFrame.closeContextMenu()
             const pt = anchorItem.mapToItem(detachedPopupOverlay, localX, localY)
             const w = menuWidth || 136
             const actualHeight = items.length > 0 ? Math.min(260, items.length * 24 + 4) : 4
@@ -231,23 +243,13 @@ Rectangle {
         onVisibleChanged: {
             TooltipBus.hideAll()
             TooltipBus.clearStatusHintForRoot(detachedWindow.contentItem)
-            detachedWindowFrame.closeContextMenu()
-            if (visible) {
-                closeHostedPopup()
-                AppViewModel.configureWindow(detachedWindow, false)
-                AppViewModel.registerFloatingWindowTitlebarMenu(detachedWindow, root)
-            } else {
-                closeHostedPopup()
-                AppViewModel.restoreWindow(detachedWindow)
-                AppViewModel.unregisterWindowTitlebarMenu(detachedWindow)
-            }
+            closeHostedPopup()
         }
 
         onClosing: function(closeEvent) {
             void closeEvent
             TooltipBus.hideAll()
             TooltipBus.clearStatusHintForRoot(detachedWindow.contentItem)
-            detachedWindowFrame.closeContextMenu()
             closeHostedPopup()
             if (root.detached) {
                 root.detached = false
@@ -255,61 +257,62 @@ Rectangle {
             }
         }
 
-        AppWindowFrame {
-            id: detachedWindowFrame
-            objectName: "detachedWindowFrame"
+        Item {
+            id: detachedWindowRoot
             anchors.fill: parent
-            targetWindow: detachedWindow
-            title: detachedWindow.title
-            backgroundColor: Theme.bgSurface
-            resizable: true
-            showFloat: false
-            showDock: true
-            showMinimize: true
-            showMaximize: true
-            showClose: true
-            titleBarContextMenuItems: [
-                { id: "dock", label: root.localizeChrome ? I18n.tr("common.dock_window") : "Dock Window" },
-                { type: "separator" },
-                { id: "toggle_status_bar", label: root.localizeChrome ? I18n.tr("common.status_bar") : "Status Bar", checked: root.statusBarVisible },
-                { type: "separator" },
-                { id: "minimize", label: root.localizeChrome ? I18n.tr("common.minimize") : "Minimize" },
-                { id: "maximize", label: detachedWindowFrame.isMaximized ? (root.localizeChrome ? I18n.tr("common.restore") : "Restore") : (root.localizeChrome ? I18n.tr("common.maximize") : "Maximize") },
-                { id: "close", label: root.localizeChrome ? I18n.tr("common.close") : "Close" }
-            ]
-            onTitleBarContextMenuAboutToOpen: detachedWindow.closeHostedPopup()
-            onDockRequested: root.dockToSidebar()
-            onMinimizeRequested: AppViewModel.minimizeWindow(detachedWindow)
-            onMaximizeRequested: AppViewModel.zoomWindow(detachedWindow)
-            onCloseRequested: root.hidePanel()
-            onContextMenuActionTriggered: function(actionId) {
-                if (actionId === "dock") {
-                    root.dockToSidebar()
-                } else if (actionId === "toggle_status_bar") {
-                    root.statusBarVisible = !root.statusBarVisible
-                } else if (actionId === "minimize") {
-                    AppViewModel.minimizeWindow(detachedWindow)
-                } else if (actionId === "maximize") {
-                    AppViewModel.zoomWindow(detachedWindow)
-                } else if (actionId === "close") {
-                    root.hidePanel()
+
+            // 窗口第一行：与停靠模式保持一致（无额外背景色，左侧 Dock 按钮 + 中间居中标题文本）
+            Item {
+                id: detachedDockRow
+                objectName: "detachedDockActionRow"
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                height: Theme.controlHeight + Theme.spacingXs * 2
+
+                AppButton {
+                    id: dockBtn
+                    objectName: "titleBarDockButton"
+                    anchors.left: parent.left
+                    anchors.leftMargin: Theme.spacingXs
+                    anchors.verticalCenter: parent.verticalCenter
+                    iconSource: ":/ui_icons/inside.png"
+                    iconSize: 12
+                    tooltipText: TooltipBus.text("panel.dock")
+                    onClicked: root.dockToSidebar()
+                }
+
+                Text {
+                    objectName: "detachedWindowHeaderTitleText"
+                    anchors.left: parent.left
+                    anchors.leftMargin: dockBtn.width + Theme.spacingXs + 6
+                    anchors.right: parent.right
+                    anchors.rightMargin: dockBtn.width + Theme.spacingXs + 6
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignHCenter
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                    text: detachedWindow.title
+                    font.family: Theme.fontFamily
+                    font.pixelSize: Theme.fontSizeSm
+                    font.weight: Font.Bold
+                    color: Theme.textPrimary
                 }
             }
 
             Item {
                 id: detachedBody
-                anchors.top: parent.top
+                anchors.top: detachedDockRow.bottom
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.bottom: detachedStatusBar.visible ? detachedStatusBar.top : parent.bottom
+                anchors.bottom: detachedStatusBar.top
                 property var hostedWindowRef: detachedWindow
             }
 
-            // 独立窗口底部统一 3 行实时操作提示状态栏（0ms 响应本窗口内悬浮，可通过 View 二级菜单与标题栏右键开关）
+            // 独立窗口底部统一 3 行实时操作提示状态栏（永久默认开启，0ms 响应本窗口内悬浮）
             Rectangle {
                 id: detachedStatusBar
                 objectName: "detachedPanelStatusBar"
-                visible: root.statusBarVisible
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
@@ -361,6 +364,9 @@ Rectangle {
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 onClicked: detachedWindow.closeHostedPopup()
+                onWheel: function(wheel) {
+                    wheel.accepted = true
+                }
             }
 
             AppPopupMenu {

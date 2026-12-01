@@ -1150,11 +1150,8 @@ void TrackRulerItem::paint(QPainter* painter) {
     const qreal usable_w = std::max<qreal>(1.0, w - 2.0 * pad);
 
     QFont font;
-    if (!mono_font_family_.isEmpty()) {
-        font.setFamily(mono_font_family_);
-    } else {
-        font.setStyleHint(QFont::Monospace);
-    }
+    font.setFamily(mono_font_family_.isEmpty() ? QStringLiteral("Maple Mono CN")
+                                               : mono_font_family_);
     font.setPixelSize(10);
     painter->setFont(font);
     const QFontMetricsF fm(font);

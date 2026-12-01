@@ -3,8 +3,7 @@ import QtQuick.Window
 import RobotReplay
 import RobotReplay.App 1.0
 
-// 工业风模态“关于”小窗口（统一无边框直角外壳 + 1px 外框 + 自绘标题栏）：
-// - 仅保留关闭按钮，右键标题栏仅提供 Close 选项；
+// 工业风模态“关于”小窗口（标准原生系统窗体）：
 // - 挂载独立点击穿透 UiDebugOverlay 以与主窗口布局调试保持一致。
 Window {
     id: aboutWindow
@@ -16,9 +15,9 @@ Window {
     signal closeRequested()
 
     readonly property int contentPadding: Theme.spacingLg
-    readonly property int contentWidth: 288
-    readonly property int targetWidth: contentWidth + contentPadding * 2 + 2
-    readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2 + Theme.titleBarHeight + 2
+    // 严格锁定 3:2 宽高比（紧凑 390x260，宽松 450x300），与中/英文文本换行解耦
+    readonly property int targetWidth: Theme.isComfortable ? 450 : 390
+    readonly property int targetHeight: targetWidth * 2 / 3
 
     width: targetWidth
     height: targetHeight
@@ -30,51 +29,33 @@ Window {
     title: I18n.tr("about.title")
     color: Theme.bgSurface
     modality: Qt.ApplicationModal
-    flags: Qt.Dialog | Qt.FramelessWindowHint
+    flags: Qt.Dialog
 
     onVisibleChanged: {
-        aboutWindowFrame.closeContextMenu()
-        if (visible) {
-            AppViewModel.configureWindow(aboutWindow, true)
-        } else {
+        if (!visible) {
             AppViewModel.scheduleRepaintAllWindows()
         }
     }
 
     onClosing: function(closeEvent) {
         void closeEvent
-        aboutWindowFrame.closeContextMenu()
         if (aboutWindow.visible) {
             aboutWindow.closeRequested()
         }
     }
 
-    AppWindowFrame {
-        id: aboutWindowFrame
-        objectName: "aboutWindowFrame"
+    Item {
+        id: aboutWindowRoot
         anchors.fill: parent
-        targetWindow: aboutWindow
-        title: aboutWindow.title
-        backgroundColor: Theme.bgSurface
-        resizable: false
-        showClose: true
-        titleBarContextMenuItems: [
-            { id: "close", label: I18n.tr("common.close") }
-        ]
-        onCloseRequested: aboutWindow.closeRequested()
-        onContextMenuActionTriggered: function(actionId) {
-            if (actionId === "close") {
-                aboutWindow.closeRequested()
-            }
-        }
 
         Column {
             id: contentColumn
             objectName: "aboutContent"
             anchors.left: parent.left
             anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: aboutWindow.contentPadding
+            anchors.leftMargin: aboutWindow.contentPadding
+            anchors.rightMargin: aboutWindow.contentPadding
+            anchors.verticalCenter: parent.verticalCenter
             spacing: Theme.spacingSm
 
             // 无边界透明底应用图标

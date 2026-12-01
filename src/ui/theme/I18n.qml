@@ -19,13 +19,8 @@ QtObject {
         "common.discard": "Discard",
         "common.select": "Select",
         "common.reset": "Reset",
-        "common.minimize": "Minimize",
-        "common.maximize": "Maximize",
-        "common.restore": "Restore",
         "common.dock_window": "Dock Window",
         "common.float_window": "Float Window",
-        "common.status_bar": "Status Bar",
-        "common.main_status_bar": "Main Status Bar",
         "common.copied": "Copied",
         "common.on": "On",
         "common.off": "Off",
@@ -51,7 +46,9 @@ QtObject {
         "panel.selection": "Selection Panel",
         "panel.details": "Details Panel",
         "panel.images": "Images Panel",
+        "panel.logs": "Logs Panel",
         "panel.logs_prefix": "Logs Panel - ",
+        "panel.debug": "Debug Panel",
         "panel.tracks_window": "Tracks Window",
 
         // 顶栏（日志目录与工作区）
@@ -75,6 +72,8 @@ QtObject {
         "pref.async_loading": "Async Loading",
         "pref.async_full_speed": "Full Speed",
         "pref.async_adaptive": "Adaptive",
+        "pref.ui_font": "UI Font",
+        "pref.mono_font": "Monospace Font",
 
         // 关于窗口
         "about.title": "About Robot Replay",
@@ -179,6 +178,7 @@ QtObject {
 
         // 选择面板
         "selection.default_hint": "Hover over any selection control or card for details.",
+        "selection.options": "Selection Options",
         "selection.level": "Level",
         "selection.object": "Object",
         "selection.element": "Element",
@@ -205,6 +205,8 @@ QtObject {
         "images.empty_idle": "Start playback and bind an Images topic in Displays to inspect camera frames.",
 
         // 日志面板
+        "logs.default_hint": "Hover over log controls or rows for details.",
+        "logs.empty_no_renderer": "No enabled LogView renderer. Enable a LogView in Displays to inspect logs.",
         "logs.follow": "Follow",
         "logs.show_tag": "Show Tag",
         "logs.rainbow": "Rainbow",
@@ -248,13 +250,8 @@ QtObject {
         "common.discard": "放弃",
         "common.select": "选择",
         "common.reset": "重置",
-        "common.minimize": "最小化",
-        "common.maximize": "最大化",
-        "common.restore": "还原",
         "common.dock_window": "停靠窗口",
         "common.float_window": "浮动窗口",
-        "common.status_bar": "状态栏",
-        "common.main_status_bar": "主状态栏",
         "common.copied": "已复制",
         "common.on": "开启",
         "common.off": "关闭",
@@ -280,7 +277,9 @@ QtObject {
         "panel.selection": "选择面板",
         "panel.details": "详情面板",
         "panel.images": "图像面板",
+        "panel.logs": "日志面板",
         "panel.logs_prefix": "日志面板 - ",
+        "panel.debug": "调试面板",
         "panel.tracks_window": "轨道窗口",
 
         // 顶栏（日志目录与工作区）
@@ -304,6 +303,8 @@ QtObject {
         "pref.async_loading": "异步加载",
         "pref.async_full_speed": "全速",
         "pref.async_adaptive": "自适应",
+        "pref.ui_font": "非等宽字体",
+        "pref.mono_font": "等宽字体",
 
         // 关于窗口
         "about.title": "关于 Robot Replay",
@@ -356,11 +357,11 @@ QtObject {
         "displays.prop_x_color": "X 轴颜色",
         "displays.prop_y_color": "Y 轴颜色",
         "displays.prop_z_color": "Z 轴颜色",
-        "displays.prop_topic": "Topic",
-        "displays.custom_topic_title": "自定义 Topic",
-        "displays.add_custom_topic": "自定义 Topic",
+        "displays.prop_topic": "话题",
+        "displays.custom_topic_title": "自定义话题",
+        "displays.add_custom_topic": "自定义话题",
         "displays.prop_decay_ms": "衰减 (ms)",
-        "displays.prop_pose_topic": "位姿 Topic",
+        "displays.prop_pose_topic": "位姿话题",
         "displays.prop_mode": "模式",
         "displays.prop_channel": "通道",
         "displays.prop_colormap": "色图",
@@ -408,6 +409,7 @@ QtObject {
 
         // 选择面板
         "selection.default_hint": "悬停在任意选择控件或卡片上以查看详情。",
+        "selection.options": "选择选项",
         "selection.level": "粒度",
         "selection.object": "对象",
         "selection.element": "元素",
@@ -425,26 +427,28 @@ QtObject {
         // 详情面板
         "details.default_hint": "悬停在详情控件或卡片上以查看说明。",
         "details.empty_active": "当前衰减窗口内暂无活动的详情数据。",
-        "details.empty_idle": "开始回放并在显示面板中绑定 Details Topic 以查看键值详情。",
+        "details.empty_idle": "开始回放并在显示面板中绑定 Details 话题以查看键值详情。",
 
         // 图像面板
         "images.default_hint": "悬停在图像控件或卡片上以查看说明。",
         "images.unavailable": "图像不可用",
         "images.empty_active": "当前衰减窗口内暂无活动的图像数据。",
-        "images.empty_idle": "开始回放并在显示面板中绑定 Images Topic 以查看相机画面。",
+        "images.empty_idle": "开始回放并在显示面板中绑定 Images 话题以查看相机画面。",
 
         // 日志面板
+        "logs.default_hint": "悬停在日志控件或日志行上以查看说明。",
+        "logs.empty_no_renderer": "暂无已勾选的 LogView 渲染器，请在显示面板中勾选 LogView 以查看日志。",
         "logs.follow": "跟随",
         "logs.show_tag": "显示标签",
         "logs.rainbow": "彩色标签",
 
         // 速度控制器
-        "speed.playback_prefix": "回放: ",
-        "speed.simulation_prefix": "仿真: ",
+        "speed.playback_prefix": "回放速度: ",
+        "speed.simulation_prefix": "仿真速度: ",
 
         // Tracks 轨道窗口
         "tracks.title": "轨道",
-        "tracks.topics_count": "Topic 列表 ({0})",
+        "tracks.topics_count": "话题列表 ({0})",
         "tracks.group_by": "分组",
         "tracks.group_renderer": "渲染器",
         "tracks.group_data_type": "数据类型",
@@ -490,12 +494,14 @@ QtObject {
         "algorithm.mode": "运行模式",
         "algorithm.server_binary": "服务可执行文件",
         "algorithm.endpoint": "服务地址",
-        "algorithm.output_prefix": "输出 Topic 前缀"
+        "algorithm.output_prefix": "输出话题前缀"
     })
 
     readonly property var zhCnConfigOptions: ({
         "Follow Playback": "跟随回放",
         "Fixed Speed": "固定倍速",
+        "Managed": "托管",
+        "Attach": "附加",
         "managed": "托管",
         "attach": "附加"
     })
@@ -598,12 +604,37 @@ QtObject {
         if (isZhCn && zhCnConfigGroups[groupName] !== undefined) {
             return zhCnConfigGroups[groupName]
         }
-        return fallbackTitle || groupName || ""
+        if (groupName === "algorithm" && (!fallbackTitle || fallbackTitle === "algorithm")) {
+            return "Algorithm (gRPC)"
+        }
+        const raw = fallbackTitle || groupName || ""
+        if (raw.length > 0 && raw === groupName) {
+            return raw.charAt(0).toUpperCase() + raw.slice(1)
+        }
+        return raw
     }
 
+    readonly property var parserDisplayLabels: ({
+        "MultiTofPointsParser": "NAV_binId10",
+        "StereoPointsParser": "NAV_binId19",
+        "SlamPose3DParser": "PERCEPTOR_slamPose3D",
+        "PerceptorLogParser": "PERCEPTOR_normal",
+        "RrldrFprintfParser": "RRLDR_fprintf",
+        "PointCloudBinParser": "pointcloud.bin",
+        "PoseTextParser": "pose.txt",
+        "RuntimeLogParser": "runtime.log",
+        "DetailsTextParser": "details.txt",
+        "MonoImageDirParser": "cam_front/",
+        "StereoImageDirParser": "cam_stereo/",
+        "MarkerArrayTextParser": "markers.txt"
+    })
+
     function configFieldLabel(groupName, key, fallbackLabel) {
-        // 解析器类型名保持英文专有名词
+        // 解析器显示其实际匹配的文件/目录名，便于用户直观判断用途
         if (groupName === "parser") {
+            if (parserDisplayLabels[key] !== undefined) {
+                return parserDisplayLabels[key]
+            }
             return fallbackLabel || key || ""
         }
         const fullKey = groupName + "." + key

@@ -13,6 +13,7 @@
 
 #include <QGuiApplication>
 #include <QIcon>
+#include <QVariantMap>
 #include <QWindow>
 
 #include "app/app_icon_renderer.h"
@@ -21,20 +22,44 @@ namespace robot_replay {
 
 namespace {
 
-// Windows 10 20H1+ 与 Windows 11 的 DWM 沉浸式深色属性及圆角偏好属性 ID
+// Windows 10 20H1+ 与 Windows 11 的 DWM 沉浸式深色属性 ID
 constexpr DWORD kDwmwaUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmwaUseImmersiveDarkModeBefore20H1 = 19;
-constexpr DWORD kDwmwaWindowCornerPreference = 33;
-constexpr DWORD kDwmwcpDoNotRound = 1;
-
-struct WindowTitlebarEntry {
-    HWND hwnd = nullptr;
-    WindowTitlebarMenuConfig config;
-};
 
 ThemeMode g_theme_mode = ThemeMode::Dark;
 QIcon g_current_app_icon;
-std::unordered_map<QWindow*, WindowTitlebarEntry> g_titlebar_entries;
+QVariantList g_native_menu_model;
+std::function<void(const QString&)> g_on_menu_item_triggered;
+std::function<void()> g_on_menu_about_to_open;
+
+bool FindEnabledMenuItemInList(const QVariantList& items, const QString& item_id) {
+    for (const QVariant& iv : items) {
+        const QVariantMap item = iv.toMap();
+        const QString type = item.value(QStringLiteral("type")).toString();
+        if (type == QStringLiteral("separator") || type == QStringLiteral("section")) {
+            continue;
+        }
+        const bool enabled = !item.contains(QStringLiteral("enabled")) ||
+                             item.value(QStringLiteral("enabled")).toBool();
+        if (item.value(QStringLiteral("id")).toString() == item_id) {
+            return enabled;
+        }
+        const QVariantList sub = item.value(QStringLiteral("submenu")).toList();
+        if (!sub.isEmpty() && enabled && FindEnabledMenuItemInList(sub, item_id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool IsNativeMenuItemEnabled(const QVariantList& menus, const QString& item_id) {
+    for (const QVariant& mv : menus) {
+        if (FindEnabledMenuItemInList(mv.toMap().value(QStringLiteral("items")).toList(), item_id)) {
+            return true;
+        }
+    }
+    return false;
+}
 
 HWND ResolveHwnd(QWindow* window) {
     if (window == nullptr) {
@@ -82,7 +107,6 @@ void ApplyDwmDarkModeToAllWindows() {
 const PlatformCapabilities& GetPlatformCapabilities() {
     static constexpr PlatformCapabilities kCaps{
         /*needs_post_theme_window_repaint=*/false,
-        /*supports_native_titlebar_dock_menu=*/true,
         /*supports_dynamic_icon_style=*/true,
         /*supports_native_titlebar_theme=*/true,
     };
@@ -91,125 +115,6 @@ const PlatformCapabilities& GetPlatformCapabilities() {
 
 void ConfigurePlatformEnglishLocale() {
     // Windows 下由 main.cc 的 QLocale::setDefault 统一设定英文区域，无需额外系统持久化配置
-}
-
-void ConfigureNativeWindow(QWindow* window, bool /*only_close_button*/) {
-    if (window == nullptr) {
-        return;
-    }
-
-    if (!g_current_app_icon.isNull()) {
-        window->setIcon(g_current_app_icon);
-    }
-
-    HWND hwnd = ResolveHwnd(window);
-    if (hwnd == nullptr) {
-        return;
-    }
-
-    // 同步当前深浅色模式并强制关闭 Windows 11 DWM 自动圆角，确保全平台统一四角直角
-    ApplyDwmDarkModeToHwnd(hwnd, ComputeEffectiveDarkMode());
-    const DWORD corner_pref = kDwmwcpDoNotRound;
-    DwmSetWindowAttribute(
-        hwnd, kDwmwaWindowCornerPreference, &corner_pref, sizeof(corner_pref));
-}
-
-void RegisterWindowTitlebarMenu(QWindow* window, WindowTitlebarMenuConfig config) {
-    if (window == nullptr) {
-        return;
-    }
-
-    HWND hwnd = ResolveHwnd(window);
-    g_titlebar_entries[window] = WindowTitlebarEntry{hwnd, std::move(config)};
-}
-
-void UnregisterWindowTitlebarMenu(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-
-    g_titlebar_entries.erase(window);
-}
-
-void ClearWindowTitlebarMenus() {
-    g_titlebar_entries.clear();
-}
-
-QStringList GetWindowTitlebarMenuItems(QWindow* window) {
-    if (window == nullptr) {
-        return {};
-    }
-    const auto it = g_titlebar_entries.find(window);
-    if (it == g_titlebar_entries.end()) {
-        return {};
-    }
-    QStringList items;
-    if (it->second.config.has_dock) {
-        items.push_back(QStringLiteral("Dock Window"));
-        items.push_back(QStringLiteral("---"));
-    }
-    if (!it->second.config.status_bar_label.isEmpty()) {
-        items.push_back(it->second.config.status_bar_label);
-        items.push_back(QStringLiteral("---"));
-    }
-    items.push_back(QStringLiteral("Minimize"));
-    items.push_back(QStringLiteral("Maximize"));
-    items.push_back(QStringLiteral("Close"));
-    return items;
-}
-
-bool IsWindowTitlebarStatusBarChecked(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    const auto it = g_titlebar_entries.find(window);
-    if (it == g_titlebar_entries.end() || !it->second.config.is_status_bar_checked) {
-        return false;
-    }
-    return it->second.config.is_status_bar_checked();
-}
-
-bool TriggerWindowTitlebarDockAction(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    const auto it = g_titlebar_entries.find(window);
-    if (it == g_titlebar_entries.end() || !it->second.config.has_dock || !it->second.config.on_dock_window) {
-        return false;
-    }
-    auto cb = it->second.config.on_dock_window;
-    cb();
-    return true;
-}
-
-bool TriggerWindowTitlebarStatusBarToggle(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    const auto it = g_titlebar_entries.find(window);
-    if (it == g_titlebar_entries.end() || !it->second.config.on_toggle_status_bar) {
-        return false;
-    }
-    auto cb = it->second.config.on_toggle_status_bar;
-    cb();
-    return true;
-}
-
-bool TriggerWindowTitlebarCloseAction(QWindow* window) {
-    if (window == nullptr) {
-        return false;
-    }
-    const auto it = g_titlebar_entries.find(window);
-    if (it == g_titlebar_entries.end()) {
-        return false;
-    }
-    if (it->second.config.on_close_window) {
-        auto cb = it->second.config.on_close_window;
-        cb();
-        return true;
-    }
-    window->close();
-    return true;
 }
 
 void BringAllWindowsToFront(QWindow* main_window) {
@@ -269,45 +174,6 @@ void ActivateNativeWindow(QWindow* window) {
     window->requestActivate();
 }
 
-void MinimizeNativeWindow(QWindow* window) {
-    if (window != nullptr) {
-        window->showMinimized();
-    }
-}
-
-bool IsNativeWindowMaximized(QWindow* window) {
-    return window != nullptr && window->visibility() == QWindow::Maximized;
-}
-
-void RestoreNativeWindow(QWindow* window) {
-    if (window != nullptr &&
-        (window->visibility() == QWindow::Maximized || window->visibility() == QWindow::Minimized)) {
-        window->showNormal();
-    }
-}
-
-void ToggleZoomNativeWindow(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    if (window->visibility() == QWindow::Maximized) {
-        window->showNormal();
-    } else {
-        window->showMaximized();
-    }
-}
-
-void ToggleFullScreenNativeWindow(QWindow* window) {
-    if (window == nullptr) {
-        return;
-    }
-    if (window->visibility() == QWindow::FullScreen) {
-        window->showNormal();
-    } else {
-        window->showFullScreen();
-    }
-}
-
 void ApplyApplicationIconStyle(const QString& icon_resource_path, bool rounded_rect) {
     const QImage styled = RenderStyledIconImage(icon_resource_path, rounded_rect);
     if (styled.isNull()) {
@@ -333,6 +199,34 @@ void ApplyApplicationIconStyle(const QString& icon_resource_path, bool rounded_r
 void ApplyPlatformThemeMode(ThemeMode mode) {
     g_theme_mode = mode;
     ApplyDwmDarkModeToAllWindows();
+}
+
+void SyncNativeMenuBar(const QVariantList& menus,
+                       std::function<void(const QString&)> on_item_triggered,
+                       std::function<void()> on_about_to_open) {
+    g_native_menu_model = menus;
+    g_on_menu_item_triggered = std::move(on_item_triggered);
+    g_on_menu_about_to_open = std::move(on_about_to_open);
+}
+
+void ClearNativeMenuBar() {
+    g_native_menu_model.clear();
+    g_on_menu_item_triggered = nullptr;
+    g_on_menu_about_to_open = nullptr;
+}
+
+QVariantList GetNativeMenuBarModel() {
+    return g_native_menu_model;
+}
+
+bool TriggerNativeMenuItem(const QString& item_id) {
+    if (item_id.isEmpty() || !g_on_menu_item_triggered ||
+        !IsNativeMenuItemEnabled(g_native_menu_model, item_id)) {
+        return false;
+    }
+    auto cb = g_on_menu_item_triggered;
+    cb(item_id);
+    return true;
 }
 
 }  // namespace robot_replay
