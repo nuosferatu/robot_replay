@@ -9,3 +9,6 @@ cmake-build-*/
 compile_commands.json
 COPY_LOG_HERE/*
 !COPY_LOG_HERE/.gitkeep
+docker/*.tmp.*
+__pycache__/
+*.pyc

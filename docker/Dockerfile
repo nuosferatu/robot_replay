@@ -1,4 +1,4 @@
-# Robot Replay — Linux (x86_64) 编译与无头测试镜像
+# Robot Replay — Linux (x86_64) 编译与运行开发镜像
 # 基于 Ubuntu 22.04 LTS（glibc 2.35），兼容 Ubuntu 22.04 及更高版本 Linux；
 # 通过 aqtinstall 安装官方 Qt 6.8 LTS，满足项目 C++20 + Qt >= 6.5 + OpenGL 3.3 Core 要求。
 
@@ -116,6 +116,15 @@ ENV CMAKE_PREFIX_PATH="${QT_ROOT}" \
 
 RUN echo "${QT_ROOT}/lib" > /etc/ld.so.conf.d/qt6.conf && ldconfig
 
-WORKDIR /workspace
+# 5. 信任容器内挂载的项目目录，避免 Git dubious-ownership 提示
+RUN git config --system --add safe.directory /workspace \
+    && git config --system --add safe.directory /workspace/robot_replay
+
+ARG IMAGE_VERSION=v1
+LABEL org.opencontainers.image.title="robot-replay" \
+    org.opencontainers.image.description="Ubuntu 22.04 development environment for Robot Replay with Qt 6.8" \
+    org.opencontainers.image.version="ubuntu22.04-${IMAGE_VERSION}"
+
+WORKDIR /workspace/robot_replay
 
 CMD ["/bin/bash"]

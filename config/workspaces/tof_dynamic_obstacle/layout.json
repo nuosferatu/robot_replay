@@ -1,12 +1,12 @@
 {
     "camera": {
-        "distance": 14,
+        "distance": 8.916088394,
         "fov_deg": 45,
-        "is_default": true,
+        "is_default": false,
         "pitch_deg": 32,
         "target": {
-            "x": 0,
-            "y": 0,
+            "x": -2.215527407,
+            "y": 0.1727360251,
             "z": 0
         },
         "view_mode": "perspective",
@@ -63,13 +63,13 @@
             "color_name": "cyan",
             "enabled": true,
             "expanded": false,
-            "head_radius": 0.05000000075,
-            "head_ratio": 0.200000003,
+            "head_radius": 0.03999999911,
+            "head_ratio": 0.1000000015,
             "id": "renderer_2",
             "kind": "axes",
-            "line_radius": 0.01999999955,
+            "line_radius": 0.009999999776,
             "name": "Axes",
-            "shape_style": "flat"
+            "shape_style": "arrow"
         },
         {
             "bottom_color": "green",
@@ -172,6 +172,47 @@
             "status_bar_visible": true,
             "tag_filter": "All",
             "topic": "/input/perceptor/log"
+        },
+        {
+            "color_channel": "intensity",
+            "color_mode": "solid",
+            "color_name": "red",
+            "colormap": "jet",
+            "decay_ms": 100,
+            "enabled": true,
+            "expanded": false,
+            "id": "renderer_9",
+            "kind": "point_cloud",
+            "max_value": 1,
+            "min_value": 0,
+            "name": "Stereo Points",
+            "point_size": 3,
+            "sync_pose_topic": "/input/rrldr/gyro_odo",
+            "sync_pose_type": "gyro_odo",
+            "topic": ""
+        },
+        {
+            "color_mode": "per_layer",
+            "color_name": "cyan",
+            "decay_ms": 100,
+            "enabled": false,
+            "expanded": false,
+            "id": "renderer_10",
+            "kind": "multi_laser",
+            "layer_height_step": 0.1000000015,
+            "name": "Multi Laser",
+            "point_size": 3,
+            "sync_pose_topic": "",
+            "sync_pose_type": "",
+            "topic": "/input/rrldr/multi_laser"
+        },
+        {
+            "enabled": false,
+            "expanded": false,
+            "id": "renderer_11",
+            "kind": "details",
+            "name": "Multi Laser Info",
+            "topic": "/input/rrldr/multi_laser_info"
         }
     ],
     "right_panel_width": 360,

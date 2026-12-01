@@ -1,8 +1,5 @@
 #include "app/app_view_model.h"
 
-#include <algorithm>
-#include <cmath>
-
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -19,7 +16,9 @@
 #include <QStandardPaths>
 #include <QUrl>
 #include <QVariantMap>
-
+#include <algorithm>
+#include <cmath>
+#include <set>
 #include <unordered_set>
 
 #include "app/log_list_model.h"
@@ -61,7 +60,8 @@ QVariantMap MergeVariantMaps(QVariantMap base, const QVariantMap& overlay) {
     for (auto it = overlay.constBegin(); it != overlay.constEnd(); ++it) {
         if (it.value().typeId() == QMetaType::QVariantMap &&
             base.value(it.key()).typeId() == QMetaType::QVariantMap) {
-            base.insert(it.key(), MergeVariantMaps(base.value(it.key()).toMap(), it.value().toMap()));
+            base.insert(it.key(),
+                        MergeVariantMaps(base.value(it.key()).toMap(), it.value().toMap()));
         } else {
             base.insert(it.key(), it.value());
         }
@@ -153,10 +153,8 @@ QVariant JsonValueToQVariant(const JsonValue& val) {
 
 }  // namespace
 
-AppViewModel::AppViewModel(AppController& controller,
-                           QString ui_font_family,
-                           QString mono_font_family,
-                           QObject* parent)
+AppViewModel::AppViewModel(AppController& controller, QString ui_font_family,
+                           QString mono_font_family, QObject* parent)
     : QObject(parent),
       controller_(controller),
       ui_font_family_(std::move(ui_font_family)),
@@ -185,10 +183,8 @@ AppViewModel::AppViewModel(AppController& controller,
     listener_id_ = controller_.AddStateListener([this](const AppState& state) {
         if (state.icon_style != applied_icon_style_) {
             applied_icon_style_ = state.icon_style;
-            ApplyApplicationIconStyle(
-                QStringLiteral(":/icons/robot-replay.png"),
-                applied_icon_style_ == IconStyle::Rounded
-            );
+            ApplyApplicationIconStyle(QStringLiteral(":/icons/robot-replay.png"),
+                                      applied_icon_style_ == IconStyle::Rounded);
         }
 
         bool need_window_repaint = false;
@@ -215,7 +211,8 @@ AppViewModel::AppViewModel(AppController& controller,
         ++scene_revision_;
         SyncLogModels();
         SyncPlaybackTimer();
-        const bool selection_items_dirty = (state.selection.revision != applied_selection_revision_);
+        const bool selection_items_dirty =
+            (state.selection.revision != applied_selection_revision_);
         if (selection_items_dirty) {
             applied_selection_revision_ = state.selection.revision;
         }
@@ -224,7 +221,8 @@ AppViewModel::AppViewModel(AppController& controller,
             emit selectionItemsChanged();
         }
 
-        // 切换主题或关闭模态设置窗后，跨 Cocoa 外观事务周期强制重绘所有可见 QQuickWindow，防止黑/白屏滞后
+        // 切换主题或关闭模态设置窗后，跨 Cocoa 外观事务周期强制重绘所有可见
+        // QQuickWindow，防止黑/白屏滞后
         if (need_window_repaint) {
             ScheduleRepaintAllWindows();
         }
@@ -425,48 +423,47 @@ bool AppViewModel::TracksWindowOpen() const {
 
 std::vector<TrackRowDescriptor> AppViewModel::BuildTrackRows() const {
     static constexpr RendererKind RENDERER_GROUP_ORDER[] = {
-        RendererKind::PointCloud,
-        RendererKind::MultiTofPoints,
-        RendererKind::MultiLaser,
-        RendererKind::Pose2D,
-        RendererKind::Pose3D,
-        RendererKind::Path,
-        RendererKind::MarkerArray,
-        RendererKind::LogView,
-        RendererKind::Details,
+        RendererKind::PointCloud,  RendererKind::MultiTofPoints, RendererKind::MultiLaser,
+        RendererKind::Pose2D,      RendererKind::Pose3D,         RendererKind::Path,
+        RendererKind::MarkerArray, RendererKind::LogView,        RendererKind::Details,
         RendererKind::Images,
     };
 
     static constexpr DataType DATA_TYPE_GROUP_ORDER[] = {
-        DataType::PointCloud3D,
-        DataType::MultiTofPoints,
-        DataType::StereoPoints,
-        DataType::MultiLaser,
-        DataType::Pose2D,
-        DataType::Pose3D,
-        DataType::GyroOdo,
-        DataType::Path,
-        DataType::MarkerArray,
-        DataType::TextLog,
-        DataType::Details,
-        DataType::Images,
+        DataType::PointCloud3D, DataType::MultiTofPoints, DataType::StereoPoints,
+        DataType::MultiLaser,   DataType::Pose2D,         DataType::Pose3D,
+        DataType::GyroOdo,      DataType::Path,           DataType::MarkerArray,
+        DataType::TextLog,      DataType::Details,        DataType::Images,
     };
 
     auto data_type_display_label = [](DataType dt) -> std::string {
         switch (dt) {
-            case DataType::PointCloud3D: return "PointCloud3D";
-            case DataType::MultiTofPoints: return "MultiTofPoints";
-            case DataType::StereoPoints: return "StereoPoints";
-            case DataType::MultiLaser: return "MultiLaser";
-            case DataType::Pose2D: return "Pose2D";
-            case DataType::Pose3D: return "Pose3D";
-            case DataType::GyroOdo: return "GyroOdo";
-            case DataType::Path: return "Path";
-            case DataType::MarkerArray: return "MarkerArray";
-            case DataType::TextLog: return "TextLog";
-            case DataType::Details: return "Details";
-            case DataType::Images: return "Images";
-            case DataType::Unknown: return "Unknown";
+            case DataType::PointCloud3D:
+                return "PointCloud3D";
+            case DataType::MultiTofPoints:
+                return "MultiTofPoints";
+            case DataType::StereoPoints:
+                return "StereoPoints";
+            case DataType::MultiLaser:
+                return "MultiLaser";
+            case DataType::Pose2D:
+                return "Pose2D";
+            case DataType::Pose3D:
+                return "Pose3D";
+            case DataType::GyroOdo:
+                return "GyroOdo";
+            case DataType::Path:
+                return "Path";
+            case DataType::MarkerArray:
+                return "MarkerArray";
+            case DataType::TextLog:
+                return "TextLog";
+            case DataType::Details:
+                return "Details";
+            case DataType::Images:
+                return "Images";
+            case DataType::Unknown:
+                return "Unknown";
         }
         return "Unknown";
     };
@@ -502,9 +499,7 @@ std::vector<TrackRowDescriptor> AppViewModel::BuildTrackRows() const {
         return primary;
     };
 
-    auto make_topic_row = [&](RendererKind kind,
-                              DataType topic_dt,
-                              const std::string& group_key,
+    auto make_topic_row = [&](RendererKind kind, DataType topic_dt, const std::string& group_key,
                               const std::string& topic) {
         TrackRowDescriptor topic_row;
         topic_row.is_group = false;
@@ -638,7 +633,8 @@ QVariantList AppViewModel::TracksRowsModel() const {
         item.insert(QStringLiteral("isGroup"), r.is_group);
         item.insert(QStringLiteral("rendererKind"),
                     QString::fromStdString(RendererKindToString(r.renderer_kind)));
-        item.insert(QStringLiteral("dataType"), QString::fromStdString(DataTypeToString(r.data_type)));
+        item.insert(QStringLiteral("dataType"),
+                    QString::fromStdString(DataTypeToString(r.data_type)));
         item.insert(QStringLiteral("groupKey"), QString::fromStdString(r.group_key));
         item.insert(QStringLiteral("label"), QString::fromStdString(r.label));
         item.insert(QStringLiteral("topic"), QString::fromStdString(r.topic));
@@ -666,33 +662,28 @@ void AppViewModel::setTracksGroupBy(const QString& mode) {
     controller_.ExecuteCommand("ui.set_tracks_group_by", args);
 }
 
-void AppViewModel::MarkTrackOccupiedPixels(DataType data_type,
-                                           const std::string& topic,
-                                           int64_t start_ts_ms,
-                                           int64_t end_ts_ms,
-                                           int pixel_bins,
+void AppViewModel::MarkTrackOccupiedPixels(DataType data_type, const std::string& topic,
+                                           int64_t start_ts_ms, int64_t end_ts_ms, int pixel_bins,
                                            std::vector<uint8_t>& occupied) const {
     if (pixel_bins <= 0 || topic.empty()) {
         return;
     }
-    controller_.Playback().Store().MarkOccupiedPixels(
-        data_type, topic, start_ts_ms, end_ts_ms, pixel_bins, occupied);
-    controller_.Playback().StagingQueue().MarkOccupiedPixels(
-        data_type, topic, start_ts_ms, end_ts_ms, pixel_bins, occupied);
+    controller_.Playback().Store().MarkOccupiedPixels(data_type, topic, start_ts_ms, end_ts_ms,
+                                                      pixel_bins, occupied);
+    controller_.Playback().StagingQueue().MarkOccupiedPixels(data_type, topic, start_ts_ms,
+                                                             end_ts_ms, pixel_bins, occupied);
 }
 
-void AppViewModel::MarkTrackOccupiedPixelsByStage(DataType data_type,
-                                                  const std::string& topic,
-                                                  int64_t start_ts_ms,
-                                                  int64_t end_ts_ms,
+void AppViewModel::MarkTrackOccupiedPixelsByStage(DataType data_type, const std::string& topic,
+                                                  int64_t start_ts_ms, int64_t end_ts_ms,
                                                   int pixel_bins,
                                                   std::vector<uint8_t>& store_occupied,
                                                   std::vector<uint8_t>& staging_occupied) const {
     if (pixel_bins <= 0 || topic.empty()) {
         return;
     }
-    controller_.Playback().Store().MarkOccupiedPixels(
-        data_type, topic, start_ts_ms, end_ts_ms, pixel_bins, store_occupied);
+    controller_.Playback().Store().MarkOccupiedPixels(data_type, topic, start_ts_ms, end_ts_ms,
+                                                      pixel_bins, store_occupied);
     controller_.Playback().StagingQueue().MarkOccupiedPixels(
         data_type, topic, start_ts_ms, end_ts_ms, pixel_bins, staging_occupied);
 }
@@ -719,8 +710,7 @@ std::optional<int64_t> AppViewModel::FindNearestTrackTimestamp(DataType data_typ
     return store_hit.has_value() ? store_hit : staging_hit;
 }
 
-QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
-                                               const QString& topic_q,
+QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str, const QString& topic_q,
                                                double ts_ms) const {
     QVariantMap result;
     result.insert(QStringLiteral("valid"), false);
@@ -736,8 +726,7 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
         controller_.Playback().Store().QueryRecordsAtTimestamp(data_type, topic, query_ts);
     auto staged =
         controller_.Playback().StagingQueue().QueryRecordsAtTimestamp(data_type, topic, query_ts);
-    records.insert(records.end(),
-                   std::make_move_iterator(staged.begin()),
+    records.insert(records.end(), std::make_move_iterator(staged.begin()),
                    std::make_move_iterator(staged.end()));
 
     if (records.empty()) {
@@ -750,9 +739,7 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
         kv.insert(QStringLiteral("value"), value);
         return kv;
     };
-    auto fmt_num = [](double v, int prec = 4) {
-        return QString::number(v, 'f', prec);
-    };
+    auto fmt_num = [](double v, int prec = 4) { return QString::number(v, 'f', prec); };
     auto fmt_deg = [](double rad) {
         constexpr double RAD_TO_DEG = 57.295779513082320876;
         return QStringLiteral("%1 rad (%2 deg)")
@@ -795,10 +782,10 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
                 }
                 case DataType::Pose3D: {
                     const auto* p = static_cast<const Pose3DPayload*>(rec.payload.get());
-                    fields.append(make_field(
-                        QStringLiteral("position"),
-                        QStringLiteral("(%1, %2, %3)")
-                            .arg(fmt_num(p->x), fmt_num(p->y), fmt_num(p->z))));
+                    fields.append(
+                        make_field(QStringLiteral("position"),
+                                   QStringLiteral("(%1, %2, %3)")
+                                       .arg(fmt_num(p->x), fmt_num(p->y), fmt_num(p->z))));
                     fields.append(make_field(
                         QStringLiteral("quaternion"),
                         QStringLiteral("(%1, %2, %3, %4)")
@@ -807,30 +794,27 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
                 }
                 case DataType::GyroOdo: {
                     const auto* p = static_cast<const GyroOdoPayload*>(rec.payload.get());
-                    fields.append(make_field(
-                        QStringLiteral("pose (x, y, yaw)"),
-                        QStringLiteral("(%1, %2, %3)")
-                            .arg(fmt_num(p->pose.x), fmt_num(p->pose.y), fmt_deg(p->pose.yaw_rad))));
+                    fields.append(make_field(QStringLiteral("pose (x, y, yaw)"),
+                                             QStringLiteral("(%1, %2, %3)")
+                                                 .arg(fmt_num(p->pose.x), fmt_num(p->pose.y),
+                                                      fmt_deg(p->pose.yaw_rad))));
                     fields.append(make_field(
                         QStringLiteral("odo_gyro_pose"),
                         QStringLiteral("(%1, %2, %3)")
-                            .arg(fmt_num(p->odo_gyro_pose.x),
-                                 fmt_num(p->odo_gyro_pose.y),
+                            .arg(fmt_num(p->odo_gyro_pose.x), fmt_num(p->odo_gyro_pose.y),
                                  fmt_deg(p->odo_gyro_pose.yaw_rad))));
-                    fields.append(make_field(
-                        QStringLiteral("revised_pose"),
-                        QStringLiteral("(%1, %2, %3)")
-                            .arg(fmt_num(p->revised_pose.x),
-                                 fmt_num(p->revised_pose.y),
-                                 fmt_deg(p->revised_pose.yaw_rad))));
-                    fields.append(make_field(
-                        QStringLiteral("actual (v, w)"),
-                        QStringLiteral("(%1, %2)")
-                            .arg(fmt_num(p->actual_v), fmt_num(p->actual_w))));
-                    fields.append(make_field(
-                        QStringLiteral("desired (v, w)"),
-                        QStringLiteral("(%1, %2)")
-                            .arg(fmt_num(p->desired_v), fmt_num(p->desired_w))));
+                    fields.append(
+                        make_field(QStringLiteral("revised_pose"),
+                                   QStringLiteral("(%1, %2, %3)")
+                                       .arg(fmt_num(p->revised_pose.x), fmt_num(p->revised_pose.y),
+                                            fmt_deg(p->revised_pose.yaw_rad))));
+                    fields.append(make_field(QStringLiteral("actual (v, w)"),
+                                             QStringLiteral("(%1, %2)")
+                                                 .arg(fmt_num(p->actual_v), fmt_num(p->actual_w))));
+                    fields.append(
+                        make_field(QStringLiteral("desired (v, w)"),
+                                   QStringLiteral("(%1, %2)")
+                                       .arg(fmt_num(p->desired_v), fmt_num(p->desired_w))));
                     fields.append(make_field(
                         QStringLiteral("wheels (L, R)"),
                         QStringLiteral("(%1, %2)").arg(p->wheel_left).arg(p->wheel_right)));
@@ -842,21 +826,19 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
                         QStringLiteral("euler (r, p, y)"),
                         QStringLiteral("(%1, %2, %3)")
                             .arg(fmt_num(p->euler.x), fmt_num(p->euler.y), fmt_num(p->euler.z))));
-                    fields.append(make_field(
-                        QStringLiteral("accel (x, y, z)"),
-                        QStringLiteral("(%1, %2, %3)")
-                            .arg(fmt_num(p->acceleration.x),
-                                 fmt_num(p->acceleration.y),
-                                 fmt_num(p->acceleration.z))));
-                    fields.append(make_field(
-                        QStringLiteral("angular_vel"),
-                        QStringLiteral("(%1, %2, %3)")
-                            .arg(fmt_num(p->angular_vel.x),
-                                 fmt_num(p->angular_vel.y),
-                                 fmt_num(p->angular_vel.z))));
-                    fields.append(make_field(
-                        QStringLiteral("mcu_timestamp"),
-                        QString::number(static_cast<qulonglong>(p->mcu_timestamp))));
+                    fields.append(
+                        make_field(QStringLiteral("accel (x, y, z)"),
+                                   QStringLiteral("(%1, %2, %3)")
+                                       .arg(fmt_num(p->acceleration.x), fmt_num(p->acceleration.y),
+                                            fmt_num(p->acceleration.z))));
+                    fields.append(
+                        make_field(QStringLiteral("angular_vel"),
+                                   QStringLiteral("(%1, %2, %3)")
+                                       .arg(fmt_num(p->angular_vel.x), fmt_num(p->angular_vel.y),
+                                            fmt_num(p->angular_vel.z))));
+                    fields.append(
+                        make_field(QStringLiteral("mcu_timestamp"),
+                                   QString::number(static_cast<qulonglong>(p->mcu_timestamp))));
                     break;
                 }
                 case DataType::TextLog: {
@@ -867,25 +849,27 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
                         fields.append(make_field(QStringLiteral("tag"), text_tag));
                     }
                     for (const auto& [k, v] : p->fields) {
-                        fields.append(make_field(QString::fromStdString(k), QString::fromStdString(v)));
+                        fields.append(
+                            make_field(QString::fromStdString(k), QString::fromStdString(v)));
                     }
                     break;
                 }
                 case DataType::Details: {
                     const auto* p = static_cast<const DetailsPayload*>(rec.payload.get());
-                    fields.append(make_field(
-                        QStringLiteral("entry_count"),
-                        QString::number(static_cast<qulonglong>(p->entries.size()))));
+                    fields.append(
+                        make_field(QStringLiteral("entry_count"),
+                                   QString::number(static_cast<qulonglong>(p->entries.size()))));
                     for (const auto& [k, v] : p->entries) {
-                        fields.append(make_field(QString::fromStdString(k), QString::fromStdString(v)));
+                        fields.append(
+                            make_field(QString::fromStdString(k), QString::fromStdString(v)));
                     }
                     break;
                 }
                 case DataType::Images: {
                     const auto* p = static_cast<const ImagesPayload*>(rec.payload.get());
-                    fields.append(make_field(
-                        QStringLiteral("image_count"),
-                        QString::number(static_cast<qulonglong>(p->items.size()))));
+                    fields.append(
+                        make_field(QStringLiteral("image_count"),
+                                   QString::number(static_cast<qulonglong>(p->items.size()))));
                     for (const auto& [k, path] : p->items) {
                         const QString qkey = QString::fromStdString(k);
                         const QString qpath = QString::fromStdString(path);
@@ -900,9 +884,9 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
                 }
                 case DataType::PointCloud3D: {
                     const auto* p = static_cast<const PointCloudPayload*>(rec.payload.get());
-                    fields.append(make_field(
-                        QStringLiteral("point_count"),
-                        QString::number(static_cast<qulonglong>(p->points.size()))));
+                    fields.append(
+                        make_field(QStringLiteral("point_count"),
+                                   QString::number(static_cast<qulonglong>(p->points.size()))));
                     if (!p->points.empty()) {
                         float min_x = p->points[0].x, max_x = p->points[0].x;
                         float min_y = p->points[0].y, max_y = p->points[0].y;
@@ -927,33 +911,30 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
                         const size_t sample_n = std::min<size_t>(6, p->points.size());
                         for (size_t i = 0; i < sample_n; ++i) {
                             const auto& pt = p->points[i];
-                            sample_lines.append(
-                                QStringLiteral("[%1] x=%2  y=%3  z=%4  i=%5")
-                                    .arg(i)
-                                    .arg(fmt_num(pt.x, 3),
-                                         fmt_num(pt.y, 3),
-                                         fmt_num(pt.z, 3),
-                                         fmt_num(pt.intensity, 2)));
+                            sample_lines.append(QStringLiteral("[%1] x=%2  y=%3  z=%4  i=%5")
+                                                    .arg(i)
+                                                    .arg(fmt_num(pt.x, 3), fmt_num(pt.y, 3),
+                                                         fmt_num(pt.z, 3),
+                                                         fmt_num(pt.intensity, 2)));
                         }
                     }
                     break;
                 }
                 case DataType::MultiTofPoints: {
                     const auto* p = static_cast<const MultiTofPointsPayload*>(rec.payload.get());
-                    fields.append(make_field(
-                        QStringLiteral("total_points"),
-                        QString::number(static_cast<qulonglong>(p->TotalPointCount()))));
+                    fields.append(
+                        make_field(QStringLiteral("total_points"),
+                                   QString::number(static_cast<qulonglong>(p->TotalPointCount()))));
                     for (size_t s = 0; s < MULTI_TOF_SENSOR_COUNT; ++s) {
-                        const QString sensor_name =
-                            QString::fromStdString(TofSensorIdToString(static_cast<TofSensorId>(s)));
+                        const QString sensor_name = QString::fromStdString(
+                            TofSensorIdToString(static_cast<TofSensorId>(s)));
                         if (p->sub_clouds[s].has_value()) {
                             const auto& sc = *p->sub_clouds[s];
-                            fields.append(make_field(
-                                sensor_name,
-                                QStringLiteral("%1 pts (exp=%2, ts=%3)")
-                                    .arg(sc.points.size())
-                                    .arg(sc.expose_time)
-                                    .arg(sc.frame_timestamp_ms)));
+                            fields.append(
+                                make_field(sensor_name, QStringLiteral("%1 pts (exp=%2, ts=%3)")
+                                                            .arg(sc.points.size())
+                                                            .arg(sc.expose_time)
+                                                            .arg(sc.frame_timestamp_ms)));
                             if (sample_lines.size() < 6 && !sc.points.empty()) {
                                 const size_t take = std::min<size_t>(2, sc.points.size());
                                 for (size_t i = 0; i < take; ++i) {
@@ -962,8 +943,7 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
                                         QStringLiteral("%1[%2] (%3, %4, %5) amp=%6 conf=%7")
                                             .arg(sensor_name)
                                             .arg(i)
-                                            .arg(fmt_num(pt.x, 3),
-                                                 fmt_num(pt.y, 3),
+                                            .arg(fmt_num(pt.x, 3), fmt_num(pt.y, 3),
                                                  fmt_num(pt.z, 3))
                                             .arg(pt.amplitude)
                                             .arg(fmt_num(pt.confidence, 2)));
@@ -977,78 +957,73 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
                 }
                 case DataType::StereoPoints: {
                     const auto* p = static_cast<const StereoPointsPayload*>(rec.payload.get());
-                    fields.append(make_field(
-                        QStringLiteral("point_count"),
-                        QString::number(static_cast<qulonglong>(p->points.size()))));
-                    fields.append(make_field(
-                        QStringLiteral("slam_pose"),
-                        QStringLiteral("(%1, %2, %3)")
-                            .arg(fmt_num(p->slam_pose_x, 3),
-                                 fmt_num(p->slam_pose_y, 3),
-                                 fmt_deg(p->slam_pose_yaw_rad))));
-                    fields.append(make_field(
-                        QStringLiteral("odom_pose"),
-                        QStringLiteral("(%1, %2, %3)")
-                            .arg(fmt_num(p->odom_pose_x, 3),
-                                 fmt_num(p->odom_pose_y, 3),
-                                 fmt_deg(p->odom_pose_yaw_rad))));
+                    fields.append(
+                        make_field(QStringLiteral("point_count"),
+                                   QString::number(static_cast<qulonglong>(p->points.size()))));
+                    fields.append(
+                        make_field(QStringLiteral("slam_pose"),
+                                   QStringLiteral("(%1, %2, %3)")
+                                       .arg(fmt_num(p->slam_pose_x, 3), fmt_num(p->slam_pose_y, 3),
+                                            fmt_deg(p->slam_pose_yaw_rad))));
+                    fields.append(
+                        make_field(QStringLiteral("odom_pose"),
+                                   QStringLiteral("(%1, %2, %3)")
+                                       .arg(fmt_num(p->odom_pose_x, 3), fmt_num(p->odom_pose_y, 3),
+                                            fmt_deg(p->odom_pose_yaw_rad))));
                     fields.append(make_field(
                         QStringLiteral("sub_ver / pt_size"),
                         QStringLiteral("%1 / %2").arg(p->sub_version).arg(p->point_size)));
-                    fields.append(make_field(
-                        QStringLiteral("yaw_speed"), fmt_num(p->yaw_speed, 4)));
+                    fields.append(
+                        make_field(QStringLiteral("yaw_speed"), fmt_num(p->yaw_speed, 4)));
                     if (p->cluster_info.has_value()) {
-                        fields.append(make_field(
-                            QStringLiteral("clusters"),
-                            QStringLiteral("%1 (led=%2)")
-                                .arg(p->cluster_info->clusters.size())
-                                .arg(p->cluster_info->led_on ? QStringLiteral("on") : QStringLiteral("off"))));
+                        fields.append(
+                            make_field(QStringLiteral("clusters"),
+                                       QStringLiteral("%1 (led=%2)")
+                                           .arg(p->cluster_info->clusters.size())
+                                           .arg(p->cluster_info->led_on ? QStringLiteral("on")
+                                                                        : QStringLiteral("off"))));
                     }
                     if (p->disparity_info.has_value()) {
-                        fields.append(make_field(
-                            QStringLiteral("disparity"),
-                            QStringLiteral("%1x%2")
-                                .arg(p->disparity_info->width)
-                                .arg(p->disparity_info->height)));
+                        fields.append(make_field(QStringLiteral("disparity"),
+                                                 QStringLiteral("%1x%2")
+                                                     .arg(p->disparity_info->width)
+                                                     .arg(p->disparity_info->height)));
                     }
                     const size_t sample_n = std::min<size_t>(6, p->points.size());
                     for (size_t i = 0; i < sample_n; ++i) {
                         const auto& pt = p->points[i];
-                        sample_lines.append(
-                            QStringLiteral("[%1] (%2, %3, %4) cz=%5 cls=%6")
-                                .arg(i)
-                                .arg(fmt_num(pt.x, 3),
-                                     fmt_num(pt.y, 3),
-                                     fmt_num(pt.z, 3),
-                                     fmt_num(pt.correct_z, 3))
-                                .arg(pt.classify));
+                        sample_lines.append(QStringLiteral("[%1] (%2, %3, %4) cz=%5 cls=%6")
+                                                .arg(i)
+                                                .arg(fmt_num(pt.x, 3), fmt_num(pt.y, 3),
+                                                     fmt_num(pt.z, 3), fmt_num(pt.correct_z, 3))
+                                                .arg(pt.classify));
                     }
                     break;
                 }
                 case DataType::MultiLaser: {
                     const auto* p = static_cast<const MultiLaserPayload*>(rec.payload.get());
                     fields.append(make_field(QStringLiteral("scan_id"), QString::number(p->id)));
-                    fields.append(make_field(QStringLiteral("max_range"), fmt_num(p->max_range, 3)));
-                    fields.append(make_field(
-                        QStringLiteral("layers"),
-                        QString::number(static_cast<qulonglong>(p->scans.size()))));
-                    fields.append(make_field(
-                        QStringLiteral("total_beams"),
-                        QString::number(static_cast<qulonglong>(p->TotalBeamCount()))));
+                    fields.append(
+                        make_field(QStringLiteral("max_range"), fmt_num(p->max_range, 3)));
+                    fields.append(
+                        make_field(QStringLiteral("layers"),
+                                   QString::number(static_cast<qulonglong>(p->scans.size()))));
+                    fields.append(
+                        make_field(QStringLiteral("total_beams"),
+                                   QString::number(static_cast<qulonglong>(p->TotalBeamCount()))));
                     for (size_t l = 0; l < p->scans.size(); ++l) {
-                        fields.append(make_field(
-                            QStringLiteral("layer_%1").arg(l),
-                            QStringLiteral("%1 beams").arg(p->scans[l].size())));
+                        fields.append(
+                            make_field(QStringLiteral("layer_%1").arg(l),
+                                       QStringLiteral("%1 beams").arg(p->scans[l].size())));
                     }
                     if (!p->scans.empty() && !p->scans[0].empty()) {
                         const size_t sample_n = std::min<size_t>(6, p->scans[0].size());
                         for (size_t i = 0; i < sample_n; ++i) {
                             const auto& b = p->scans[0][i];
-                            sample_lines.append(
-                                QStringLiteral("L0[%1] rho=%2 theta=%3 int=%4")
-                                    .arg(i)
-                                    .arg(fmt_num(b.rho, 3), fmt_num(b.theta, 4))
-                                    .arg(b.intensity));
+                            sample_lines.append(QStringLiteral("L0[%1] rho=%2 theta=%3 int=%4")
+                                                    .arg(i)
+                                                    .arg(fmt_num(b.rho, 3), fmt_num(b.theta, 4))
+                                                    .arg(b.intensity));
                         }
                     }
                     break;
@@ -1059,12 +1034,11 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
                     for (const auto& sp : p->paths) {
                         total_pts += static_cast<int64_t>(sp.points.size());
                     }
-                    fields.append(make_field(
-                        QStringLiteral("path_count"),
-                        QString::number(static_cast<qulonglong>(p->paths.size()))));
-                    fields.append(make_field(
-                        QStringLiteral("total_points"),
-                        QString::number(static_cast<qlonglong>(total_pts))));
+                    fields.append(
+                        make_field(QStringLiteral("path_count"),
+                                   QString::number(static_cast<qulonglong>(p->paths.size()))));
+                    fields.append(make_field(QStringLiteral("total_points"),
+                                             QString::number(static_cast<qlonglong>(total_pts))));
                     for (size_t pi = 0; pi < std::min<size_t>(4, p->paths.size()); ++pi) {
                         const auto& pts = p->paths[pi].points;
                         if (!pts.empty()) {
@@ -1074,27 +1048,24 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
                                 QStringLiteral("path[%1] %2 pts: (%3,%4) -> (%5,%6)")
                                     .arg(pi)
                                     .arg(pts.size())
-                                    .arg(fmt_num(first.x, 2),
-                                         fmt_num(first.y, 2),
-                                         fmt_num(last.x, 2),
-                                         fmt_num(last.y, 2)));
+                                    .arg(fmt_num(first.x, 2), fmt_num(first.y, 2),
+                                         fmt_num(last.x, 2), fmt_num(last.y, 2)));
                         }
                     }
                     break;
                 }
                 case DataType::MarkerArray: {
                     const auto* p = static_cast<const MarkerArrayPayload*>(rec.payload.get());
-                    fields.append(make_field(
-                        QStringLiteral("marker_count"),
-                        QString::number(static_cast<qulonglong>(p->markers.size()))));
+                    fields.append(
+                        make_field(QStringLiteral("marker_count"),
+                                   QString::number(static_cast<qulonglong>(p->markers.size()))));
                     std::map<std::string, int64_t> counts;
                     for (const auto& m : p->markers) {
                         ++counts[MarkerPrimitiveTypeName(m)];
                     }
                     for (const auto& [name, cnt] : counts) {
-                        fields.append(make_field(
-                            QString::fromStdString(name),
-                            QString::number(static_cast<qlonglong>(cnt))));
+                        fields.append(make_field(QString::fromStdString(name),
+                                                 QString::number(static_cast<qlonglong>(cnt))));
                     }
                     const size_t sample_n = std::min<size_t>(6, p->markers.size());
                     for (size_t i = 0; i < sample_n; ++i) {
@@ -1109,10 +1080,10 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str,
                                                .arg(kind, fmt_num(m.x, 2), fmt_num(m.y, 2),
                                                     QString::fromStdString(m.text));
                                 } else if constexpr (std::is_same_v<T, MarkerText3D>) {
-                                    desc = QStringLiteral("%1 (%2, %3, %4) \"%5\"")
-                                               .arg(kind, fmt_num(m.x, 2), fmt_num(m.y, 2),
-                                                    fmt_num(m.z, 2),
-                                                    QString::fromStdString(m.text));
+                                    desc =
+                                        QStringLiteral("%1 (%2, %3, %4) \"%5\"")
+                                            .arg(kind, fmt_num(m.x, 2), fmt_num(m.y, 2),
+                                                 fmt_num(m.z, 2), QString::fromStdString(m.text));
                                 } else if constexpr (std::is_same_v<T, MarkerCircle2D>) {
                                     desc = QStringLiteral("%1 (%2, %3) r=%4")
                                                .arg(kind, fmt_num(m.x, 2), fmt_num(m.y, 2),
@@ -1182,9 +1153,9 @@ QVariantList AppViewModel::WorkspaceConfigGroups() const {
     // 严格以当前工作区 config.json 中实际存在的分组与参数项为准驱动界面展示：
     // - 取消勾选 checkbox 只会将其值改为 false，绝不隐藏或删除条目，可随时再次勾选；
     // - 增删参数项通过直接编辑对应工作区的 config.json 完成；
-    // - 若参数命中 C++ Schema 则复用其标题/控件类型/候选列表/条件显隐，自定义参数则按值类型自动渲染。
-    auto build_group_map = [&](const std::string& group_name,
-                               const JsonValue& group_val,
+    // - 若参数命中 C++ Schema
+    // 则复用其标题/控件类型/候选列表/条件显隐，自定义参数则按值类型自动渲染。
+    auto build_group_map = [&](const std::string& group_name, const JsonValue& group_val,
                                const ConfigGroupSpec* group_spec) {
         const auto* group_fields = group_val.AsObject();
         if (group_fields == nullptr || group_fields->empty()) {
@@ -1211,8 +1182,8 @@ QVariantList AppViewModel::WorkspaceConfigGroups() const {
                         dep_val = *dep->AsString();
                     }
                     if (dep_val.empty()) {
-                        if (const auto* dep_spec = schema.FindField(
-                                group_spec->group_name, field_spec.visible_when_key);
+                        if (const auto* dep_spec = schema.FindField(group_spec->group_name,
+                                                                    field_spec.visible_when_key);
                             dep_spec != nullptr && dep_spec->default_value.AsString().has_value()) {
                             dep_val = *dep_spec->default_value.AsString();
                         }
@@ -1227,18 +1198,16 @@ QVariantList AppViewModel::WorkspaceConfigGroups() const {
 
                 QVariantMap entry;
                 entry.insert(QStringLiteral("key"), QString::fromStdString(field_spec.key));
-                entry.insert(QStringLiteral("label"), QString::fromStdString(field_spec.DisplayLabel()));
+                entry.insert(QStringLiteral("label"),
+                             QString::fromStdString(field_spec.DisplayLabel()));
                 entry.insert(QStringLiteral("tooltip"), QString::fromStdString(field_spec.tooltip));
-                entry.insert(
-                    QStringLiteral("widget"),
-                    QString::fromStdString(ConfigFieldWidgetToString(field_spec.widget))
-                );
+                entry.insert(QStringLiteral("widget"),
+                             QString::fromStdString(ConfigFieldWidgetToString(field_spec.widget)));
                 entry.insert(
                     QStringLiteral("type"),
                     field_spec.widget == ConfigFieldWidget::Checkbox
                         ? QStringLiteral("bool")
-                        : QString::fromStdString(ConfigFieldWidgetToString(field_spec.widget))
-                );
+                        : QString::fromStdString(ConfigFieldWidgetToString(field_spec.widget)));
                 entry.insert(QStringLiteral("value"), JsonValueToQVariant(*cur_val));
                 entry.insert(QStringLiteral("options"), options_list);
                 entry.insert(QStringLiteral("visible"), is_visible);
@@ -1246,7 +1215,8 @@ QVariantList AppViewModel::WorkspaceConfigGroups() const {
             }
         }
 
-        // 2) 再输出用户在 config.json 中自行新增的自定义字段（bool -> checkbox，其余基础类型 -> text_input）
+        // 2) 再输出用户在 config.json 中自行新增的自定义字段（bool -> checkbox，其余基础类型 ->
+        // text_input）
         for (const auto& [key, val] : *group_fields) {
             if (emitted_keys.count(key) > 0 || val.IsNull() || val.IsObject() || val.IsArray()) {
                 continue;
@@ -1271,8 +1241,7 @@ QVariantList AppViewModel::WorkspaceConfigGroups() const {
             group_map.insert(QStringLiteral("groupName"), QString::fromStdString(group_name));
             group_map.insert(
                 QStringLiteral("title"),
-                QString::fromStdString(group_spec ? group_spec->DisplayTitle() : group_name)
-            );
+                QString::fromStdString(group_spec ? group_spec->DisplayTitle() : group_name));
             group_map.insert(QStringLiteral("items"), items);
             groups.append(group_map);
         }
@@ -1339,10 +1308,9 @@ QString AppViewModel::StatusRightInfo() const {
         return mem_text;
     }
 
-    const QString load_tag = pb.loading_finished
-                                 ? QStringLiteral("Loaded")
-                                 : (pb.loading_paused ? QStringLiteral("Buffered")
-                                                      : QStringLiteral("Loading"));
+    const QString load_tag = pb.loading_finished ? QStringLiteral("Loaded")
+                                                 : (pb.loading_paused ? QStringLiteral("Buffered")
+                                                                      : QStringLiteral("Loading"));
     const qint64 span_ms = pb.loaded_end_ts_ms - pb.start_ts_ms;
     return QStringLiteral("%1 (%2 ms)  |  %3").arg(load_tag).arg(span_ms).arg(mem_text);
 }
@@ -1392,8 +1360,7 @@ QString AppViewModel::LogDirectory() const {
 }
 
 QString AppViewModel::PlaybackStatusString() const {
-    return QString::fromStdString(
-        PlaybackStatusToString(controller_.Playback().GetState().status));
+    return QString::fromStdString(PlaybackStatusToString(controller_.Playback().GetState().status));
 }
 
 bool AppViewModel::IsPlaying() const {
@@ -1549,10 +1516,9 @@ QVariantList AppViewModel::StepOptionItems() const {
     }
 
     for (const auto& desc : descriptors) {
-        const std::string id_str =
-            (name_counts[desc.topic] > 1)
-                ? (DataTypeToString(desc.data_type) + ":" + desc.topic)
-                : desc.topic;
+        const std::string id_str = (name_counts[desc.topic] > 1)
+                                       ? (DataTypeToString(desc.data_type) + ":" + desc.topic)
+                                       : desc.topic;
         QVariantMap entry;
         entry.insert(QStringLiteral("id"), QString::fromStdString(id_str));
         entry.insert(QStringLiteral("label"), QString::fromStdString(desc.topic));
@@ -1585,8 +1551,7 @@ QVariantList AppViewModel::RenderersModel() const {
         }
         return QString();
     };
-    auto build_unified_sync_pose_options = [&](DataType source_type,
-                                               const std::string& cur_type,
+    auto build_unified_sync_pose_options = [&](DataType source_type, const std::string& cur_type,
                                                const std::string& cur_topic) -> QVariantList {
         QVariantList opts;
         QVariantMap none_entry;
@@ -1640,11 +1605,10 @@ QVariantList AppViewModel::RenderersModel() const {
         // 公共基类字段 + 为 QML 卡片模板准备安全默认值，随后按具体派生配置类填充专属属性
         QVariantMap item;
         item.insert(QStringLiteral("id"), QString::fromStdString(r->id));
-        item.insert(QStringLiteral("kind"), QString::fromStdString(RendererKindToString(r->Kind())));
-        item.insert(
-            QStringLiteral("typeName"),
-            QString::fromStdString(DefaultDisplayNameForRenderer(r->Kind()))
-        );
+        item.insert(QStringLiteral("kind"),
+                    QString::fromStdString(RendererKindToString(r->Kind())));
+        item.insert(QStringLiteral("typeName"),
+                    QString::fromStdString(DefaultDisplayNameForRenderer(r->Kind())));
         item.insert(QStringLiteral("name"), QString::fromStdString(r->name));
         item.insert(QStringLiteral("enabled"), r->enabled);
         item.insert(QStringLiteral("expanded"), r->expanded);
@@ -1652,7 +1616,8 @@ QVariantList AppViewModel::RenderersModel() const {
         item.insert(QStringLiteral("canMoveDown"), idx + 1 < renderers.size());
 
         item.insert(QStringLiteral("topic"), QStringLiteral("None"));
-        item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(RendererConfig::DEFAULT_DECAY_MS));
+        item.insert(QStringLiteral("decayMs"),
+                    static_cast<qlonglong>(RendererConfig::DEFAULT_DECAY_MS));
         item.insert(QStringLiteral("syncPoseType"), QStringLiteral("None"));
         item.insert(QStringLiteral("syncPoseTopic"), QStringLiteral("None"));
         item.insert(QStringLiteral("syncPoseBadge"), QString());
@@ -1694,7 +1659,8 @@ QVariantList AppViewModel::RenderersModel() const {
         item.insert(QStringLiteral("alpha"), 0.85);
         item.insert(QStringLiteral("renderMode"), QStringLiteral("fill"));
         item.insert(QStringLiteral("tagFilter"), QStringLiteral("All"));
-        item.insert(QStringLiteral("availableTags"), QStringList{QStringLiteral("All"), QStringLiteral("Tagged")});
+        item.insert(QStringLiteral("availableTags"),
+                    QStringList{QStringLiteral("All"), QStringLiteral("Tagged")});
         item.insert(QStringLiteral("rainbowColors"), true);
         item.insert(QStringLiteral("showTag"), true);
         item.insert(QStringLiteral("follow"), true);
@@ -1721,21 +1687,16 @@ QVariantList AppViewModel::RenderersModel() const {
             item.insert(QStringLiteral("headRatio"), static_cast<double>(axes->head_ratio));
             item.insert(QStringLiteral("headRadius"), static_cast<double>(axes->head_radius));
         } else if (const auto* pc = dynamic_cast<const PointCloudRendererConfig*>(r.get())) {
-            item.insert(
-                QStringLiteral("topic"),
-                pc->topic.empty() ? QStringLiteral("None") : QString::fromStdString(pc->topic)
-            );
+            item.insert(QStringLiteral("topic"), pc->topic.empty()
+                                                     ? QStringLiteral("None")
+                                                     : QString::fromStdString(pc->topic));
             item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(pc->decay_ms));
-            item.insert(
-                QStringLiteral("syncPoseType"),
-                pc->sync_pose_type.empty() ? QStringLiteral("None")
-                                           : QString::fromStdString(pc->sync_pose_type)
-            );
-            item.insert(
-                QStringLiteral("syncPoseTopic"),
-                pc->sync_pose_topic.empty() ? QStringLiteral("None")
-                                            : QString::fromStdString(pc->sync_pose_topic)
-            );
+            item.insert(QStringLiteral("syncPoseType"),
+                        pc->sync_pose_type.empty() ? QStringLiteral("None")
+                                                   : QString::fromStdString(pc->sync_pose_type));
+            item.insert(QStringLiteral("syncPoseTopic"),
+                        pc->sync_pose_topic.empty() ? QStringLiteral("None")
+                                                    : QString::fromStdString(pc->sync_pose_topic));
             item.insert(QStringLiteral("colorMode"), QString::fromStdString(pc->color_mode));
             item.insert(QStringLiteral("colorName"), QString::fromStdString(pc->color_name));
             item.insert(QStringLiteral("colorChannel"), QString::fromStdString(pc->color_channel));
@@ -1757,11 +1718,13 @@ QVariantList AppViewModel::RenderersModel() const {
                 avail_topics = MergeUnique(avail_topics, QString::fromStdString(pc->topic));
             }
 
-            // StereoPoints 双目点云仅允许与 Pose3D 位姿同步；普通 PointCloud3D 支持 Pose2D/Pose3D/GyroOdo
+            // StereoPoints 双目点云仅允许与 Pose3D 位姿同步；普通 PointCloud3D 支持
+            // Pose2D/Pose3D/GyroOdo
             const bool is_stereo_topic =
                 !pc->topic.empty() &&
                 std::find(pc_topics.begin(), pc_topics.end(), pc->topic) == pc_topics.end() &&
-                std::find(stereo_topics.begin(), stereo_topics.end(), pc->topic) != stereo_topics.end();
+                std::find(stereo_topics.begin(), stereo_topics.end(), pc->topic) !=
+                    stereo_topics.end();
             const DataType effective_pc_type =
                 is_stereo_topic ? DataType::StereoPoints : DataType::PointCloud3D;
 
@@ -1781,26 +1744,21 @@ QVariantList AppViewModel::RenderersModel() const {
             if (!pc->sync_pose_topic.empty()) {
                 sync_topics = MergeUnique(sync_topics, QString::fromStdString(pc->sync_pose_topic));
             }
-            item.insert(QStringLiteral("syncPoseBadge"), sync_pose_badge_from_str(pc->sync_pose_type));
+            item.insert(QStringLiteral("syncPoseBadge"),
+                        sync_pose_badge_from_str(pc->sync_pose_type));
             unified_sync_pose_options = build_unified_sync_pose_options(
-                effective_pc_type, pc->sync_pose_type, pc->sync_pose_topic
-            );
+                effective_pc_type, pc->sync_pose_type, pc->sync_pose_topic);
         } else if (const auto* mt = dynamic_cast<const MultiTofPointsRendererConfig*>(r.get())) {
-            item.insert(
-                QStringLiteral("topic"),
-                mt->topic.empty() ? QStringLiteral("None") : QString::fromStdString(mt->topic)
-            );
+            item.insert(QStringLiteral("topic"), mt->topic.empty()
+                                                     ? QStringLiteral("None")
+                                                     : QString::fromStdString(mt->topic));
             item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(mt->decay_ms));
-            item.insert(
-                QStringLiteral("syncPoseType"),
-                mt->sync_pose_type.empty() ? QStringLiteral("None")
-                                           : QString::fromStdString(mt->sync_pose_type)
-            );
-            item.insert(
-                QStringLiteral("syncPoseTopic"),
-                mt->sync_pose_topic.empty() ? QStringLiteral("None")
-                                            : QString::fromStdString(mt->sync_pose_topic)
-            );
+            item.insert(QStringLiteral("syncPoseType"),
+                        mt->sync_pose_type.empty() ? QStringLiteral("None")
+                                                   : QString::fromStdString(mt->sync_pose_type));
+            item.insert(QStringLiteral("syncPoseTopic"),
+                        mt->sync_pose_topic.empty() ? QStringLiteral("None")
+                                                    : QString::fromStdString(mt->sync_pose_topic));
             item.insert(QStringLiteral("topColor"), QString::fromStdString(mt->top_color));
             item.insert(QStringLiteral("rearColor"), QString::fromStdString(mt->rear_color));
             item.insert(QStringLiteral("bottomColor"), QString::fromStdString(mt->bottom_color));
@@ -1830,29 +1788,25 @@ QVariantList AppViewModel::RenderersModel() const {
             if (!mt->sync_pose_topic.empty()) {
                 sync_topics = MergeUnique(sync_topics, QString::fromStdString(mt->sync_pose_topic));
             }
-            item.insert(QStringLiteral("syncPoseBadge"), sync_pose_badge_from_str(mt->sync_pose_type));
+            item.insert(QStringLiteral("syncPoseBadge"),
+                        sync_pose_badge_from_str(mt->sync_pose_type));
             unified_sync_pose_options = build_unified_sync_pose_options(
-                DataType::MultiTofPoints, mt->sync_pose_type, mt->sync_pose_topic
-            );
+                DataType::MultiTofPoints, mt->sync_pose_type, mt->sync_pose_topic);
         } else if (const auto* ml = dynamic_cast<const MultiLaserRendererConfig*>(r.get())) {
-            item.insert(
-                QStringLiteral("topic"),
-                ml->topic.empty() ? QStringLiteral("None") : QString::fromStdString(ml->topic)
-            );
+            item.insert(QStringLiteral("topic"), ml->topic.empty()
+                                                     ? QStringLiteral("None")
+                                                     : QString::fromStdString(ml->topic));
             item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(ml->decay_ms));
-            item.insert(
-                QStringLiteral("syncPoseType"),
-                ml->sync_pose_type.empty() ? QStringLiteral("None")
-                                           : QString::fromStdString(ml->sync_pose_type)
-            );
-            item.insert(
-                QStringLiteral("syncPoseTopic"),
-                ml->sync_pose_topic.empty() ? QStringLiteral("None")
-                                            : QString::fromStdString(ml->sync_pose_topic)
-            );
+            item.insert(QStringLiteral("syncPoseType"),
+                        ml->sync_pose_type.empty() ? QStringLiteral("None")
+                                                   : QString::fromStdString(ml->sync_pose_type));
+            item.insert(QStringLiteral("syncPoseTopic"),
+                        ml->sync_pose_topic.empty() ? QStringLiteral("None")
+                                                    : QString::fromStdString(ml->sync_pose_topic));
             item.insert(QStringLiteral("colorMode"), QString::fromStdString(ml->color_mode));
             item.insert(QStringLiteral("colorName"), QString::fromStdString(ml->color_name));
-            item.insert(QStringLiteral("layerHeightStep"), static_cast<double>(ml->layer_height_step));
+            item.insert(QStringLiteral("layerHeightStep"),
+                        static_cast<double>(ml->layer_height_step));
             item.insert(QStringLiteral("pointSize"), static_cast<double>(ml->point_size));
 
             avail_topics.append(QStringLiteral("None"));
@@ -1879,15 +1833,14 @@ QVariantList AppViewModel::RenderersModel() const {
             if (!ml->sync_pose_topic.empty()) {
                 sync_topics = MergeUnique(sync_topics, QString::fromStdString(ml->sync_pose_topic));
             }
-            item.insert(QStringLiteral("syncPoseBadge"), sync_pose_badge_from_str(ml->sync_pose_type));
+            item.insert(QStringLiteral("syncPoseBadge"),
+                        sync_pose_badge_from_str(ml->sync_pose_type));
             unified_sync_pose_options = build_unified_sync_pose_options(
-                DataType::MultiLaser, ml->sync_pose_type, ml->sync_pose_topic
-            );
+                DataType::MultiLaser, ml->sync_pose_type, ml->sync_pose_topic);
         } else if (const auto* pose2d = dynamic_cast<const Pose2DRendererConfig*>(r.get())) {
-            item.insert(
-                QStringLiteral("topic"),
-                pose2d->topic.empty() ? QStringLiteral("None") : QString::fromStdString(pose2d->topic)
-            );
+            item.insert(QStringLiteral("topic"), pose2d->topic.empty()
+                                                     ? QStringLiteral("None")
+                                                     : QString::fromStdString(pose2d->topic));
             item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(pose2d->decay_ms));
             item.insert(QStringLiteral("poseStyle"), QString::fromStdString(pose2d->pose_style));
             item.insert(QStringLiteral("colorName"), QString::fromStdString(pose2d->color_name));
@@ -1911,10 +1864,9 @@ QVariantList AppViewModel::RenderersModel() const {
                 avail_topics = MergeUnique(avail_topics, QString::fromStdString(pose2d->topic));
             }
         } else if (const auto* pose3d = dynamic_cast<const Pose3DRendererConfig*>(r.get())) {
-            item.insert(
-                QStringLiteral("topic"),
-                pose3d->topic.empty() ? QStringLiteral("None") : QString::fromStdString(pose3d->topic)
-            );
+            item.insert(QStringLiteral("topic"), pose3d->topic.empty()
+                                                     ? QStringLiteral("None")
+                                                     : QString::fromStdString(pose3d->topic));
             item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(pose3d->decay_ms));
             item.insert(QStringLiteral("poseStyle"), QString::fromStdString(pose3d->pose_style));
             item.insert(QStringLiteral("colorName"), QString::fromStdString(pose3d->color_name));
@@ -1936,35 +1888,28 @@ QVariantList AppViewModel::RenderersModel() const {
                 avail_topics = MergeUnique(avail_topics, QString::fromStdString(pose3d->topic));
             }
         } else if (const auto* path_cfg = dynamic_cast<const PathRendererConfig*>(r.get())) {
-            item.insert(
-                QStringLiteral("topic"),
-                path_cfg->topic.empty() ? QStringLiteral("None")
-                                        : QString::fromStdString(path_cfg->topic)
-            );
+            item.insert(QStringLiteral("topic"), path_cfg->topic.empty()
+                                                     ? QStringLiteral("None")
+                                                     : QString::fromStdString(path_cfg->topic));
             item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(path_cfg->decay_ms));
-            item.insert(
-                QStringLiteral("syncPoseType"),
-                path_cfg->sync_pose_type.empty() ? QStringLiteral("None")
-                                                 : QString::fromStdString(path_cfg->sync_pose_type)
-            );
-            item.insert(
-                QStringLiteral("syncPoseTopic"),
-                path_cfg->sync_pose_topic.empty() ? QStringLiteral("None")
-                                                  : QString::fromStdString(path_cfg->sync_pose_topic)
-            );
+            item.insert(QStringLiteral("syncPoseType"),
+                        path_cfg->sync_pose_type.empty()
+                            ? QStringLiteral("None")
+                            : QString::fromStdString(path_cfg->sync_pose_type));
+            item.insert(QStringLiteral("syncPoseTopic"),
+                        path_cfg->sync_pose_topic.empty()
+                            ? QStringLiteral("None")
+                            : QString::fromStdString(path_cfg->sync_pose_topic));
             item.insert(QStringLiteral("colorName"), QString::fromStdString(path_cfg->color_name));
             item.insert(QStringLiteral("lineWidth"), static_cast<double>(path_cfg->line_width));
             item.insert(QStringLiteral("showOrientation"), path_cfg->show_orientation);
             item.insert(QStringLiteral("arrowLength"), static_cast<double>(path_cfg->arrow_length));
-            item.insert(
-                QStringLiteral("arrowLineRadius"), static_cast<double>(path_cfg->arrow_line_radius)
-            );
-            item.insert(
-                QStringLiteral("arrowHeadRatio"), static_cast<double>(path_cfg->arrow_head_ratio)
-            );
-            item.insert(
-                QStringLiteral("arrowHeadRadius"), static_cast<double>(path_cfg->arrow_head_radius)
-            );
+            item.insert(QStringLiteral("arrowLineRadius"),
+                        static_cast<double>(path_cfg->arrow_line_radius));
+            item.insert(QStringLiteral("arrowHeadRatio"),
+                        static_cast<double>(path_cfg->arrow_head_ratio));
+            item.insert(QStringLiteral("arrowHeadRadius"),
+                        static_cast<double>(path_cfg->arrow_head_radius));
 
             avail_topics.append(QStringLiteral("None"));
             for (const auto& t : store.ListTopicsByType(DataType::Path)) {
@@ -1988,37 +1933,32 @@ QVariantList AppViewModel::RenderersModel() const {
                 }
             }
             if (!path_cfg->sync_pose_topic.empty()) {
-                sync_topics = MergeUnique(sync_topics, QString::fromStdString(path_cfg->sync_pose_topic));
+                sync_topics =
+                    MergeUnique(sync_topics, QString::fromStdString(path_cfg->sync_pose_topic));
             }
-            item.insert(
-                QStringLiteral("syncPoseBadge"), sync_pose_badge_from_str(path_cfg->sync_pose_type)
-            );
+            item.insert(QStringLiteral("syncPoseBadge"),
+                        sync_pose_badge_from_str(path_cfg->sync_pose_type));
             unified_sync_pose_options = build_unified_sync_pose_options(
-                DataType::Path, path_cfg->sync_pose_type, path_cfg->sync_pose_topic
-            );
+                DataType::Path, path_cfg->sync_pose_type, path_cfg->sync_pose_topic);
         } else if (const auto* marker_cfg =
                        dynamic_cast<const MarkerArrayRendererConfig*>(r.get())) {
-            item.insert(
-                QStringLiteral("topic"),
-                marker_cfg->topic.empty() ? QStringLiteral("None")
-                                          : QString::fromStdString(marker_cfg->topic)
-            );
+            item.insert(QStringLiteral("topic"), marker_cfg->topic.empty()
+                                                     ? QStringLiteral("None")
+                                                     : QString::fromStdString(marker_cfg->topic));
             item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(marker_cfg->decay_ms));
-            item.insert(
-                QStringLiteral("syncPoseType"),
-                marker_cfg->sync_pose_type.empty()
-                    ? QStringLiteral("None")
-                    : QString::fromStdString(marker_cfg->sync_pose_type)
-            );
-            item.insert(
-                QStringLiteral("syncPoseTopic"),
-                marker_cfg->sync_pose_topic.empty()
-                    ? QStringLiteral("None")
-                    : QString::fromStdString(marker_cfg->sync_pose_topic)
-            );
-            item.insert(QStringLiteral("colorName"), QString::fromStdString(marker_cfg->color_name));
+            item.insert(QStringLiteral("syncPoseType"),
+                        marker_cfg->sync_pose_type.empty()
+                            ? QStringLiteral("None")
+                            : QString::fromStdString(marker_cfg->sync_pose_type));
+            item.insert(QStringLiteral("syncPoseTopic"),
+                        marker_cfg->sync_pose_topic.empty()
+                            ? QStringLiteral("None")
+                            : QString::fromStdString(marker_cfg->sync_pose_topic));
+            item.insert(QStringLiteral("colorName"),
+                        QString::fromStdString(marker_cfg->color_name));
             item.insert(QStringLiteral("alpha"), static_cast<double>(marker_cfg->alpha));
-            item.insert(QStringLiteral("renderMode"), QString::fromStdString(marker_cfg->render_mode));
+            item.insert(QStringLiteral("renderMode"),
+                        QString::fromStdString(marker_cfg->render_mode));
             item.insert(QStringLiteral("lineWidth"), static_cast<double>(marker_cfg->line_width));
 
             avail_topics.append(QStringLiteral("None"));
@@ -2046,34 +1986,32 @@ QVariantList AppViewModel::RenderersModel() const {
                 sync_topics =
                     MergeUnique(sync_topics, QString::fromStdString(marker_cfg->sync_pose_topic));
             }
-            item.insert(
-                QStringLiteral("syncPoseBadge"), sync_pose_badge_from_str(marker_cfg->sync_pose_type)
-            );
+            item.insert(QStringLiteral("syncPoseBadge"),
+                        sync_pose_badge_from_str(marker_cfg->sync_pose_type));
             unified_sync_pose_options = build_unified_sync_pose_options(
-                DataType::MarkerArray, marker_cfg->sync_pose_type, marker_cfg->sync_pose_topic
-            );
+                DataType::MarkerArray, marker_cfg->sync_pose_type, marker_cfg->sync_pose_topic);
         } else if (const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get())) {
-            item.insert(
-                QStringLiteral("topic"),
-                log_cfg->topic.empty() ? QStringLiteral("None")
-                                       : QString::fromStdString(log_cfg->topic)
-            );
-            const QString cur_tag_filter =
-                log_cfg->tag_filter.empty() ? QStringLiteral("All")
-                                            : QString::fromStdString(log_cfg->tag_filter);
+            item.insert(QStringLiteral("topic"), log_cfg->topic.empty()
+                                                     ? QStringLiteral("None")
+                                                     : QString::fromStdString(log_cfg->topic));
+            const QString cur_tag_filter = log_cfg->tag_filter.empty()
+                                               ? QStringLiteral("All")
+                                               : QString::fromStdString(log_cfg->tag_filter);
             item.insert(QStringLiteral("tagFilter"), cur_tag_filter);
             item.insert(QStringLiteral("rainbowColors"), log_cfg->rainbow_colors);
             item.insert(QStringLiteral("showTag"), log_cfg->show_tag);
             item.insert(QStringLiteral("follow"), log_cfg->follow);
 
-            // 仅枚举截至回放最远访问水位（max_viewed_ts_ms）已经见过的原始 tag，前两项固定为 All 与 Tagged
+            // 仅枚举截至回放最远访问水位（max_viewed_ts_ms）已经见过的原始 tag，前两项固定为 All 与
+            // Tagged
             QStringList avail_tags;
             avail_tags.append(QStringLiteral("All"));
             avail_tags.append(QStringLiteral("Tagged"));
             const auto& pb_state = controller_.Playback().GetState();
             if (pb_state.has_data && !log_cfg->topic.empty() &&
                 (pb_state.max_viewed_ts_ms > 0 || pb_state.current_ts_ms > 0)) {
-                const int64_t upper_ts = std::max(pb_state.current_ts_ms, pb_state.max_viewed_ts_ms);
+                const int64_t upper_ts =
+                    std::max(pb_state.current_ts_ms, pb_state.max_viewed_ts_ms);
                 for (const auto& t : store.ListLogTagsUpTo(log_cfg->topic, upper_ts)) {
                     avail_tags.append(QString::fromStdString(t));
                 }
@@ -2093,24 +2031,21 @@ QVariantList AppViewModel::RenderersModel() const {
                 avail_topics = MergeUnique(avail_topics, QString::fromStdString(log_cfg->topic));
             }
         } else if (const auto* details_cfg = dynamic_cast<const DetailsRendererConfig*>(r.get())) {
-            item.insert(
-                QStringLiteral("topic"),
-                details_cfg->topic.empty() ? QStringLiteral("None")
-                                           : QString::fromStdString(details_cfg->topic)
-            );
+            item.insert(QStringLiteral("topic"), details_cfg->topic.empty()
+                                                     ? QStringLiteral("None")
+                                                     : QString::fromStdString(details_cfg->topic));
             avail_topics.append(QStringLiteral("None"));
             for (const auto& t : store.ListTopicsByType(DataType::Details)) {
                 avail_topics.append(QString::fromStdString(t));
             }
             if (!details_cfg->topic.empty()) {
-                avail_topics = MergeUnique(avail_topics, QString::fromStdString(details_cfg->topic));
+                avail_topics =
+                    MergeUnique(avail_topics, QString::fromStdString(details_cfg->topic));
             }
         } else if (const auto* images_cfg = dynamic_cast<const ImagesRendererConfig*>(r.get())) {
-            item.insert(
-                QStringLiteral("topic"),
-                images_cfg->topic.empty() ? QStringLiteral("None")
-                                          : QString::fromStdString(images_cfg->topic)
-            );
+            item.insert(QStringLiteral("topic"), images_cfg->topic.empty()
+                                                     ? QStringLiteral("None")
+                                                     : QString::fromStdString(images_cfg->topic));
             avail_topics.append(QStringLiteral("None"));
             for (const auto& t : store.ListTopicsByType(DataType::Images)) {
                 avail_topics.append(QString::fromStdString(t));
@@ -2137,13 +2072,13 @@ QStringList AppViewModel::BuildAvailableTagsForConfig(const LogViewRendererConfi
     if (pb_state.has_data && !log_cfg.topic.empty() &&
         (pb_state.max_viewed_ts_ms > 0 || pb_state.current_ts_ms > 0)) {
         const int64_t upper_ts = std::max(pb_state.current_ts_ms, pb_state.max_viewed_ts_ms);
-        for (const auto& t : controller_.Playback().Store().ListLogTagsUpTo(log_cfg.topic, upper_ts)) {
+        for (const auto& t :
+             controller_.Playback().Store().ListLogTagsUpTo(log_cfg.topic, upper_ts)) {
             avail_tags.append(QString::fromStdString(t));
         }
     }
-    const QString cur_tag =
-        log_cfg.tag_filter.empty() ? QStringLiteral("All")
-                                   : QString::fromStdString(log_cfg.tag_filter);
+    const QString cur_tag = log_cfg.tag_filter.empty() ? QStringLiteral("All")
+                                                       : QString::fromStdString(log_cfg.tag_filter);
     if (cur_tag != QStringLiteral("All") && cur_tag != QStringLiteral("Tagged") &&
         !avail_tags.contains(cur_tag)) {
         avail_tags.append(cur_tag);
@@ -2163,8 +2098,8 @@ QVariantList AppViewModel::BuildVisibleLogsForConfig(const LogViewRendererConfig
     }
     const std::string tag_filter = log_cfg.tag_filter.empty() ? "All" : log_cfg.tag_filter;
     const int64_t upper_ts = std::max(pb.current_ts_ms, pb.max_viewed_ts_ms);
-    auto logs = controller_.Playback().Store().QueryLogsUpTo(
-        log_cfg.topic, upper_ts, 0, tag_filter);
+    auto logs =
+        controller_.Playback().Store().QueryLogsUpTo(log_cfg.topic, upper_ts, 0, tag_filter);
 
     bool has_matched_slice = false;
     int64_t matched_slice_ts = 0;
@@ -2210,19 +2145,18 @@ QVariantList AppViewModel::LogViewsModel() const {
             continue;
         }
         const QString name = QString::fromStdString(log_cfg->name);
-        const QString cur_tag =
-            log_cfg->tag_filter.empty() ? QStringLiteral("All")
-                                        : QString::fromStdString(log_cfg->tag_filter);
+        const QString cur_tag = log_cfg->tag_filter.empty()
+                                    ? QStringLiteral("All")
+                                    : QString::fromStdString(log_cfg->tag_filter);
         QVariantMap entry;
         entry.insert(QStringLiteral("rendererId"), QString::fromStdString(log_cfg->id));
         entry.insert(QStringLiteral("name"), name);
         entry.insert(QStringLiteral("windowTitle"), QStringLiteral("Logs Panel - ") + name);
         entry.insert(QStringLiteral("panelTitle"), QStringLiteral("Logs Panel - ") + name);
         entry.insert(QStringLiteral("enabled"), log_cfg->enabled);
-        entry.insert(
-            QStringLiteral("topic"),
-            log_cfg->topic.empty() ? QStringLiteral("None") : QString::fromStdString(log_cfg->topic)
-        );
+        entry.insert(QStringLiteral("topic"), log_cfg->topic.empty()
+                                                  ? QStringLiteral("None")
+                                                  : QString::fromStdString(log_cfg->topic));
         entry.insert(QStringLiteral("tagFilter"), cur_tag);
         entry.insert(QStringLiteral("availableTags"), BuildAvailableTagsForConfig(*log_cfg));
         entry.insert(QStringLiteral("rainbowColors"), log_cfg->rainbow_colors);
@@ -2298,11 +2232,8 @@ QObject* AppViewModel::logModelFor(const QString& renderer_id) {
     for (const auto& r : controller_.GetState().renderers) {
         const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get());
         if (log_cfg != nullptr && log_cfg->id == target_id) {
-            model->Sync(
-                controller_.Playback().GetState(),
-                controller_.Playback().GetCurrentSnapshot(),
-                *log_cfg
-            );
+            model->Sync(controller_.Playback().GetState(),
+                        controller_.Playback().GetCurrentSnapshot(), *log_cfg);
             break;
         }
     }
@@ -2340,13 +2271,14 @@ QStringList AppViewModel::LogViewAvailableTags() const {
         if (pb_state.has_data && !log_cfg->topic.empty() &&
             (pb_state.max_viewed_ts_ms > 0 || pb_state.current_ts_ms > 0)) {
             const int64_t upper_ts = std::max(pb_state.current_ts_ms, pb_state.max_viewed_ts_ms);
-            for (const auto& t : controller_.Playback().Store().ListLogTagsUpTo(log_cfg->topic, upper_ts)) {
+            for (const auto& t :
+                 controller_.Playback().Store().ListLogTagsUpTo(log_cfg->topic, upper_ts)) {
                 avail_tags.append(QString::fromStdString(t));
             }
         }
-        const QString cur_tag =
-            log_cfg->tag_filter.empty() ? QStringLiteral("All")
-                                        : QString::fromStdString(log_cfg->tag_filter);
+        const QString cur_tag = log_cfg->tag_filter.empty()
+                                    ? QStringLiteral("All")
+                                    : QString::fromStdString(log_cfg->tag_filter);
         if (cur_tag != QStringLiteral("All") && cur_tag != QStringLiteral("Tagged") &&
             !avail_tags.contains(cur_tag)) {
             avail_tags.append(cur_tag);
@@ -2537,7 +2469,8 @@ QVariantMap AppViewModel::MemoryStatsModel() const {
         QVariantList list;
         for (const auto& t : tracks) {
             QVariantMap row;
-            row.insert(QStringLiteral("dataType"), QString::fromStdString(DataTypeToString(t.data_type)));
+            row.insert(QStringLiteral("dataType"),
+                       QString::fromStdString(DataTypeToString(t.data_type)));
             row.insert(QStringLiteral("topic"), QString::fromStdString(t.topic));
             row.insert(QStringLiteral("recordCount"), static_cast<qlonglong>(t.record_count));
             row.insert(QStringLiteral("bytesText"), FormatByteSize(t.payload_bytes));
@@ -2550,21 +2483,26 @@ QVariantMap AppViewModel::MemoryStatsModel() const {
     root.insert(QStringLiteral("feedMode"), QString::fromStdString(pb.feed_mode));
     root.insert(QStringLiteral("simSpeed"), QString::fromStdString(pb.sim_speed));
     root.insert(QStringLiteral("totalEstimatedText"), FormatByteSize(stats.total_estimated_bytes));
-    root.insert(QStringLiteral("dedupPayloadText"), FormatByteSize(stats.deduplicated_payload_bytes));
+    root.insert(QStringLiteral("dedupPayloadText"),
+                FormatByteSize(stats.deduplicated_payload_bytes));
     root.insert(QStringLiteral("overheadText"), FormatByteSize(stats.total_record_overhead_bytes));
-    root.insert(QStringLiteral("uniquePayloads"), static_cast<qlonglong>(stats.unique_payload_count));
+    root.insert(QStringLiteral("uniquePayloads"),
+                static_cast<qlonglong>(stats.unique_payload_count));
     root.insert(QStringLiteral("totalRefs"), static_cast<qlonglong>(stats.total_payload_refs));
-    root.insert(
-        QStringLiteral("sharedRefs"),
-        static_cast<qlonglong>(std::max<int64_t>(0, stats.total_payload_refs - stats.unique_payload_count))
-    );
+    root.insert(QStringLiteral("sharedRefs"),
+                static_cast<qlonglong>(
+                    std::max<int64_t>(0, stats.total_payload_refs - stats.unique_payload_count)));
 
-    root.insert(QStringLiteral("stagingTotalRecords"), static_cast<qlonglong>(stats.staging_queue.total_records));
-    root.insert(QStringLiteral("stagingBytesText"), FormatByteSize(stats.staging_queue.payload_bytes));
+    root.insert(QStringLiteral("stagingTotalRecords"),
+                static_cast<qlonglong>(stats.staging_queue.total_records));
+    root.insert(QStringLiteral("stagingBytesText"),
+                FormatByteSize(stats.staging_queue.payload_bytes));
     root.insert(QStringLiteral("stagingTracks"), build_track_list(stats.staging_queue.tracks));
 
-    root.insert(QStringLiteral("snapshotTotalRecords"), static_cast<qlonglong>(stats.snapshot_store.total_records));
-    root.insert(QStringLiteral("snapshotBytesText"), FormatByteSize(stats.snapshot_store.payload_bytes));
+    root.insert(QStringLiteral("snapshotTotalRecords"),
+                static_cast<qlonglong>(stats.snapshot_store.total_records));
+    root.insert(QStringLiteral("snapshotBytesText"),
+                FormatByteSize(stats.snapshot_store.payload_bytes));
     root.insert(QStringLiteral("snapshotTracks"), build_track_list(stats.snapshot_store.tracks));
     return root;
 }
@@ -2659,9 +2597,7 @@ void AppViewModel::setTracksWindowOpen(bool open) {
     controller_.ExecuteCommand("ui.set_tracks_window_open", args);
 }
 
-void AppViewModel::setWorkspaceConfigBool(const QString& group,
-                                          const QString& key,
-                                          bool value) {
+void AppViewModel::setWorkspaceConfigBool(const QString& group, const QString& key, bool value) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("group", group.toStdString());
     args.SetField("key", key.toStdString());
@@ -2669,8 +2605,7 @@ void AppViewModel::setWorkspaceConfigBool(const QString& group,
     controller_.ExecuteCommand("workspace.set_config_bool", args);
 }
 
-void AppViewModel::setWorkspaceConfigValue(const QString& group,
-                                           const QString& key,
+void AppViewModel::setWorkspaceConfigValue(const QString& group, const QString& key,
                                            const QVariant& value) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("group", group.toStdString());
@@ -2701,12 +2636,8 @@ void AppViewModel::setCameraViewMode(const QString& mode) {
     controller_.ExecuteCommand("viewport.set_view_mode", args);
 }
 
-void AppViewModel::setCamera(double yaw_deg,
-                             double pitch_deg,
-                             double distance,
-                             double target_x,
-                             double target_y,
-                             double target_z) {
+void AppViewModel::setCamera(double yaw_deg, double pitch_deg, double distance, double target_x,
+                             double target_y, double target_z) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("yaw_deg", yaw_deg);
     args.SetField("pitch_deg", pitch_deg);
@@ -2753,12 +2684,8 @@ void AppViewModel::registerMainWindowTitlebarMenu(QWindow* window) {
         return;
     }
     QPointer<AppViewModel> self_guard(this);
-    QObject::connect(
-        window,
-        &QObject::destroyed,
-        this,
-        &AppViewModel::OnTitlebarMenuWindowDestroyed,
-        Qt::UniqueConnection);
+    QObject::connect(window, &QObject::destroyed, this,
+                     &AppViewModel::OnTitlebarMenuWindowDestroyed, Qt::UniqueConnection);
 
     WindowTitlebarMenuConfig cfg;
     cfg.has_dock = false;
@@ -2779,12 +2706,8 @@ void AppViewModel::registerFloatingWindowTitlebarMenu(QWindow* window, QObject* 
         return;
     }
     QPointer<QObject> target_guard(panel_target);
-    QObject::connect(
-        window,
-        &QObject::destroyed,
-        this,
-        &AppViewModel::OnTitlebarMenuWindowDestroyed,
-        Qt::UniqueConnection);
+    QObject::connect(window, &QObject::destroyed, this,
+                     &AppViewModel::OnTitlebarMenuWindowDestroyed, Qt::UniqueConnection);
 
     WindowTitlebarMenuConfig cfg;
     cfg.has_dock = true;
@@ -3031,8 +2954,8 @@ bool AppViewModel::panelStatusBarVisible(const QString& panel_key) const {
 }
 
 void AppViewModel::setPanelDockMode(const QString& panel_key, const QString& mode) {
-    const QString normalized = (mode == QStringLiteral("float")) ? QStringLiteral("float")
-                                                                 : QStringLiteral("dock");
+    const QString normalized =
+        (mode == QStringLiteral("float")) ? QStringLiteral("float") : QStringLiteral("dock");
     if (panelDockMode(panel_key) == normalized) {
         return;
     }
@@ -3052,8 +2975,7 @@ void AppViewModel::setPanelStatusBarVisible(const QString& panel_key, bool visib
     controller_.ExecuteCommand("ui.set_panel_status_bar_visible", args);
 }
 
-void AppViewModel::setSidebarLayout(const QString& side,
-                                    const QStringList& panels,
+void AppViewModel::setSidebarLayout(const QString& side, const QStringList& panels,
                                     const QVariantMap& weights) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("side", side.toStdString());
@@ -3200,13 +3122,12 @@ void AppViewModel::setRendererSyncPoseTopic(const QString& id, const QString& po
     controller_.ExecuteCommand("renderer.update", args);
 }
 
-void AppViewModel::setRendererSyncPose(const QString& id,
-                                       const QString& pose_type,
+void AppViewModel::setRendererSyncPose(const QString& id, const QString& pose_type,
                                        const QString& pose_topic) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("id", id.toStdString());
-    if (pose_type.isEmpty() || pose_type == QStringLiteral("None") ||
-        pose_topic.isEmpty() || pose_topic == QStringLiteral("None")) {
+    if (pose_type.isEmpty() || pose_type == QStringLiteral("None") || pose_topic.isEmpty() ||
+        pose_topic == QStringLiteral("None")) {
         args.SetField("sync_pose_type", "None");
         args.SetField("sync_pose_topic", "None");
     } else {
@@ -3265,8 +3186,7 @@ void AppViewModel::setRendererAxesStyle(const QString& id, const QString& style)
     controller_.ExecuteCommand("renderer.update", args);
 }
 
-void AppViewModel::setRendererAxisColor(const QString& id,
-                                        const QString& axis,
+void AppViewModel::setRendererAxisColor(const QString& id, const QString& axis,
                                         const QString& color_name) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("id", id.toStdString());
@@ -3280,8 +3200,7 @@ void AppViewModel::setRendererAxisColor(const QString& id,
     controller_.ExecuteCommand("renderer.update", args);
 }
 
-void AppViewModel::setRendererTofColor(const QString& id,
-                                       const QString& sensor,
+void AppViewModel::setRendererTofColor(const QString& id, const QString& sensor,
                                        const QString& color_name) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("id", id.toStdString());
@@ -3689,12 +3608,8 @@ void AppViewModel::setSelectionHighlightStyle(const QString& style) {
     controller_.ExecuteCommand("selection.set_options", args);
 }
 
-void AppViewModel::performBoxSelect(double x0,
-                                    double y0,
-                                    double x1,
-                                    double y1,
-                                    double viewport_width,
-                                    double viewport_height) {
+void AppViewModel::performBoxSelect(double x0, double y0, double x1, double y1,
+                                    double viewport_width, double viewport_height) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("x0", x0);
     args.SetField("y0", y0);
@@ -3763,11 +3678,8 @@ QString AppViewModel::sharedLogDirectoryPath() const {
     return QDir::cleanPath(QDir::currentPath() + QStringLiteral("/COPY_LOG_HERE"));
 }
 
-QVariantMap AppViewModel::browseDirectory(const QString& path,
-                                          bool show_files,
-                                          bool show_hidden,
-                                          const QString& sort_field,
-                                          bool sort_ascending) const {
+QVariantMap AppViewModel::browseDirectory(const QString& path, bool show_files, bool show_hidden,
+                                          const QString& sort_field, bool sort_ascending) const {
     QString resolved = path.trimmed();
     if (resolved.startsWith(QStringLiteral("file://"), Qt::CaseInsensitive)) {
         const QString local = QUrl(resolved).toLocalFile();
@@ -3789,8 +3701,7 @@ QVariantMap AppViewModel::browseDirectory(const QString& path,
     const QFileInfo dir_info(resolved);
     if (!dir_info.exists() || !dir_info.isDir()) {
         result.insert(QStringLiteral("ok"), false);
-        result.insert(QStringLiteral("error"),
-                      QStringLiteral("Directory not found: ") + resolved);
+        result.insert(QStringLiteral("error"), QStringLiteral("Directory not found: ") + resolved);
         result.insert(QStringLiteral("currentPath"), resolved);
         result.insert(QStringLiteral("parentPath"), QString());
         result.insert(QStringLiteral("canGoUp"), false);
@@ -3864,9 +3775,8 @@ QVariantMap AppViewModel::browseDirectory(const QString& path,
             row.type_label = QStringLiteral("Folder");
         } else {
             const QString suffix = info.suffix().trimmed();
-            row.type_label = suffix.isEmpty()
-                                 ? QStringLiteral("File")
-                                 : (suffix.toUpper() + QStringLiteral(" File"));
+            row.type_label = suffix.isEmpty() ? QStringLiteral("File")
+                                              : (suffix.toUpper() + QStringLiteral(" File"));
         }
         const QDateTime modified = info.lastModified();
         row.modified_ms = modified.isValid() ? modified.toMSecsSinceEpoch() : 0;
