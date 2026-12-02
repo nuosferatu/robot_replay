@@ -44,11 +44,8 @@ enum class ThemeMode { Dark, Light };
 // 应用图标表现形式枚举（圆角矩形底板 / 无边界悬浮）
 enum class IconStyle { Rounded, Borderless };
 
-// 界面布局密度枚举（紧凑工业风 / 宽松舒适布局）
-enum class LayoutDensity { Compact, Comfortable };
-
-// 界面缩放比枚举（100% / 125% / 150%）
-enum class UiScale { Scale100, Scale125, Scale150 };
+// 全局等比画布缩放枚举（100% / 125% / 150% / 200%，不影响布局）
+enum class CanvasScale { Scale100, Scale125, Scale150, Scale200 };
 
 // 界面语言枚举（英文 / 简体中文）
 enum class UiLanguage { En, ZhCn };
@@ -268,63 +265,49 @@ inline bool TryParseIconStyle(const std::string& text, IconStyle& out_style) {
     return false;
 }
 
-inline std::string LayoutDensityToString(LayoutDensity density) {
-    switch (density) {
-        case LayoutDensity::Compact:
-            return "compact";
-        case LayoutDensity::Comfortable:
-            return "comfortable";
-    }
-    return "compact";
-}
-
-inline bool TryParseLayoutDensity(const std::string& text, LayoutDensity& out_density) {
-    if (text == "compact") {
-        out_density = LayoutDensity::Compact;
-        return true;
-    }
-    if (text == "comfortable") {
-        out_density = LayoutDensity::Comfortable;
-        return true;
-    }
-    return false;
-}
-
-inline std::string UiScaleToString(UiScale scale) {
+inline std::string CanvasScaleToString(CanvasScale scale) {
     switch (scale) {
-        case UiScale::Scale100:
+        case CanvasScale::Scale100:
             return "100%";
-        case UiScale::Scale125:
+        case CanvasScale::Scale125:
             return "125%";
-        case UiScale::Scale150:
+        case CanvasScale::Scale150:
             return "150%";
+        case CanvasScale::Scale200:
+            return "200%";
     }
     return "100%";
 }
 
-inline double UiScaleToFactor(UiScale scale) {
+inline double CanvasScaleToFactor(CanvasScale scale) {
     switch (scale) {
-        case UiScale::Scale100:
+        case CanvasScale::Scale100:
             return 1.0;
-        case UiScale::Scale125:
+        case CanvasScale::Scale125:
             return 1.25;
-        case UiScale::Scale150:
+        case CanvasScale::Scale150:
             return 1.5;
+        case CanvasScale::Scale200:
+            return 2.0;
     }
     return 1.0;
 }
 
-inline bool TryParseUiScale(const std::string& text, UiScale& out_scale) {
+inline bool TryParseCanvasScale(const std::string& text, CanvasScale& out_scale) {
     if (text == "100%" || text == "100" || text == "1.0" || text == "1") {
-        out_scale = UiScale::Scale100;
+        out_scale = CanvasScale::Scale100;
         return true;
     }
     if (text == "125%" || text == "125" || text == "1.25") {
-        out_scale = UiScale::Scale125;
+        out_scale = CanvasScale::Scale125;
         return true;
     }
     if (text == "150%" || text == "150" || text == "1.5") {
-        out_scale = UiScale::Scale150;
+        out_scale = CanvasScale::Scale150;
+        return true;
+    }
+    if (text == "200%" || text == "200" || text == "2.0" || text == "2") {
+        out_scale = CanvasScale::Scale200;
         return true;
     }
     return false;
@@ -424,8 +407,7 @@ struct AppState {
     // 1. 全局偏好与记忆状态（独立于具体 Workspace，持久化至 config/preferences.json）
     ThemeMode theme = ThemeMode::Dark;
     IconStyle icon_style = IconStyle::Rounded;
-    LayoutDensity layout_density = LayoutDensity::Compact;
-    UiScale ui_scale = UiScale::Scale100;
+    CanvasScale canvas_scale = CanvasScale::Scale100;
     UiLanguage language = UiLanguage::En;
     AsyncLoadMode async_load_mode = AsyncLoadMode::FullSpeed;
     std::string ui_font = "sarasa_ui_sc";
@@ -483,8 +465,7 @@ struct AppState {
         JsonValue root = JsonValue::MakeObject();
         root.SetField("theme", ThemeModeToString(theme));
         root.SetField("icon_style", IconStyleToString(icon_style));
-        root.SetField("layout_density", LayoutDensityToString(layout_density));
-        root.SetField("ui_scale", UiScaleToString(ui_scale));
+        root.SetField("canvas_scale", CanvasScaleToString(canvas_scale));
         root.SetField("language", UiLanguageToString(language));
         root.SetField("async_load_mode", AsyncLoadModeToString(async_load_mode));
         root.SetField("ui_font", ui_font);

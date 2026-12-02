@@ -15,16 +15,16 @@ Window {
     signal closeRequested()
 
     readonly property int contentPadding: Theme.spacingLg
-    // 严格锁定 3:2 宽高比（紧凑 390x260，宽松 450x300，按 uiScale 同步缩放），与中/英文文本换行解耦
-    readonly property int targetWidth: Theme.dp(Theme.isComfortable ? 450 : 390)
+    // 严格锁定 3:2 宽高比（紧凑 390x260，按 canvasScale 同步缩放），与中/英文文本换行解耦
+    readonly property int targetWidth: Theme.dp(390)
     readonly property int targetHeight: targetWidth * 2 / 3
 
-    width: targetWidth
-    height: targetHeight
-    minimumWidth: targetWidth
-    minimumHeight: targetHeight
-    maximumWidth: targetWidth
-    maximumHeight: targetHeight
+    width: Math.round(targetWidth * Theme.canvasScale)
+    height: Math.round(targetHeight * Theme.canvasScale)
+    minimumWidth: Math.round(targetWidth * Theme.canvasScale)
+    minimumHeight: Math.round(targetHeight * Theme.canvasScale)
+    maximumWidth: Math.round(targetWidth * Theme.canvasScale)
+    maximumHeight: Math.round(targetHeight * Theme.canvasScale)
 
     title: I18n.tr("about.title")
     color: Theme.bgSurface
@@ -46,7 +46,10 @@ Window {
 
     Item {
         id: aboutWindowRoot
-        anchors.fill: parent
+        width: aboutWindow.targetWidth
+        height: aboutWindow.targetHeight
+        scale: Theme.canvasScale
+        transformOrigin: Item.TopLeft
 
         Column {
             id: contentColumn
@@ -93,7 +96,6 @@ Window {
                 color: Theme.textSecondary
             }
         }
-    }
 
     // 独立窗口内点击穿透悬浮提示层
     AppTooltipLayer {
@@ -108,5 +110,6 @@ Window {
         active: aboutWindow.visible && aboutWindow.uiDebugActive
         showLabels: aboutWindow.uiDebugShowLabels
         targetRoot: contentColumn
+    }
     }
 }

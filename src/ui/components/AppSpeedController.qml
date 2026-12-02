@@ -89,7 +89,7 @@ Item {
             AppTextField {
                 id: speedValueField
                 anchors.verticalCenter: parent.verticalCenter
-                width: Theme.isComfortable ? 48 : 42
+                width: 42
                 readOnly: true
                 showFrame: false
                 monospace: false
@@ -150,7 +150,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: I18n.tr("speed.playback_prefix") + root.actualSpeedText
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.uiFontPx(Theme.isComfortable ? 13 : 12)
+                    font.pixelSize: Theme.uiFontPx(12)
                     color: Theme.textMuted
                 }
 
@@ -159,7 +159,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: I18n.tr("speed.simulation_prefix") + root.actualSimSpeedText
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.uiFontPx(Theme.isComfortable ? 13 : 12)
+                    font.pixelSize: Theme.uiFontPx(12)
                     color: Theme.textMuted
                 }
             }

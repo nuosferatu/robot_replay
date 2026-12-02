@@ -50,12 +50,25 @@ Item {
         font.weight: root.fontWeight
         color: root.textColor
 
+        onActiveFocusChanged: {
+            if (!activeFocus) {
+                cursorPosition = 0
+            }
+        }
+
+        Component.onCompleted: {
+            if (!activeFocus) {
+                cursorPosition = 0
+            }
+        }
+
         onEditingFinished: {
             if (!root.readOnly) {
                 root.editingCommitted(text)
                 if (input.text !== root.text) {
                     input.text = root.text
                 }
+                cursorPosition = 0
             }
         }
     }
@@ -65,6 +78,9 @@ Item {
         function onTextChanged() {
             if (!input.activeFocus && input.text !== root.text) {
                 input.text = root.text
+            }
+            if (!input.activeFocus) {
+                input.cursorPosition = 0
             }
         }
     }

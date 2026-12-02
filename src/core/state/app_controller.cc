@@ -60,8 +60,7 @@ void AppController::InitializeFromConfigStore() {
     state_.theme = prefs.theme;
     state_.viewport.theme = prefs.theme;
     state_.icon_style = prefs.icon_style;
-    state_.layout_density = prefs.layout_density;
-    state_.ui_scale = prefs.ui_scale;
+    state_.canvas_scale = prefs.canvas_scale;
     state_.language = prefs.language;
     state_.async_load_mode = prefs.async_load_mode;
     state_.ui_font = prefs.ui_font;
@@ -237,8 +236,7 @@ AppPreferences AppController::CapturePreferences() const {
     AppPreferences prefs;
     prefs.theme = state_.theme;
     prefs.icon_style = state_.icon_style;
-    prefs.layout_density = state_.layout_density;
-    prefs.ui_scale = state_.ui_scale;
+    prefs.canvas_scale = state_.canvas_scale;
     prefs.language = state_.language;
     prefs.async_load_mode = state_.async_load_mode;
     prefs.ui_font = state_.ui_font;
@@ -335,8 +333,7 @@ CommandResult AppController::ExecuteCommand(const std::string& name, const JsonV
     if (result.ok) {
         // 全局偏好记忆项实时落盘至 preferences.json
         if (name == "ui.set_theme" || name == "ui.set_icon_style" ||
-            name == "ui.set_layout_density" ||
-            name == "ui.set_ui_scale" ||
+            name == "ui.set_canvas_scale" ||
             name == "ui.set_language" ||
             name == "ui.set_async_load_mode" ||
             name == "ui.set_ui_font" ||
@@ -740,38 +737,12 @@ void AppController::RegisterBuiltinCommands() {
         }
     );
 
-    // 切换全局界面布局密度（compact 紧凑工业风 / comfortable 宽松舒适布局）
+    // 切换全局等比画布缩放（100% / 125% / 150% / 200%）
     commands_.RegisterCommand(
         CommandDescriptor{
-            "ui.set_layout_density",
-            "Switch UI layout density between 'compact' and 'comfortable'.",
-            {{"density", "string", "Target layout density: 'compact' or 'comfortable'.", true}}
-        },
-        [this](const JsonValue& args) -> CommandResult {
-            const JsonValue* field = args.FindField("density");
-            if (field == nullptr || !field->AsString().has_value()) {
-                return CommandResult::Failure("Missing string parameter: density");
-            }
-
-            LayoutDensity parsed = LayoutDensity::Compact;
-            if (!TryParseLayoutDensity(*field->AsString(), parsed)) {
-                return CommandResult::Failure("Invalid layout density: " + *field->AsString());
-            }
-
-            state_.layout_density = parsed;
-
-            JsonValue payload = JsonValue::MakeObject();
-            payload.SetField("layout_density", LayoutDensityToString(parsed));
-            return CommandResult::Success(std::move(payload));
-        }
-    );
-
-    // 切换全局界面缩放比（100% / 125% / 150%）
-    commands_.RegisterCommand(
-        CommandDescriptor{
-            "ui.set_ui_scale",
-            "Switch UI scale factor between '100%', '125%', and '150%'.",
-            {{"scale", "string", "Target UI scale: '100%', '125%', or '150%'.", true}}
+            "ui.set_canvas_scale",
+            "Switch proportional canvas scale between '100%', '125%', '150%', and '200%'.",
+            {{"scale", "string", "Target canvas scale: '100%', '125%', '150%', or '200%'.", true}}
         },
         [this](const JsonValue& args) -> CommandResult {
             const JsonValue* field = args.FindField("scale");
@@ -779,16 +750,16 @@ void AppController::RegisterBuiltinCommands() {
                 return CommandResult::Failure("Missing string parameter: scale");
             }
 
-            UiScale parsed = UiScale::Scale100;
-            if (!TryParseUiScale(*field->AsString(), parsed)) {
-                return CommandResult::Failure("Invalid ui scale: " + *field->AsString());
+            CanvasScale parsed = CanvasScale::Scale100;
+            if (!TryParseCanvasScale(*field->AsString(), parsed)) {
+                return CommandResult::Failure("Invalid canvas scale: " + *field->AsString());
             }
 
-            state_.ui_scale = parsed;
+            state_.canvas_scale = parsed;
 
             JsonValue payload = JsonValue::MakeObject();
-            payload.SetField("ui_scale", UiScaleToString(parsed));
-            payload.SetField("factor", UiScaleToFactor(parsed));
+            payload.SetField("canvas_scale", CanvasScaleToString(parsed));
+            payload.SetField("factor", CanvasScaleToFactor(parsed));
             return CommandResult::Success(std::move(payload));
         }
     );

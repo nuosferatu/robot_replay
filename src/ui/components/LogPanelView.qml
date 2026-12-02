@@ -15,6 +15,9 @@ Item {
     property bool uiDebugShowLabels: true
     property int defaultDetachedWidth: 420
     property var popupController: null
+    property bool reorderable: false
+    property bool canMoveUp: false
+    property bool canMoveDown: false
 
     property alias detached: panel.detached
     readonly property bool isDockedVisible: panel.isDockedVisible
@@ -30,6 +33,8 @@ Item {
     signal closeRequested()
     signal detachRequested()
     signal docked()
+    signal moveUpRequested()
+    signal moveDownRequested()
 
     readonly property var enabledLogViews: {
         const src = AppViewModel.logViewsModel || []
@@ -307,6 +312,9 @@ Item {
         uiDebugActive: root.uiDebugActive
         uiDebugShowLabels: root.uiDebugShowLabels
         statusBarDefaultHint: I18n.tr("logs.default_hint")
+        reorderable: root.reorderable
+        canMoveUp: root.canMoveUp
+        canMoveDown: root.canMoveDown
         onDetachRequested: {
             if (root.popupController) {
                 root.popupController.closePopup()
@@ -320,6 +328,8 @@ Item {
         }
         onDocked: root.docked()
         onCloseRequested: root.closeRequested()
+        onMoveUpRequested: root.moveUpRequested()
+        onMoveDownRequested: root.moveDownRequested()
 
         // 标题栏下方第一行：仅放置用于切换已勾选 LogView 渲染器的下拉列表
         Item {
@@ -393,12 +403,12 @@ Item {
             anchors.topMargin: Theme.spacingXs
             anchors.leftMargin: Theme.spacingXs
             anchors.rightMargin: Theme.spacingXs
-            spacing: Theme.isComfortable ? Theme.spacingSm : 4
+            spacing: 4
 
             AppDropdown {
                 id: logTagFilterDrop
                 objectName: "logTagFilterDropdown"
-                implicitWidth: Theme.isComfortable ? 92 : 74
+                implicitWidth: 74
                 currentValue: root.tagFilter
                 displayTextOverride: I18n.logTagFilterLabel(root.tagFilter)
                 tooltipText: TooltipBus.text("logs.tag_filter_dropdown")

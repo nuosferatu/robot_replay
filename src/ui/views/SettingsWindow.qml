@@ -19,23 +19,17 @@ Window {
     readonly property int themeOptionWidth: Theme.settingsOptionWidth
     readonly property int iconOptionWidth: Theme.settingsOptionWidth
     readonly property int defaultControlColWidth: settingsWindow.themeOptionWidth * 2 + Theme.radioItemSpacing + Theme.radioFramePadding * 2
-    property real customLabelRatio: -1
     readonly property int minLabelColWidth: Theme.dp(72)
     readonly property int minControlColWidth: Theme.dp(150)
     readonly property int maxLabelColWidth: Math.max(minLabelColWidth, rowWidth - minControlColWidth)
     readonly property int labelColWidth: Math.max(
         minLabelColWidth,
-        Math.min(
-            maxLabelColWidth,
-            customLabelRatio >= 0
-                ? Math.round(rowWidth * customLabelRatio)
-                : (rowWidth - defaultControlColWidth)
-        )
+        Math.min(maxLabelColWidth, rowWidth - defaultControlColWidth)
     )
     readonly property int controlColWidth: Math.max(minControlColWidth, rowWidth - labelColWidth)
     readonly property int fontSizeDropdownWidth: Math.min(
-        Theme.dp(Theme.isComfortable ? 72 : 58),
-        Math.max(Theme.dp(48), Math.floor(controlColWidth * 0.34))
+        Theme.dp(88),
+        Math.max(Theme.dp(76), Math.floor(controlColWidth * 0.32))
     )
     readonly property int fontDropdownWidth: Math.max(
         Theme.dp(80),
@@ -98,12 +92,12 @@ Window {
         }
     }
 
-    width: targetWidth
-    height: targetHeight
-    minimumWidth: targetWidth
-    minimumHeight: targetHeight
-    maximumWidth: targetWidth
-    maximumHeight: targetHeight
+    width: Math.round(targetWidth * Theme.canvasScale)
+    height: Math.round(targetHeight * Theme.canvasScale)
+    minimumWidth: Math.round(targetWidth * Theme.canvasScale)
+    minimumHeight: Math.round(targetHeight * Theme.canvasScale)
+    maximumWidth: Math.round(targetWidth * Theme.canvasScale)
+    maximumHeight: Math.round(targetHeight * Theme.canvasScale)
 
     title: I18n.tr("pref.title")
     color: Theme.bgSurface
@@ -129,7 +123,10 @@ Window {
 
     Item {
         id: settingsWindowRoot
-        anchors.fill: parent
+        width: settingsWindow.targetWidth
+        height: settingsWindow.targetHeight
+        scale: Theme.canvasScale
+        transformOrigin: Item.TopLeft
 
         // 点击窗口空白处收起已展开的字体下拉列表
         MouseArea {
@@ -238,14 +235,14 @@ Window {
             }
         }
 
-        // 设置项 3：界面布局密度（Compact 紧凑 / Comfortable 宽松）
+        // 设置项 3：全局等比画布缩放（100% / 125% / 150% / 200%，严格等比不改布局）
         Item {
-            objectName: "settingsRowLayoutDensity"
+            objectName: "settingsRowCanvasScale"
             width: parent.width
             height: settingsWindow.rowHeight
 
             AppTooltipArea {
-                statusHint: TooltipBus.text("preferences.layout_density_label")
+                statusHint: TooltipBus.text("preferences.canvas_scale_label")
             }
 
             Text {
@@ -253,7 +250,7 @@ Window {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.max(0, settingsWindow.labelColWidth - Theme.spacingSm)
                 elide: Text.ElideRight
-                text: I18n.tr("pref.layout_density")
+                text: I18n.tr("pref.canvas_scale")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
                 color: Theme.textPrimary
@@ -264,73 +261,34 @@ Window {
                 anchors.verticalCenter: parent.verticalCenter
                 width: settingsWindow.controlColWidth
                 equalWidth: true
-                currentValue: AppViewModel.layoutDensity
-                options: [
-                    {
-                        value: "compact",
-                        label: I18n.tr("pref.layout_compact"),
-                        objectName: "prefLayoutDensityCompact",
-                        statusHint: TooltipBus.text("preferences.layout_density_compact")
-                    },
-                    {
-                        value: "comfortable",
-                        label: I18n.tr("pref.layout_comfortable"),
-                        objectName: "prefLayoutDensityComfortable",
-                        statusHint: TooltipBus.text("preferences.layout_density_comfortable")
-                    }
-                ]
-                onSelected: function(val) { AppViewModel.setLayoutDensity(val) }
-            }
-        }
-
-        // 设置项 3.5：界面缩放比（100% / 125% / 150%）
-        Item {
-            objectName: "settingsRowUiScale"
-            width: parent.width
-            height: settingsWindow.rowHeight
-
-            AppTooltipArea {
-                statusHint: TooltipBus.text("preferences.ui_scale_label")
-            }
-
-            Text {
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-                width: Math.max(0, settingsWindow.labelColWidth - Theme.spacingSm)
-                elide: Text.ElideRight
-                text: I18n.tr("pref.ui_scale")
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSizeSm
-                color: Theme.textPrimary
-            }
-
-            AppRadioGroup {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                width: settingsWindow.controlColWidth
-                equalWidth: true
-                currentValue: AppViewModel.uiScale
+                currentValue: AppViewModel.canvasScale
                 options: [
                     {
                         value: "100%",
                         label: "100%",
-                        objectName: "prefUiScale100",
-                        statusHint: TooltipBus.text("preferences.ui_scale_100")
+                        objectName: "prefCanvasScale100",
+                        statusHint: TooltipBus.text("preferences.canvas_scale_100")
                     },
                     {
                         value: "125%",
                         label: "125%",
-                        objectName: "prefUiScale125",
-                        statusHint: TooltipBus.text("preferences.ui_scale_125")
+                        objectName: "prefCanvasScale125",
+                        statusHint: TooltipBus.text("preferences.canvas_scale_125")
                     },
                     {
                         value: "150%",
                         label: "150%",
-                        objectName: "prefUiScale150",
-                        statusHint: TooltipBus.text("preferences.ui_scale_150")
+                        objectName: "prefCanvasScale150",
+                        statusHint: TooltipBus.text("preferences.canvas_scale_150")
+                    },
+                    {
+                        value: "200%",
+                        label: "200%",
+                        objectName: "prefCanvasScale200",
+                        statusHint: TooltipBus.text("preferences.canvas_scale_200")
                     }
                 ]
-                onSelected: function(val) { AppViewModel.setUiScale(val) }
+                onSelected: function(val) { AppViewModel.setCanvasScale(val) }
             }
         }
 
@@ -523,7 +481,7 @@ Window {
                 anchors.verticalCenter: parent.verticalCenter
                 width: settingsWindow.fontSizeDropdownWidth
                 openUpward: true
-                maxPopupHeight: Theme.dp(Theme.isComfortable ? 240 : 196)
+                maxPopupHeight: Theme.dp(196)
                 options: settingsWindow.fontSizeOptions
                 currentValue: String(AppViewModel.uiFontSize)
                 statusHint: TooltipBus.text("preferences.ui_font_size")
@@ -602,7 +560,7 @@ Window {
                 anchors.verticalCenter: parent.verticalCenter
                 width: settingsWindow.fontSizeDropdownWidth
                 openUpward: true
-                maxPopupHeight: Theme.dp(Theme.isComfortable ? 240 : 196)
+                maxPopupHeight: Theme.dp(196)
                 options: settingsWindow.fontSizeOptions
                 currentValue: String(AppViewModel.monoFontSize)
                 statusHint: TooltipBus.text("preferences.mono_font_size")
@@ -626,63 +584,6 @@ Window {
         }
     }
 
-    // 贯穿整个设置区域的可调整隐藏分割线（平时透明，悬停/拖拽显示 3px 蓝色高亮 + 6px 热区）
-    Item {
-        id: settingsLabelDivider
-        objectName: "settingsLabelDivider"
-        x: contentColumn.x + settingsWindow.labelColWidth - Math.max(3, Math.floor(Theme.spacingSm / 2))
-        anchors.top: parent.top
-        anchors.bottom: settingsStatusBar.top
-        width: 1
-        z: 5
-
-        Rectangle {
-            objectName: "settingsLabelDividerHighlight"
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: (settingsLabelDividerMouse.containsMouse || settingsLabelDividerMouse.pressed) ? 3 : 1
-            color: (settingsLabelDividerMouse.containsMouse || settingsLabelDividerMouse.pressed)
-                       ? Theme.borderAccent
-                       : "transparent"
-        }
-
-        MouseArea {
-            id: settingsLabelDividerMouse
-            objectName: "settingsLabelDividerMouse"
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            anchors.horizontalCenter: parent.horizontalCenter
-            width: 6
-            acceptedButtons: Qt.LeftButton
-            hoverEnabled: true
-            preventStealing: true
-            cursorShape: Qt.SplitHCursor
-
-            property real pressLocalX: 0
-            property int startLabelWidth: 0
-
-            onPressed: function(mouse) {
-                settingsWindow.closeAllDropdowns()
-                TooltipBus.hideAll()
-                pressLocalX = mapToItem(contentColumn, mouse.x, 0).x
-                startLabelWidth = settingsWindow.labelColWidth
-            }
-
-            onPositionChanged: function(mouse) {
-                if (!pressed) {
-                    return
-                }
-                const curX = mapToItem(contentColumn, mouse.x, 0).x
-                const nextWidth = Math.max(
-                    settingsWindow.minLabelColWidth,
-                    Math.min(settingsWindow.maxLabelColWidth, Math.round(startLabelWidth + (curX - pressLocalX)))
-                )
-                settingsWindow.customLabelRatio = nextWidth / Math.max(1, settingsWindow.rowWidth)
-            }
-        }
-    }
-
     // 底部 4 行实时详细说明状态栏（0ms 响应鼠标悬浮）
     Rectangle {
         id: settingsStatusBar
@@ -691,15 +592,7 @@ Window {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: settingsWindow.statusBarHeight
-        color: Theme.bgHeader
-
-        Rectangle {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 1
-            color: Theme.borderSubtle
-        }
+        color: Theme.bgBase
 
         readonly property string liveHint: TooltipBus.statusHintFor(settingsWindow.contentItem)
 
@@ -725,8 +618,6 @@ Window {
                        : Theme.textMuted
         }
     }
-    }
-
     // 独立窗口内点击穿透悬浮提示层
     AppTooltipLayer {
         anchors.fill: parent
@@ -740,5 +631,6 @@ Window {
         active: settingsWindow.visible && settingsWindow.uiDebugActive
         showLabels: settingsWindow.uiDebugShowLabels
         targetRoot: contentColumn
+    }
     }
 }

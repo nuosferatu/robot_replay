@@ -107,8 +107,8 @@ Item {
             anchors.left: triggerBadgePill.visible ? triggerBadgePill.right : parent.left
             anchors.leftMargin: triggerBadgePill.visible ? Theme.spacingXs : Theme.spacingSm
             anchors.verticalCenter: parent.verticalCenter
-            width: visible ? ((root.currentSwatchGradient && root.currentSwatchGradient.length >= 2) ? (Theme.isComfortable ? 28 : 24) : (Theme.isComfortable ? 16 : 13)) : 0
-            height: Theme.isComfortable ? 16 : 13
+            width: visible ? ((root.currentSwatchGradient && root.currentSwatchGradient.length >= 2) ? 24 : 13) : 0
+            height: 13
             radius: 2
             color: root.currentSwatchColor.length > 0 ? root.currentSwatchColor : "transparent"
             border.width: 1

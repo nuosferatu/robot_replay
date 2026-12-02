@@ -182,8 +182,8 @@ Rectangle {
                         anchors.left: badgePill.visible ? badgePill.right : checkSlot.right
                         anchors.leftMargin: Theme.spacingXs
                         anchors.verticalCenter: parent.verticalCenter
-                        width: visible ? (itemRow.itemSwatchGradient.length >= 2 ? (Theme.isComfortable ? 28 : 24) : (Theme.isComfortable ? 16 : 13)) : 0
-                        height: Theme.isComfortable ? 16 : 13
+                        width: visible ? (itemRow.itemSwatchGradient.length >= 2 ? 24 : 13) : 0
+                        height: 13
                         radius: 2
                         color: itemRow.itemSwatchColor.length > 0 ? itemRow.itemSwatchColor : "transparent"
                         border.width: 1

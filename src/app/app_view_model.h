@@ -44,9 +44,8 @@ class AppViewModel : public QObject {
     Q_PROPERTY(QString themeMode READ ThemeModeString NOTIFY stateChanged)
     Q_PROPERTY(bool isLightTheme READ IsLightTheme NOTIFY stateChanged)
     Q_PROPERTY(QString iconStyle READ IconStyleString NOTIFY stateChanged)
-    Q_PROPERTY(QString layoutDensity READ LayoutDensityString NOTIFY stateChanged)
-    Q_PROPERTY(QString uiScale READ UiScaleString NOTIFY stateChanged)
-    Q_PROPERTY(double uiScaleFactor READ UiScaleFactor NOTIFY stateChanged)
+    Q_PROPERTY(QString canvasScale READ CanvasScaleString NOTIFY stateChanged)
+    Q_PROPERTY(double canvasScaleFactor READ CanvasScaleFactor NOTIFY stateChanged)
     Q_PROPERTY(QString language READ LanguageString NOTIFY stateChanged)
     Q_PROPERTY(QString asyncLoadMode READ AsyncLoadModeString NOTIFY stateChanged)
     Q_PROPERTY(QString uiFont READ UiFontId NOTIFY stateChanged)
@@ -180,9 +179,8 @@ public:
     QString ThemeModeString() const;
     bool IsLightTheme() const;
     QString IconStyleString() const;
-    QString LayoutDensityString() const;
-    QString UiScaleString() const;
-    double UiScaleFactor() const;
+    QString CanvasScaleString() const;
+    double CanvasScaleFactor() const;
     QString LanguageString() const;
     QString AsyncLoadModeString() const;
     QString UiFontId() const;
@@ -320,8 +318,7 @@ public:
     // 原有基础 UI 与视口命令入口
     Q_INVOKABLE void setTheme(const QString& theme);
     Q_INVOKABLE void setIconStyle(const QString& style);
-    Q_INVOKABLE void setLayoutDensity(const QString& density);
-    Q_INVOKABLE void setUiScale(const QString& scale);
+    Q_INVOKABLE void setCanvasScale(const QString& scale);
     Q_INVOKABLE void setLanguage(const QString& language);
     Q_INVOKABLE void setAsyncLoadMode(const QString& mode);
     Q_INVOKABLE void setUiFont(const QString& font_id);

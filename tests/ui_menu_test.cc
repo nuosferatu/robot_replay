@@ -84,6 +84,7 @@ bool ClickQmlItem(QQuickWindow* window, QQuickItem* item) {
     const QPoint pt = item->mapToScene(
         QPointF(item->width() * 0.5, item->height() * 0.5)).toPoint();
     QTest::mouseMove(window, pt);
+    QTest::qWait(15);
     QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, pt);
     QTest::qWait(35);
     return true;
@@ -497,12 +498,233 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
+    auto* left_float_btn = FindItemByObjectName(left_header, QStringLiteral("titleBarFloatButton"));
     auto* left_close_btn = FindItemByObjectName(left_header, QStringLiteral("titleBarCloseButton"));
+    auto* left_move_up_btn = FindItemByObjectName(left_header, QStringLiteral("titleBarMoveUpButton"));
+    auto* left_move_down_btn = FindItemByObjectName(left_header, QStringLiteral("titleBarMoveDownButton"));
+    auto* left_title_text = FindItemByObjectName(left_header, QStringLiteral("panelHeaderTitleText"));
+
+    auto* debug_float_btn = FindItemByObjectName(debug_header, QStringLiteral("titleBarFloatButton"));
     auto* debug_close_btn = FindItemByObjectName(debug_header, QStringLiteral("titleBarCloseButton"));
-    if (left_close_btn == nullptr || !left_close_btn->isVisible() ||
-        debug_close_btn == nullptr || !debug_close_btn->isVisible()) {
-        std::cerr << "[FAIL] Docked Displays/Debug headers must expose visible titleBarCloseButton\n";
+    auto* debug_move_up_btn = FindItemByObjectName(debug_header, QStringLiteral("titleBarMoveUpButton"));
+    auto* debug_move_down_btn = FindItemByObjectName(debug_header, QStringLiteral("titleBarMoveDownButton"));
+    auto* debug_title_text = FindItemByObjectName(debug_header, QStringLiteral("panelHeaderTitleText"));
+
+    if (left_float_btn == nullptr || left_close_btn == nullptr ||
+        left_move_up_btn == nullptr || left_move_down_btn == nullptr || left_title_text == nullptr ||
+        debug_float_btn == nullptr || debug_close_btn == nullptr ||
+        debug_move_up_btn == nullptr || debug_move_down_btn == nullptr || debug_title_text == nullptr) {
+        std::cerr << "[FAIL] Missing expected header bar buttons or title text on Displays/Debug panels\n";
         return 1;
+    }
+
+    // 鼠标未悬浮标题行时，四个按钮均应隐藏；标题始终保持水平居中且位置不受按钮显隐影响
+    QTest::mouseMove(window, QPoint(window->width() / 2, window->height() / 2));
+    QTest::qWait(40);
+    if (left_float_btn->isVisible() || left_move_up_btn->isVisible() ||
+        left_move_down_btn->isVisible() || left_close_btn->isVisible() ||
+        debug_float_btn->isVisible() || debug_move_up_btn->isVisible() ||
+        debug_move_down_btn->isVisible() || debug_close_btn->isVisible()) {
+        std::cerr << "[FAIL] Panel title bar buttons must be hidden when not hovering the header bar\n";
+        return 1;
+    }
+    const qreal left_title_cx_unhovered =
+        left_title_text->mapToItem(left_header, QPointF(left_title_text->width() * 0.5, 0)).x();
+    const qreal debug_title_cx_unhovered =
+        debug_title_text->mapToItem(debug_header, QPointF(debug_title_text->width() * 0.5, 0)).x();
+    if (std::abs(left_title_cx_unhovered - left_header->width() * 0.5) > 1.5 ||
+        std::abs(debug_title_cx_unhovered - debug_header->width() * 0.5) > 1.5) {
+        std::cerr << "[FAIL] Panel title must be horizontally centered in headerBar when buttons are hidden\n";
+        return 1;
+    }
+
+    // 鼠标悬浮到 Displays 标题行时，四个按钮全部显示且标题位置保持不变
+    QTest::mouseMove(window, left_header->mapToScene(QPointF(left_header->width() * 0.5, left_header->height() * 0.5)).toPoint());
+    QTest::qWait(40);
+    if (!left_float_btn->isVisible() || !left_move_up_btn->isVisible() ||
+        !left_move_down_btn->isVisible() || !left_close_btn->isVisible()) {
+        std::cerr << "[FAIL] All 4 Displays header buttons must become visible when hovering headerBar\n";
+        return 1;
+    }
+    const qreal left_title_cx_hovered =
+        left_title_text->mapToItem(left_header, QPointF(left_title_text->width() * 0.5, 0)).x();
+    if (std::abs(left_title_cx_hovered - left_title_cx_unhovered) > 0.5) {
+        std::cerr << "[FAIL] Displays panel title center shifted when header buttons appeared\n";
+        return 1;
+    }
+    if (left_move_up_btn->mapToScene(QPointF(0, 0)).x() >= left_move_down_btn->mapToScene(QPointF(0, 0)).x() ||
+        left_move_down_btn->mapToScene(QPointF(0, 0)).x() >= left_close_btn->mapToScene(QPointF(0, 0)).x()) {
+        std::cerr << "[FAIL] Displays titleBarMoveUpButton and titleBarMoveDownButton must be to the left of titleBarCloseButton\n";
+        return 1;
+    }
+
+    // 鼠标悬浮到 Debug 标题行时，四个按钮全部显示且标题位置保持不变
+    QTest::mouseMove(window, debug_header->mapToScene(QPointF(debug_header->width() * 0.5, debug_header->height() * 0.5)).toPoint());
+    QTest::qWait(40);
+    if (!debug_float_btn->isVisible() || !debug_move_up_btn->isVisible() ||
+        !debug_move_down_btn->isVisible() || !debug_close_btn->isVisible()) {
+        std::cerr << "[FAIL] All 4 Debug header buttons must become visible when hovering headerBar\n";
+        return 1;
+    }
+    const qreal debug_title_cx_hovered =
+        debug_title_text->mapToItem(debug_header, QPointF(debug_title_text->width() * 0.5, 0)).x();
+    if (std::abs(debug_title_cx_hovered - debug_title_cx_unhovered) > 0.5) {
+        std::cerr << "[FAIL] Debug panel title center shifted when header buttons appeared\n";
+        return 1;
+    }
+    if (debug_move_up_btn->mapToScene(QPointF(0, 0)).x() >= debug_move_down_btn->mapToScene(QPointF(0, 0)).x() ||
+        debug_move_down_btn->mapToScene(QPointF(0, 0)).x() >= debug_close_btn->mapToScene(QPointF(0, 0)).x()) {
+        std::cerr << "[FAIL] Debug titleBarMoveUpButton and titleBarMoveDownButton must be to the left of titleBarCloseButton\n";
+        return 1;
+    }
+
+    // 验证所有可停靠面板（Selection、Details、Images、Logs）悬浮标题行时均暴露上/下按钮且位于关闭按钮左侧，并可直接点击上下调整边栏顺序
+    {
+        view_model.setSelectionPanelVisible(true);
+        view_model.setDetailsPanelVisible(true);
+        view_model.setImagesPanelVisible(true);
+        view_model.setLogPanelVisible(true);
+        QTest::qWait(80);
+
+        for (const QString& panel_obj : {
+                 QStringLiteral("selectionPanel"),
+                 QStringLiteral("detailsPanel"),
+                 QStringLiteral("imagesPanel"),
+                 QStringLiteral("logPanel")
+             }) {
+            auto* p_item = FindItemByObjectName(window->contentItem(), panel_obj);
+            auto* p_header = p_item != nullptr ? FindItemByObjectName(p_item, QStringLiteral("panelHeaderBar")) : nullptr;
+            auto* p_up = p_header != nullptr ? FindItemByObjectName(p_header, QStringLiteral("titleBarMoveUpButton")) : nullptr;
+            auto* p_down = p_header != nullptr ? FindItemByObjectName(p_header, QStringLiteral("titleBarMoveDownButton")) : nullptr;
+            auto* p_close = p_header != nullptr ? FindItemByObjectName(p_header, QStringLiteral("titleBarCloseButton")) : nullptr;
+            if (p_item == nullptr || !p_item->isVisible() || p_header == nullptr ||
+                p_up == nullptr || p_down == nullptr || p_close == nullptr) {
+                std::cerr << "[FAIL] Docked panel " << panel_obj.toStdString() << " missing header buttons\n";
+                return 1;
+            }
+            QTest::mouseMove(window, p_header->mapToScene(QPointF(p_header->width() * 0.5, p_header->height() * 0.5)).toPoint());
+            QTest::qWait(30);
+            if (!p_up->isVisible() || !p_down->isVisible() || !p_close->isVisible() ||
+                p_up->mapToScene(QPointF(0, 0)).x() >= p_down->mapToScene(QPointF(0, 0)).x() ||
+                p_down->mapToScene(QPointF(0, 0)).x() >= p_close->mapToScene(QPointF(0, 0)).x()) {
+                std::cerr << "[FAIL] Docked panel " << panel_obj.toStdString()
+                          << " must expose visible up/down buttons to the left of titleBarCloseButton on hover\n";
+                return 1;
+            }
+        }
+
+        // 点击 Displays Panel 的下移按钮，验证其与 Selection Panel 在左侧边栏中互换顺序
+        auto* sel_panel = FindItemByObjectName(window->contentItem(), QStringLiteral("selectionPanel"));
+        if (sel_panel == nullptr ||
+            left_panel->mapToScene(QPointF(0, 0)).y() >= sel_panel->mapToScene(QPointF(0, 0)).y()) {
+            std::cerr << "[FAIL] Expected Displays Panel above Selection Panel initially\n";
+            return 1;
+        }
+        QTest::mouseMove(window, left_header->mapToScene(QPointF(left_header->width() * 0.5, left_header->height() * 0.5)).toPoint());
+        QTest::qWait(30);
+        if (!ClickQmlItem(window, left_move_down_btn)) {
+            std::cerr << "[FAIL] Clicking titleBarMoveDownButton on Displays Panel failed\n";
+            return 1;
+        }
+        QTest::qWait(60);
+        if (left_panel->mapToScene(QPointF(0, 0)).y() <= sel_panel->mapToScene(QPointF(0, 0)).y()) {
+            std::cerr << "[FAIL] Displays Panel must move below Selection Panel after clicking Down button\n";
+            return 1;
+        }
+        const QStringList left_order = view_model.LeftSidebarPanels();
+        if (left_order.indexOf(QStringLiteral("selection")) < 0 ||
+            left_order.indexOf(QStringLiteral("displays")) < 0 ||
+            left_order.indexOf(QStringLiteral("selection")) > left_order.indexOf(QStringLiteral("displays"))) {
+            std::cerr << "[FAIL] LeftSidebarPanels must persist reordered selection -> displays order\n";
+            return 1;
+        }
+
+        // 再点击 Displays Panel 的上移按钮，恢复原顺序
+        QTest::mouseMove(window, left_header->mapToScene(QPointF(left_header->width() * 0.5, left_header->height() * 0.5)).toPoint());
+        QTest::qWait(30);
+        if (!ClickQmlItem(window, left_move_up_btn)) {
+            std::cerr << "[FAIL] Clicking titleBarMoveUpButton on Displays Panel failed\n";
+            return 1;
+        }
+        QTest::qWait(60);
+        if (left_panel->mapToScene(QPointF(0, 0)).y() >= sel_panel->mapToScene(QPointF(0, 0)).y()) {
+            std::cerr << "[FAIL] Displays Panel must move back above Selection Panel after clicking Up button\n";
+            return 1;
+        }
+
+        // 右侧边栏：点击 Details Panel 的下移按钮，验证其与 Images Panel 互换顺序后再点击上移恢复
+        auto* details_panel = FindItemByObjectName(window->contentItem(), QStringLiteral("detailsPanel"));
+        auto* images_panel = FindItemByObjectName(window->contentItem(), QStringLiteral("imagesPanel"));
+        auto* details_header = details_panel != nullptr
+            ? FindItemByObjectName(details_panel, QStringLiteral("panelHeaderBar"))
+            : nullptr;
+        auto* details_up_btn = details_panel != nullptr
+            ? FindItemByObjectName(details_panel, QStringLiteral("titleBarMoveUpButton"))
+            : nullptr;
+        auto* details_down_btn = details_panel != nullptr
+            ? FindItemByObjectName(details_panel, QStringLiteral("titleBarMoveDownButton"))
+            : nullptr;
+        if (details_panel == nullptr || details_header == nullptr || images_panel == nullptr ||
+            details_up_btn == nullptr || details_down_btn == nullptr ||
+            details_panel->mapToScene(QPointF(0, 0)).y() >= images_panel->mapToScene(QPointF(0, 0)).y()) {
+            std::cerr << "[FAIL] Expected Details Panel above Images Panel initially\n";
+            return 1;
+        }
+        QTest::mouseMove(window, details_header->mapToScene(QPointF(details_header->width() * 0.5, details_header->height() * 0.5)).toPoint());
+        QTest::qWait(30);
+        if (!ClickQmlItem(window, details_down_btn)) {
+            std::cerr << "[FAIL] Clicking titleBarMoveDownButton on Details Panel failed\n";
+            return 1;
+        }
+        QTest::qWait(60);
+        if (details_panel->mapToScene(QPointF(0, 0)).y() <= images_panel->mapToScene(QPointF(0, 0)).y()) {
+            std::cerr << "[FAIL] Details Panel must move below Images Panel after clicking Down button\n";
+            return 1;
+        }
+        QTest::mouseMove(window, details_header->mapToScene(QPointF(details_header->width() * 0.5, details_header->height() * 0.5)).toPoint());
+        QTest::qWait(30);
+        if (!ClickQmlItem(window, details_up_btn)) {
+            std::cerr << "[FAIL] Clicking titleBarMoveUpButton on Details Panel failed\n";
+            return 1;
+        }
+        QTest::qWait(60);
+        if (details_panel->mapToScene(QPointF(0, 0)).y() >= images_panel->mapToScene(QPointF(0, 0)).y()) {
+            std::cerr << "[FAIL] Details Panel must move back above Images Panel after clicking Up button\n";
+            return 1;
+        }
+
+        // 验证停靠态面板为圆角矩形卡片，且相邻面板之间的分割线常态隐藏、悬浮时高亮显示
+        auto* left_dock_hl = FindItemByObjectName(window->contentItem(), QStringLiteral("leftDockSplitterHighlight"));
+        auto* left_dock_mouse = FindItemByObjectName(window->contentItem(), QStringLiteral("leftDockSplitterMouse"));
+        if (left_panel->property("radius").toDouble() <= 0.0 ||
+            left_dock_hl == nullptr || left_dock_mouse == nullptr) {
+            std::cerr << "[FAIL] Docked panel must be rounded card and expose leftDockSplitterHighlight/Mouse\n";
+            return 1;
+        }
+        QTest::mouseMove(window, QPoint(window->width() / 2, window->height() / 2));
+        QTest::qWait(30);
+        if (left_dock_hl->isVisible()) {
+            std::cerr << "[FAIL] Inner dock splitter highlight must be hidden when not hovered\n";
+            return 1;
+        }
+        QTest::mouseMove(window, left_dock_mouse->mapToScene(QPointF(left_dock_mouse->width() * 0.5, left_dock_mouse->height() * 0.5)).toPoint());
+        QTest::qWait(30);
+        if (!left_dock_hl->isVisible() || std::abs(left_dock_hl->height() - 3.0) > 0.5) {
+            std::cerr << "[FAIL] Inner dock splitter highlight must appear at 3px when hovered\n";
+            return 1;
+        }
+        auto* playback_card = FindItemByObjectName(window->contentItem(), QStringLiteral("playbackCard"));
+        if (playback_card == nullptr || playback_card->property("radius").toDouble() <= 0.0) {
+            std::cerr << "[FAIL] Playback bar must render as a rounded card\n";
+            return 1;
+        }
+
+        // 恢复初始关闭状态以免影响后续用例
+        view_model.setSelectionPanelVisible(false);
+        view_model.setDetailsPanelVisible(false);
+        view_model.setImagesPanelVisible(false);
+        view_model.setLogPanelVisible(false);
+        QTest::qWait(60);
     }
     if (!ClickQmlItem(window, left_close_btn) || controller.GetState().left_panel_visible) {
         std::cerr << "[FAIL] Clicking titleBarCloseButton on Displays Panel must hide left panel\n";
@@ -964,9 +1186,8 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // 验证 About 窗口在宽松/紧凑模式及中/英文状态下宽高比均严格锁定为 3:2，且内容不溢出
+    // 验证 About 窗口在中/英文状态下宽高比均严格锁定为 3:2，且内容不溢出
     {
-        const QString saved_density = view_model.LayoutDensityString();
         const QString saved_language = view_model.LanguageString();
         auto* about_content = FindItemByObjectName(about_win->contentItem(), QStringLiteral("aboutContent"));
         auto* about_content_area = about_win->contentItem();
@@ -974,30 +1195,26 @@ int main(int argc, char* argv[]) {
             std::cerr << "[FAIL] AboutWindow must expose aboutContent\n";
             return 1;
         }
-        for (const char* density : {"compact", "comfortable"}) {
-            for (const char* lang : {"en", "zh_CN"}) {
-                view_model.setLayoutDensity(QString::fromLatin1(density));
-                view_model.setLanguage(QString::fromLatin1(lang));
-                QTest::qWait(40);
-                const int w = about_win->width();
-                const int h = about_win->height();
-                if (w <= 0 || h <= 0 || w * 2 != h * 3) {
-                    std::cerr << "[FAIL] AboutWindow aspect ratio must be 3:2 for density=" << density
-                              << " lang=" << lang << " got " << w << "x" << h << "\n";
-                    return 1;
-                }
-                const qreal avail_h = about_content_area->height();
-                const qreal content_h = about_content->implicitHeight();
-                if (content_h > avail_h || about_content->y() < 0.0 ||
-                    about_content->y() + content_h > avail_h + 0.5) {
-                    std::cerr << "[FAIL] AboutWindow content overflows contentArea for density=" << density
-                              << " lang=" << lang << " contentH=" << content_h << " availH=" << avail_h
-                              << " y=" << about_content->y() << "\n";
-                    return 1;
-                }
+        for (const char* lang : {"en", "zh_CN"}) {
+            view_model.setLanguage(QString::fromLatin1(lang));
+            QTest::qWait(40);
+            const int w = about_win->width();
+            const int h = about_win->height();
+            if (w <= 0 || h <= 0 || w * 2 != h * 3) {
+                std::cerr << "[FAIL] AboutWindow aspect ratio must be 3:2 for lang=" << lang
+                          << " got " << w << "x" << h << "\n";
+                return 1;
+            }
+            const qreal avail_h = about_content_area->height();
+            const qreal content_h = about_content->implicitHeight();
+            if (content_h > avail_h || about_content->y() < 0.0 ||
+                about_content->y() + content_h > avail_h + 0.5) {
+                std::cerr << "[FAIL] AboutWindow content overflows contentArea for lang=" << lang
+                          << " contentH=" << content_h << " availH=" << avail_h
+                          << " y=" << about_content->y() << "\n";
+                return 1;
             }
         }
-        view_model.setLayoutDensity(saved_density);
         view_model.setLanguage(saved_language);
         QTest::qWait(30);
     }
@@ -1825,6 +2042,10 @@ int main(int argc, char* argv[]) {
         auto* first_card = lp != nullptr ? FindItemByObjectName(lp, QStringLiteral("rendererCardItem")) : nullptr;
         auto* type_badge = first_card != nullptr ? FindItemByObjectName(first_card, QStringLiteral("rendererTypeBadge")) : nullptr;
         auto* type_field = first_card != nullptr ? FindItemByObjectName(first_card, QStringLiteral("rendererTypeField")) : nullptr;
+        if (lp_header != nullptr) {
+            QTest::mouseMove(window, lp_header->mapToScene(QPointF(lp_header->width() * 0.5, lp_header->height() * 0.5)).toPoint());
+            QTest::qWait(30);
+        }
         if (lp == nullptr || lp_header == nullptr || !lp_header->isVisible() ||
             lp_float_btn == nullptr || !lp_float_btn->isVisible() ||
             lp_close_btn == nullptr || !lp_close_btn->isVisible() ||
@@ -1866,8 +2087,14 @@ int main(int argc, char* argv[]) {
         QTest::qWait(60);
 
         auto* detached_layers_win = lp->property("detachedWindowItem").value<QQuickWindow*>();
+        auto* detached_card = detached_layers_win != nullptr
+            ? FindItemByObjectName(detached_layers_win->contentItem(), QStringLiteral("detachedPanelCard"))
+            : nullptr;
         if (detached_layers_win == nullptr || !detached_layers_win->isVisible() ||
+            detached_card == nullptr || detached_card->property("radius").toDouble() <= 0.0 ||
             lp->isVisible() ||
+            FindItemByObjectName(detached_layers_win->contentItem(), QStringLiteral("titleBarMoveUpButton")) != nullptr ||
+            FindItemByObjectName(detached_layers_win->contentItem(), QStringLiteral("titleBarMoveDownButton")) != nullptr ||
             detached_layers_win->title() != QStringLiteral("Displays Panel") ||
             detached_layers_win->modality() != Qt::NonModal ||
             (detached_layers_win->flags() & Qt::FramelessWindowHint) != 0) {
@@ -3559,9 +3786,17 @@ int main(int argc, char* argv[]) {
 
         // 验证底部小地图高度（约等于 3 条轨道）、滚轮缩放与拖拽平移
         auto* minimap_bar = FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksMinimapBar"));
+        auto* minimap_card = FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksMinimapCard"));
+        auto* preview_card = FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksPreviewCard"));
+        auto* topics_card = FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksTopicsCard"));
+        auto* timeline_card = FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksTimelineCard"));
         auto* minimap_mouse = FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksMinimapMouse"));
-        if (minimap_bar == nullptr || minimap_mouse == nullptr) {
-            std::cerr << "[FAIL] Could not find tracksMinimapBar or tracksMinimapMouse\n";
+        if (minimap_bar == nullptr || minimap_mouse == nullptr ||
+            minimap_card == nullptr || minimap_card->property("radius").toDouble() <= 0.0 ||
+            preview_card == nullptr || preview_card->property("radius").toDouble() <= 0.0 ||
+            topics_card == nullptr || topics_card->property("radius").toDouble() > 0.0 ||
+            timeline_card == nullptr) {
+            std::cerr << "[FAIL] Could not find rounded tracksMinimapCard, tracksPreviewCard, tracksTopicsCard, tracksTimelineCard, or tracksMinimapMouse\n";
             return 1;
         }
         if (static_cast<int>(std::llround(minimap_bar->height())) != topic_h * 3) {
@@ -3687,6 +3922,20 @@ int main(int argc, char* argv[]) {
             preview_json_txt == nullptr ||
             preview_json_txt->property("text").toString().isEmpty()) {
             std::cerr << "[FAIL] Clicking a track data rectangle must display detailed info in right preview pane\n";
+            return 1;
+        }
+        auto* raw_json_card =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksPreviewRawJsonCard"));
+        auto* raw_json_header =
+            FindItemByObjectName(tracks_win->contentItem(), QStringLiteral("tracksPreviewRawJsonHeader"));
+        if (raw_json_card == nullptr || raw_json_header == nullptr ||
+            raw_json_card->property("expanded").toBool() || preview_json_txt->isVisible()) {
+            std::cerr << "[FAIL] Raw JSON preview card must be collapsed by default\n";
+            return 1;
+        }
+        if (!ClickQmlItem(tracks_win, raw_json_header) ||
+            !raw_json_card->property("expanded").toBool() || !preview_json_txt->isVisible()) {
+            std::cerr << "[FAIL] Clicking Raw JSON preview card header must expand JSON content\n";
             return 1;
         }
 
@@ -4412,51 +4661,15 @@ int main(int argc, char* argv[]) {
                           << ", sel_h=" << sel2->height() << ", left_h=" << left2->height() << ")\n";
                 return 1;
             }
-            // 验证 SettingsWindow 切换 Layout Density（Compact <-> Comfortable）后界面控件实时热重排
+            // 验证 SettingsWindow 打开与语言切换热更新
             {
-                auto* pb_row2 = FindItemByObjectName(win2->contentItem(), QStringLiteral("playbackControlRow"));
-                auto* speed2 = FindItemByObjectName(win2->contentItem(), QStringLiteral("speedController"));
                 auto* settings2 = win2->findChild<QQuickWindow*>(QStringLiteral("settingsWindow"));
-                if (pb_row2 == nullptr || speed2 == nullptr || settings2 == nullptr) {
-                    std::cerr << "[FAIL] Missing playbackControlRow/speedController/settingsWindow for layout density check\n";
+                if (settings2 == nullptr) {
+                    std::cerr << "[FAIL] Missing settingsWindow for settings check\n";
                     return 1;
                 }
-                const qreal compact_pb_h = pb_row2->height();
                 vm_load.setSettingsWindowOpen(true);
                 QTest::qWait(50);
-                auto* density_row = FindItemByObjectName(
-                    settings2->contentItem(), QStringLiteral("settingsRowLayoutDensity"));
-                auto* comfortable_btn = FindItemByObjectName(
-                    settings2->contentItem(), QStringLiteral("prefLayoutDensityComfortable"));
-                auto* compact_btn = FindItemByObjectName(
-                    settings2->contentItem(), QStringLiteral("prefLayoutDensityCompact"));
-                if (density_row == nullptr || comfortable_btn == nullptr || compact_btn == nullptr) {
-                    std::cerr << "[FAIL] Missing Layout Density controls in SettingsWindow\n";
-                    return 1;
-                }
-                const qreal compact_row_h = density_row->height();
-
-                vm_load.setLayoutDensity(QStringLiteral("comfortable"));
-                QTest::qWait(50);
-                if (c_load.GetState().layout_density != robot_replay::LayoutDensity::Comfortable ||
-                    density_row->height() <= compact_row_h ||
-                    pb_row2->height() <= compact_pb_h ||
-                    speed2->height() > pb_row2->height()) {
-                    std::cerr << "[FAIL] Switching to Comfortable layout density must increase control/row heights cleanly "
-                              << "(row_h: " << compact_row_h << " -> " << density_row->height()
-                              << ", pb_h: " << compact_pb_h << " -> " << pb_row2->height()
-                              << ", speed_h=" << speed2->height() << ")\n";
-                    return 1;
-                }
-
-                vm_load.setLayoutDensity(QStringLiteral("compact"));
-                QTest::qWait(50);
-                if (c_load.GetState().layout_density != robot_replay::LayoutDensity::Compact ||
-                    std::abs(density_row->height() - compact_row_h) > 0.5 ||
-                    std::abs(pb_row2->height() - compact_pb_h) > 0.5) {
-                    std::cerr << "[FAIL] Switching back to Compact layout density must restore compact dimensions\n";
-                    return 1;
-                }
 
                 // 验证 SettingsWindow 切换界面语言（English <-> 简体中文）热更新、专有名词与 Debug 保持英文
                 auto* lang_row = FindItemByObjectName(
@@ -4518,12 +4731,16 @@ int main(int argc, char* argv[]) {
                     return 1;
                 }
 
-                // 1) 常态 1px；按下左侧边栏分隔线后加宽至 3px，跨视口大幅甩动鼠标不松开时始终保持拖拽态并实时调宽
+                // 1) 侧边栏外侧分隔线与内部圆角卡片间分割线常态均隐藏；悬浮/按下左侧边栏分隔线后显示 3px 蓝色高亮，跨视口大幅甩动鼠标不松开时始终保持拖拽态并实时调宽
                 QTest::mouseMove(win2, QPoint(10, 10));
                 QTest::qWait(30);
-                if (std::abs(left_splitter_hl->width() - 1.0) > 0.5 ||
-                    std::abs(left_dock_hl->height() - 1.0) > 0.5) {
-                    std::cerr << "[FAIL] Splitter highlight should be 1px when idle\n";
+                auto* vp_border = FindItemByObjectName(win2->contentItem(), QStringLiteral("viewportBorder"));
+                auto* top_div_hl = FindItemByObjectName(win2->contentItem(), QStringLiteral("topBarWorkspaceDividerHighlight"));
+                if (left_splitter_hl->isVisible() || left_dock_hl->isVisible() ||
+                    (top_div_hl != nullptr && top_div_hl->isVisible()) ||
+                    vp_border == nullptr || !vp_border->isVisible() ||
+                    vp_border->property("radius").toDouble() <= 0.0) {
+                    std::cerr << "[FAIL] Sidebar/dock/topbar splitters must be hidden when idle and rounded viewportBorder must be visible\n";
                     return 1;
                 }
 

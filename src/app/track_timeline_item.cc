@@ -9,6 +9,7 @@
 #include <QFont>
 #include <QFontMetricsF>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPen>
 #include <QRectF>
 
@@ -530,8 +531,6 @@ void TrackTimelineItem::paint(QPainter* painter) {
                                            : QColor(QStringLiteral("#1B1D20"));
     const QColor bg_surface = is_light_theme_ ? QColor(QStringLiteral("#E6E9ED"))
                                               : QColor(QStringLiteral("#23262A"));
-    const QColor bg_header = is_light_theme_ ? QColor(QStringLiteral("#DCE0E6"))
-                                             : QColor(QStringLiteral("#2A2D32"));
     const QColor bg_row_hover = is_light_theme_ ? QColor(QStringLiteral("#C5D0DF"))
                                                 : QColor(QStringLiteral("#38414F"));
     const QColor border_subtle = is_light_theme_ ? QColor(QStringLiteral("#BCC3CD"))
@@ -579,22 +578,68 @@ void TrackTimelineItem::paint(QPainter* painter) {
     const std::string selected_topic_std = selected_tick_topic_.toStdString();
     const std::string selected_type_std = selected_tick_data_type_.toStdString();
 
-    qreal y = -scroll_y_;
-    for (size_t i = 0; i < rows.size(); ++i) {
-        const TrackRowDescriptor& row = rows[i];
-        const qreal row_h = static_cast<qreal>(row.is_group ? group_row_height_ : topic_row_height_);
+    const bool has_playhead = win.valid && !rows.empty() &&
+                              pb.current_ts_ms >= win.start_ms && pb.current_ts_ms <= win.end_ms;
+    const qreal cursor_x = has_playhead
+        ? std::floor(pad + (win.span_ms > 0.0
+                                ? std::clamp(static_cast<double>(pb.current_ts_ms - win.start_ms) / win.span_ms, 0.0, 1.0)
+                                : 0.0) * usable_w)
+        : 0.0;
 
-        if (y + row_h < 0.0) {
-            y += row_h;
+    // 按分组（或无分组整体）拆分：分组标题行在卡片之外，仅将各分组下的 Topic 轨道行绘制在独立圆角矩形卡片内
+    size_t idx = 0;
+    qreal block_y = -scroll_y_;
+    while (idx < rows.size()) {
+        const size_t block_start = idx;
+        qreal header_h = 0.0;
+        if (rows[idx].is_group) {
+            header_h = static_cast<qreal>(group_row_height_);
+            ++idx;
+        }
+        const size_t topic_start = idx;
+        qreal topics_h = 0.0;
+        while (idx < rows.size() && !rows[idx].is_group) {
+            topics_h += static_cast<qreal>(topic_row_height_);
+            ++idx;
+        }
+        const size_t block_end = idx;
+        const qreal block_top = block_y;
+        const qreal block_h = header_h + topics_h;
+        block_y += block_h;
+
+        if (block_top + block_h < 0.0 || block_top > h) {
             continue;
         }
-        if (y > h) {
-            break;
+
+        // 分组标题行不在圆角矩形范畴内，仅在悬浮时绘制行高亮
+        if (header_h > 0.0 && static_cast<int>(block_start) == hovered_row_index_) {
+            painter->fillRect(QRectF(0.0, block_top, w, header_h), bg_row_hover);
         }
 
-        const bool is_hovered_row = (static_cast<int>(i) == hovered_row_index_);
-        const QColor& row_bg = is_hovered_row ? bg_row_hover : (row.is_group ? bg_header : bg_surface);
-        painter->fillRect(QRectF(0.0, y, w, row_h), row_bg);
+        if (topic_start >= block_end) {
+            continue;
+        }
+
+        const qreal topics_top = block_top + header_h;
+        const QRectF card_rect(0.5, topics_top + 1.0, std::max<qreal>(1.0, w - 1.0), std::max<qreal>(1.0, topics_h - 2.0));
+        QPainterPath card_path;
+        card_path.addRoundedRect(card_rect, 6.0, 6.0);
+
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        painter->fillPath(card_path, bg_surface);
+        painter->setClipPath(card_path);
+        painter->setRenderHint(QPainter::Antialiasing, false);
+
+        qreal y = topics_top;
+        for (size_t i = topic_start; i < block_end; ++i) {
+            const TrackRowDescriptor& row = rows[i];
+            const qreal row_h = static_cast<qreal>(row.is_group ? group_row_height_ : topic_row_height_);
+
+            const bool is_hovered_row = (static_cast<int>(i) == hovered_row_index_);
+            if (is_hovered_row) {
+                painter->fillRect(QRectF(0.0, y, w, row_h), bg_row_hover);
+            }
 
         if (!row.is_group) {
             // 轨道中轴参考线
@@ -721,20 +766,27 @@ void TrackTimelineItem::paint(QPainter* painter) {
             }
         }
 
-        // 行底 1px 分隔线（与左侧列表严格齐平）
-        painter->fillRect(QRectF(0.0, y + row_h - 1.0, w, 1.0), border_subtle);
+        // 组内相邻行之间的 1px 分隔线（最后一行不画，由卡片圆角边框收尾）
+        if (i + 1 < block_end) {
+            painter->fillRect(QRectF(0.0, y + row_h - 1.0, w, 1.0), border_subtle);
+        }
         y += row_h;
     }
 
-    // 贯穿所有轨道的红色当前播放时间戳竖线（仅在当前时间落入视口范围时绘制）
-    if (win.valid && !rows.empty() &&
-        pb.current_ts_ms >= win.start_ms && pb.current_ts_ms <= win.end_ms) {
-        const double cursor_ratio =
-            (win.span_ms > 0.0)
-                ? std::clamp(static_cast<double>(pb.current_ts_ms - win.start_ms) / win.span_ms, 0.0, 1.0)
-                : 0.0;
-        const qreal cursor_x = std::floor(pad + cursor_ratio * usable_w);
-        painter->fillRect(QRectF(cursor_x, 0.0, PLAYHEAD_LINE_WIDTH, h), playhead_color);
+        // 卡片内部当前播放时间戳竖线（严格裁剪在分组圆角卡片内）
+        if (has_playhead) {
+            painter->fillRect(QRectF(cursor_x, card_rect.top(), PLAYHEAD_LINE_WIDTH, card_rect.height()), playhead_color);
+        }
+
+        painter->restore();
+
+        // 分组卡片 1px 圆角边框
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing, true);
+        painter->setPen(QPen(border_subtle, 1.0));
+        painter->setBrush(Qt::NoBrush);
+        painter->drawRoundedRect(card_rect, 6.0, 6.0);
+        painter->restore();
     }
 }
 
@@ -744,8 +796,8 @@ void TrackTimelineItem::paint(QPainter* painter) {
 
 TrackMinimapItem::TrackMinimapItem(QQuickItem* parent) : QQuickPaintedItem(parent) {
     setRenderTarget(QQuickPaintedItem::Image);
-    setAntialiasing(false);
-    setOpaquePainting(true);
+    setAntialiasing(true);
+    setOpaquePainting(false);
 }
 
 void TrackMinimapItem::SetViewModel(QObject* view_model) {
@@ -836,8 +888,6 @@ void TrackMinimapItem::paint(QPainter* painter) {
         return;
     }
 
-    const QColor bg_base = is_light_theme_ ? QColor(QStringLiteral("#D7DBE0"))
-                                           : QColor(QStringLiteral("#1B1D20"));
     const QColor rail_color = is_light_theme_ ? QColor(0, 0, 0, 16)
                                               : QColor(255, 255, 255, 14);
     const QColor tick_color = is_light_theme_ ? QColor(36, 94, 199, 195)
@@ -846,8 +896,6 @@ void TrackMinimapItem::paint(QPainter* painter) {
                                                      : QColor(74, 133, 216, 80);
     const QColor playhead_color = is_light_theme_ ? QColor(QStringLiteral("#DC2626"))
                                                   : QColor(QStringLiteral("#EF4444"));
-    const QColor outside_scrim = is_light_theme_ ? QColor(27, 31, 36, 36)
-                                                 : QColor(0, 0, 0, 108);
     const QColor viewport_border = is_light_theme_
                                        ? (dragging_viewport_ || hovered_viewport_
                                               ? QColor(QStringLiteral("#1D4ED8"))
@@ -858,8 +906,6 @@ void TrackMinimapItem::paint(QPainter* painter) {
     const QColor viewport_fill = is_light_theme_
                                      ? QColor(36, 94, 199, dragging_viewport_ ? 58 : (hovered_viewport_ ? 44 : 28))
                                      : QColor(74, 133, 216, dragging_viewport_ ? 72 : (hovered_viewport_ ? 56 : 38));
-
-    painter->fillRect(bounds, bg_base);
 
     if (!view_model_) {
         return;
@@ -953,7 +999,7 @@ void TrackMinimapItem::paint(QPainter* painter) {
         painter->fillRect(QRectF(cursor_x, 0.0, 1.5, h), playhead_color);
     }
 
-    // 视口高亮矩形与视口外暗化遮罩
+    // 视口高亮矩形（视口外沿用小地图自身背景色）
     const qreal s = std::clamp<qreal>(view_start_ratio_, 0.0, 1.0);
     const qreal e = std::clamp<qreal>(view_end_ratio_, s, 1.0);
     qreal vx0 = pad + s * usable_w;
@@ -965,23 +1011,21 @@ void TrackMinimapItem::paint(QPainter* painter) {
         vx1 = vx0 + MIN_VIEWPORT_W;
     }
 
-    const qreal left_mask_w = std::max<qreal>(0.0, vx0 - pad);
-    const qreal right_mask_w = std::max<qreal>(0.0, (pad + usable_w) - vx1);
-    if (left_mask_w > 0.5) {
-        painter->fillRect(QRectF(pad, 0.0, left_mask_w, h), outside_scrim);
-    }
-    if (right_mask_w > 0.5) {
-        painter->fillRect(QRectF(vx1, 0.0, right_mask_w, h), outside_scrim);
-    }
-
-    const QRectF vp_rect(std::floor(vx0), 1.0, std::max<qreal>(MIN_VIEWPORT_W, std::ceil(vx1 - vx0)), std::max<qreal>(1.0, h - 2.0));
-    painter->fillRect(vp_rect, viewport_fill);
-
-    // 清晰的高亮矩形边框与左右边界指示条
-    painter->fillRect(QRectF(vp_rect.left(), vp_rect.top(), vp_rect.width(), 1.5), viewport_border);
-    painter->fillRect(QRectF(vp_rect.left(), vp_rect.bottom() - 1.5, vp_rect.width(), 1.5), viewport_border);
-    painter->fillRect(QRectF(vp_rect.left(), vp_rect.top(), 2.0, vp_rect.height()), viewport_border);
-    painter->fillRect(QRectF(vp_rect.right() - 2.0, vp_rect.top(), 2.0, vp_rect.height()), viewport_border);
+    // 圆角高亮视口矩形与边框（上下左右与外围圆角卡片保持等距边距）
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    const qreal v_margin = pad;
+    const QRectF vp_rect(
+        std::floor(vx0) + 0.5,
+        v_margin + 0.5,
+        std::max<qreal>(MIN_VIEWPORT_W, std::ceil(vx1 - vx0)) - 1.0,
+        std::max<qreal>(2.0, h - v_margin * 2.0 - 1.0)
+    );
+    constexpr qreal vp_radius = 4.0;
+    painter->setBrush(viewport_fill);
+    painter->setPen(QPen(viewport_border, 1.5));
+    painter->drawRoundedRect(vp_rect, vp_radius, vp_radius);
+    painter->restore();
 }
 
 // ============================================================================
@@ -1132,10 +1176,8 @@ void TrackRulerItem::paint(QPainter* painter) {
         return;
     }
 
-    const QColor bg_ruler = is_light_theme_ ? QColor(QStringLiteral("#DFE3E9"))
-                                            : QColor(QStringLiteral("#202328"));
-    const QColor border_subtle = is_light_theme_ ? QColor(QStringLiteral("#BCC3CD"))
-                                                 : QColor(QStringLiteral("#383C44"));
+    const QColor bg_ruler = is_light_theme_ ? QColor(QStringLiteral("#D7DBE0"))
+                                            : QColor(QStringLiteral("#1B1D20"));
     const QColor major_tick_color = is_light_theme_ ? QColor(QStringLiteral("#6B7482"))
                                                     : QColor(QStringLiteral("#7D8594"));
     const QColor minor_tick_color = is_light_theme_ ? QColor(QStringLiteral("#9AA3B0"))
@@ -1148,7 +1190,6 @@ void TrackRulerItem::paint(QPainter* painter) {
                                                    : QColor(239, 68, 68, 95);
 
     painter->fillRect(bounds, bg_ruler);
-    painter->fillRect(QRectF(0.0, h - 1.0, w, 1.0), border_subtle);
 
     if (!view_model_) {
         return;

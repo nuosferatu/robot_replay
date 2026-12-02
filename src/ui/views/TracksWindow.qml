@@ -90,9 +90,9 @@ Window {
             return
         }
         TooltipBus.hideAll()
-        const pt = groupByDropdown.mapToItem(tracksWindow.contentItem, 0, groupByDropdown.height + 1)
+        const pt = groupByDropdown.mapToItem(tracksWindowRoot, 0, groupByDropdown.height + 1)
         groupByPopupWidth = Math.max(100, Math.round(groupByDropdown.width))
-        groupByPopupX = Math.max(4, Math.min(tracksWindow.width - groupByPopupWidth - 4, pt.x))
+        groupByPopupX = Math.max(4, Math.min(tracksWindowRoot.width - groupByPopupWidth - 4, pt.x))
         groupByPopupY = pt.y
         groupByPopupOpen = true
     }
@@ -177,8 +177,8 @@ Window {
 
     width: 1200
     height: 660
-    minimumWidth: 800
-    minimumHeight: 420
+    minimumWidth: Math.min(Math.round(800 * Theme.canvasScale), 1400)
+    minimumHeight: Math.min(Math.round(420 * Theme.canvasScale), 820)
 
     title: I18n.tr("tracks.title")
     color: Theme.bgSurface
@@ -393,7 +393,10 @@ Window {
 
     Item {
         id: tracksWindowRoot
-        anchors.fill: parent
+        width: parent.width / Theme.canvasScale
+        height: parent.height / Theme.canvasScale
+        scale: Theme.canvasScale
+        transformOrigin: Item.TopLeft
 
         Item {
             id: tracksRoot
@@ -423,30 +426,57 @@ Window {
             )
 
             // ==================== 左侧 + 中间轨道与小地图主区域 ====================
-            Item {
+            Rectangle {
                 id: tracksMainSection
                 objectName: "tracksMainSection"
                 anchors.top: parent.top
                 anchors.bottom: tracksStatusBar.top
                 anchors.left: parent.left
                 width: tracksRoot.mainSectionWidth
+                color: Theme.bgBase
+
+                // 左侧 Topics 列表底板（无外边框轮廓，直接使用窗口底色 Theme.bgBase）
+                Rectangle {
+                    id: tracksTopicsCard
+                    objectName: "tracksTopicsCard"
+                    x: Theme.spacingXs
+                    y: Theme.spacingXs
+                    width: Math.max(120, tracksRoot.effectiveLeftWidth - Theme.spacingXs)
+                    height: Math.max(0, minimapBar.y - Theme.spacingXs)
+                    radius: 0
+                    color: Theme.bgBase
+                    z: 0
+                }
+
+                // 右侧轨道时间轴容器定位基准（各分组由 TrackTimelineView 独立绘制为圆角矩形卡片）
+                Item {
+                    id: tracksTimelineCard
+                    objectName: "tracksTimelineCard"
+                    anchors.left: tracksTopicsCard.right
+                    anchors.leftMargin: Theme.spacingXs
+                    anchors.right: parent.right
+                    anchors.top: bodyArea.top
+                    anchors.bottom: minimapBar.top
+                    z: 0
+                }
 
                 // 顶部表头栏（左：Topics (N) + Group by 下拉切换；右：当前显示时间起止与当前播放时间戳）
-                Rectangle {
+                Item {
                     id: headerBar
                     objectName: "tracksHeaderBar"
                     anchors.top: parent.top
+                    anchors.topMargin: Theme.spacingXs + 1
                     anchors.left: parent.left
                     anchors.right: parent.right
                     height: tracksWindow.headerBarHeight
-                    color: Theme.bgHeader
+                    z: 2
 
                     Item {
                         id: leftHeader
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        anchors.left: parent.left
-                        width: tracksRoot.effectiveLeftWidth
+                        x: tracksTopicsCard.x + 1
+                        width: Math.max(0, tracksTopicsCard.width - 2)
 
                         Text {
                             id: topicsTitleText
@@ -495,36 +525,14 @@ Window {
                         }
                     }
 
-                    Rectangle {
-                        id: headerDivider
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        anchors.left: leftHeader.right
-                        width: 1
-                        color: splitterHandle.containsMouse || splitterHandle.pressed
-                                   ? Theme.borderAccent
-                                   : Theme.borderSubtle
-                    }
-
                     Item {
                         id: rightHeader
                         objectName: "tracksTimelineHeader"
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        anchors.left: headerDivider.right
-                        anchors.right: parent.right
+                        x: tracksTimelineCard.x + 1
+                        width: Math.max(0, tracksTimelineCard.width - 2)
                         clip: true
-
-                        Text {
-                            objectName: "tracksStartTsLabel"
-                            anchors.left: parent.left
-                            anchors.leftMargin: tracksWindow.timelineHorizontalPadding
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: tracksWindow.formatTs(tracksWindow.viewStartTsMs)
-                            font.family: Theme.monoFontFamily
-                            font.pixelSize: Theme.monoFontSizeTiny
-                            color: Theme.textMuted
-                        }
 
                         Text {
                             objectName: "tracksCurrentTsLabel"
@@ -538,25 +546,6 @@ Window {
                             font.pixelSize: Theme.monoFontSizeTiny
                             color: Theme.textSecondary
                         }
-
-                        Text {
-                            objectName: "tracksLoadedEndTsLabel"
-                            anchors.right: parent.right
-                            anchors.rightMargin: tracksWindow.timelineHorizontalPadding
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: tracksWindow.formatTs(tracksWindow.viewEndTsMs)
-                            font.family: Theme.monoFontFamily
-                            font.pixelSize: Theme.monoFontSizeTiny
-                            color: Theme.textMuted
-                        }
-                    }
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 1
-                        color: Theme.borderSubtle
                     }
                 }
 
@@ -568,31 +557,19 @@ Window {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     height: tracksWindow.rulerBarHeight
+                    z: 2
 
-                    Rectangle {
+                    Item {
                         id: rulerLeftSpacer
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        anchors.left: parent.left
-                        width: tracksRoot.effectiveLeftWidth
-                        color: Theme.isLight ? "#DFE3E9" : "#202328"
-
-                        Text {
-                            id: rulerLeftTitle
-                            anchors.left: parent.left
-                            anchors.leftMargin: 10
-                            anchors.verticalCenter: parent.verticalCenter
-                            text: I18n.tr("tracks.ruler")
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.fontSizeTiny
-                            font.weight: Font.Medium
-                            color: Theme.textMuted
-                        }
+                        x: tracksTopicsCard.x + 1
+                        width: Math.max(0, tracksTopicsCard.width - 2)
 
                         Text {
                             objectName: "tracksViewSpanLabel"
-                            anchors.left: rulerLeftTitle.right
-                            anchors.leftMargin: 6
+                            anchors.left: parent.left
+                            anchors.leftMargin: 10
                             anchors.right: parent.right
                             anchors.rightMargin: 10
                             anchors.verticalCenter: parent.verticalCenter
@@ -608,25 +585,6 @@ Window {
                             font.pixelSize: Theme.monoFontSizeTiny
                             color: Theme.textSecondary
                         }
-
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.bottom: parent.bottom
-                            height: 1
-                            color: Theme.borderSubtle
-                        }
-                    }
-
-                    Rectangle {
-                        id: rulerDivider
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        anchors.left: rulerLeftSpacer.right
-                        width: 1
-                        color: splitterHandle.containsMouse || splitterHandle.pressed
-                                   ? Theme.borderAccent
-                                   : Theme.borderSubtle
                     }
 
                     Item {
@@ -634,8 +592,8 @@ Window {
                         objectName: "tracksRulerArea"
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        anchors.left: rulerDivider.right
-                        anchors.right: parent.right
+                        x: tracksTimelineCard.x + 1
+                        width: Math.max(0, tracksTimelineCard.width - 2)
                         clip: true
 
                         TrackRulerView {
@@ -755,119 +713,108 @@ Window {
                     }
                 }
 
-                // 底部小地图区域（高度约等于三个轨道）
-                Item {
+                // 底部小地图区域（独立于上方轨道表单的圆角矩形卡片区域）
+                Rectangle {
                     id: minimapBar
                     objectName: "tracksMinimapBar"
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
-                    height: tracksWindow.minimapBarHeight
+                    height: tracksWindow.minimapBarHeight + Theme.spacingXs
+                    color: Theme.bgBase
 
-                    Rectangle {
-                        id: minimapTopDivider
-                        anchors.top: parent.top
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        height: 1
-                        color: Theme.borderSubtle
-                        z: 5
-                    }
-
-                    // 左侧小地图信息与重置缩放图标按钮
-                    Rectangle {
+                    // 左侧小地图标题（上）与缩放倍率/重置按钮（下），独立于右侧小地图圆角卡片之外
+                    Item {
                         id: minimapLeftInfo
-                        anchors.top: minimapTopDivider.bottom
+                        anchors.top: parent.top
+                        anchors.topMargin: Theme.spacingXs
                         anchors.bottom: parent.bottom
                         anchors.left: parent.left
-                        width: tracksRoot.effectiveLeftWidth
-                        color: Theme.bgHeader
+                        anchors.leftMargin: Theme.spacingXs
+                        width: Theme.isComfortable ? 116 : 96
 
                         Column {
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             anchors.leftMargin: 10
-                            anchors.rightMargin: 8
-                            spacing: 6
+                            anchors.rightMargin: 6
+                            spacing: 4
+
+                            Text {
+                                width: parent.width
+                                horizontalAlignment: Text.AlignRight
+                                text: I18n.tr("tracks.minimap")
+                                font.family: Theme.fontFamily
+                                font.pixelSize: Theme.fontSizeXs
+                                font.weight: Font.DemiBold
+                                color: Theme.textPrimary
+                            }
 
                             Item {
                                 width: parent.width
                                 height: 22
 
                                 Row {
-                                    anchors.left: parent.left
+                                    anchors.right: parent.right
                                     anchors.verticalCenter: parent.verticalCenter
-                                    spacing: 6
-
-                                    Text {
-                                        text: I18n.tr("tracks.minimap")
-                                        font.family: Theme.fontFamily
-                                        font.pixelSize: Theme.fontSizeXs
-                                        font.weight: Font.DemiBold
-                                        color: Theme.textPrimary
-                                        anchors.verticalCenter: parent.verticalCenter
-                                    }
+                                    spacing: 4
 
                                     Text {
                                         objectName: "tracksZoomLabel"
+                                        anchors.verticalCenter: parent.verticalCenter
                                         text: tracksWindow.zoomFactor.toFixed(1) + "x"
                                         font.family: Theme.monoFontFamily
                                         font.pixelSize: Theme.monoFontSizeTiny
                                         color: tracksWindow.isZoomed ? Theme.accent : Theme.textMuted
+                                    }
+
+                                    AppButton {
+                                        id: resetZoomBtn
+                                        objectName: "tracksResetZoomButton"
                                         anchors.verticalCenter: parent.verticalCenter
+                                        iconSource: ":/ui_icons/undo.png"
+                                        iconSize: 13
+                                        width: 22
+                                        height: 22
+                                        minWidth: 22
+                                        horizontalPadding: 0
+                                        borderless: true
+                                        enabledState: tracksWindow.isZoomed
+                                        tooltipText: I18n.tr("common.reset")
+                                        statusHint: TooltipBus.text("status.tracks_reset_zoom")
+                                        onClicked: tracksWindow.resetViewportRange()
                                     }
                                 }
-
-                                AppButton {
-                                    id: resetZoomBtn
-                                    objectName: "tracksResetZoomButton"
-                                    anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    iconSource: ":/ui_icons/undo.png"
-                                    iconSize: 13
-                                    width: 22
-                                    height: 22
-                                    minWidth: 22
-                                    horizontalPadding: 0
-                                    borderless: true
-                                    enabledState: tracksWindow.isZoomed
-                                    tooltipText: I18n.tr("common.reset")
-                                    statusHint: TooltipBus.text("status.tracks_reset_zoom")
-                                    onClicked: tracksWindow.resetViewportRange()
-                                }
-                            }
-
-                            Text {
-                                width: parent.width
-                                text: I18n.tr("tracks.minimap_hint")
-                                font.family: Theme.fontFamily
-                                font.pixelSize: Theme.fontSizeTiny
-                                color: Theme.textMuted
-                                elide: Text.ElideRight
                             }
                         }
                     }
 
+                    // 右侧小地图本体圆角矩形卡片
                     Rectangle {
-                        id: minimapMidDivider
-                        anchors.top: minimapTopDivider.bottom
+                        id: minimapCard
+                        objectName: "tracksMinimapCard"
+                        anchors.top: parent.top
+                        anchors.topMargin: Theme.spacingXs
                         anchors.bottom: parent.bottom
                         anchors.left: minimapLeftInfo.right
-                        width: 1
-                        color: splitterHandle.containsMouse || splitterHandle.pressed
-                                   ? Theme.borderAccent
-                                   : Theme.borderSubtle
-                    }
+                        anchors.leftMargin: Theme.spacingXs
+                        anchors.right: parent.right
+                        radius: Theme.dp(6)
+                        color: Theme.bgSurface
+                        border.width: 1
+                        border.color: Theme.borderSubtle
+                        clip: true
 
-                    // 右侧全时间轴小地图画布与缩放/拖拽交互层
+                        Item {
+                            anchors.fill: parent
+                            anchors.margins: 1
+
+                    // 全时间轴小地图画布与缩放/拖拽交互层
                     Item {
                         id: minimapRightArea
                         objectName: "tracksMinimapRightArea"
-                        anchors.top: minimapTopDivider.bottom
-                        anchors.bottom: parent.bottom
-                        anchors.left: minimapMidDivider.right
-                        anchors.right: parent.right
+                        anchors.fill: parent
                         clip: true
 
                         TrackMinimapView {
@@ -877,7 +824,7 @@ Window {
                             viewModel: AppViewModel
                             revision: tracksWindow.visible ? AppViewModel.sceneRevision : 0
                             isLightTheme: Theme.isLight
-                            horizontalPadding: tracksWindow.timelineHorizontalPadding
+                            horizontalPadding: 4
                             viewStartRatio: tracksWindow.viewStartRatio
                             viewEndRatio: tracksWindow.viewEndRatio
                             hoveredViewport: minimapMouse.viewportHovered
@@ -896,7 +843,7 @@ Window {
                             property real dragStartViewStart: 0
 
                             function viewportBoundsPx() {
-                                const pad = tracksWindow.timelineHorizontalPadding
+                                const pad = trackMinimapCanvas.horizontalPadding
                                 const usableW = Math.max(1.0, width - pad * 2)
                                 let x0 = pad + tracksWindow.viewStartRatio * usableW
                                 let x1 = pad + tracksWindow.viewEndRatio * usableW
@@ -976,6 +923,8 @@ Window {
                             }
                         }
                     }
+                        }
+                    }
                 }
 
                 // 主体区域：左侧可折叠分组 Topic 列表 + 右侧时间轴轨道画布（共享垂直滚动偏移与悬浮行索引）
@@ -986,16 +935,21 @@ Window {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: minimapBar.top
+                    anchors.bottomMargin: 1
+                    z: 2
 
                     // 左侧分组 Topic 列表（在此区域滚动鼠标滚轮控制上下翻动轨道列表）
-                    Rectangle {
+                    Item {
                         id: leftPane
                         objectName: "tracksLeftPane"
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        anchors.left: parent.left
-                        width: tracksRoot.effectiveLeftWidth
-                        color: Theme.bgBase
+                        x: tracksTopicsCard.x + 1
+                        width: Math.max(0, tracksTopicsCard.width - 2)
+
+                        HoverHandler {
+                            id: leftPaneHoverHandler
+                        }
 
                         Flickable {
                             id: leftListFlickable
@@ -1033,38 +987,55 @@ Window {
                                         width: leftRowsColumn.width
                                         height: isGroup ? tracksWindow.groupRowHeight : tracksWindow.topicRowHeight
 
+                                        // 分组模式下的 1px 竖向层级引导线（参考参数配置窗口风格）
+                                        Rectangle {
+                                            visible: !rowRoot.isGroup && rowRoot.groupKey.length > 0
+                                            x: 11
+                                            anchors.top: parent.top
+                                            anchors.bottom: parent.bottom
+                                            width: 1
+                                            color: Theme.borderSubtle
+                                        }
+
                                         Rectangle {
                                             id: rowBg
                                             objectName: "tracksLeftRowBg"
                                             anchors.fill: parent
+                                            anchors.leftMargin: rowRoot.isGroup ? 6 : (rowRoot.groupKey.length > 0 ? 18 : 6)
+                                            anchors.rightMargin: 6
+                                            anchors.topMargin: rowRoot.isGroup ? 2 : 1
+                                            anchors.bottomMargin: rowRoot.isGroup ? 2 : 1
+                                            radius: Theme.radiusSm
                                             color: rowRoot.isHovered
-                                                       ? tracksWindow.rowHoverColor
-                                                       : (rowRoot.isGroup ? Theme.bgHeader : Theme.bgSurface)
+                                                       ? (rowRoot.isGroup ? Theme.bgHover : tracksWindow.rowHoverColor)
+                                                       : (rowRoot.isGroup ? Theme.bgBase : "transparent")
+                                            border.width: rowRoot.isGroup ? 1 : 0
+                                            border.color: Theme.borderSubtle
                                         }
 
-                                        // 组名行折叠/展开箭头图标
+                                        // 组名行折叠/展开箭头图标（右侧，与参数配置窗口一致）
                                         AppIcon {
                                             id: groupChevron
                                             visible: rowRoot.isGroup
-                                            anchors.left: parent.left
-                                            anchors.leftMargin: 8
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: 12
                                             anchors.verticalCenter: parent.verticalCenter
-                                            width: 11
-                                            height: 11
+                                            width: 10
+                                            height: 10
                                             source: rowRoot.isCollapsed
                                                         ? ":/ui_icons/card_collapsed.png"
                                                         : ":/ui_icons/card_expanded.png"
-                                            color: rowRoot.isHovered ? Theme.textPrimary : Theme.textSecondary
+                                            color: Theme.iconDefault
                                         }
 
                                         // 组名行文本：紧跟括号标示组内 Topic 数量
                                         Text {
                                             id: groupLabelText
                                             visible: rowRoot.isGroup
-                                            anchors.left: groupChevron.right
-                                            anchors.leftMargin: 5
-                                            anchors.right: parent.right
-                                            anchors.rightMargin: vScrollTrack.visible ? 16 : 10
+                                            anchors.left: parent.left
+                                            anchors.leftMargin: 14
+                                            anchors.right: groupChevron.left
+                                            anchors.rightMargin: 6
                                             anchors.verticalCenter: parent.verticalCenter
                                             elide: Text.ElideRight
                                             text: (rowRoot.modelData.label || "") +
@@ -1077,28 +1048,20 @@ Window {
                                             color: rowRoot.isHovered ? Theme.textPrimary : Theme.textSecondary
                                         }
 
-                                        // Topic 行文本（分组模式下缩进归属在组名下方；不分组模式靠左对齐）
+                                        // Topic 行文本（分组模式下缩进归属在层级引导线右侧；不分组模式靠左对齐）
                                         Text {
                                             id: topicLabel
                                             visible: !rowRoot.isGroup
                                             anchors.left: parent.left
-                                            anchors.leftMargin: rowRoot.groupKey.length > 0 ? 24 : 10
+                                            anchors.leftMargin: rowRoot.groupKey.length > 0 ? 24 : 12
                                             anchors.right: parent.right
-                                            anchors.rightMargin: vScrollTrack.visible ? 16 : 10
+                                            anchors.rightMargin: vScrollTrack.visible ? 16 : 12
                                             anchors.verticalCenter: parent.verticalCenter
                                             elide: Text.ElideMiddle
                                             text: rowRoot.modelData.topic || ""
                                             font.family: Theme.monoFontFamily
                                             font.pixelSize: Theme.monoFontSizeXs
                                             color: Theme.textPrimary
-                                        }
-
-                                        Rectangle {
-                                            anchors.left: parent.left
-                                            anchors.right: parent.right
-                                            anchors.bottom: parent.bottom
-                                            height: 1
-                                            color: Theme.borderSubtle
                                         }
 
                                         MouseArea {
@@ -1177,11 +1140,12 @@ Window {
                             }
                         }
 
-                        // 可交互工业风垂直滚动条（置于左侧 Topics 区域右侧，与 Topics 滚轮滚动方向语义一致）
+                        // 可交互工业风垂直滚动条（仅当鼠标悬浮在左侧 Topics 区域或正在拖拽时显示）
                         Item {
                             id: vScrollTrack
                             objectName: "tracksVScrollBar"
-                            visible: leftListFlickable.contentHeight > leftListFlickable.height + 1
+                            visible: (leftListFlickable.contentHeight > leftListFlickable.height + 1) &&
+                                     (leftPaneHoverHandler.hovered || vScrollMouse.pressed)
                             anchors.top: parent.top
                             anchors.bottom: parent.bottom
                             anchors.right: parent.right
@@ -1281,26 +1245,14 @@ Window {
                         }
                     }
 
-                    // 中间 1px 分隔线
-                    Rectangle {
-                        id: bodyDivider
-                        anchors.top: parent.top
-                        anchors.bottom: parent.bottom
-                        anchors.left: leftPane.right
-                        width: 1
-                        color: splitterHandle.containsMouse || splitterHandle.pressed
-                                   ? Theme.borderAccent
-                                   : Theme.borderSubtle
-                    }
-
                     // 右侧时间轴轨道画布区（在此区域滚动鼠标滚轮实现精细横向平移时间轴）
                     Item {
                         id: rightPane
                         objectName: "tracksRightPane"
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        anchors.left: bodyDivider.right
-                        anchors.right: parent.right
+                        x: tracksTimelineCard.x + 1
+                        width: Math.max(0, tracksTimelineCard.width - 2)
                         clip: true
 
                         TrackTimelineView {
@@ -1542,14 +1494,14 @@ Window {
                     }
                 }
 
-                // 左侧 Topic 列与中间时间轴列之间的拖拽调宽热区（贯穿表头、标尺、主体与小地图）
+                // 左侧 Topic 列卡片与右侧轨道卡片之间的拖拽调宽热区（常态隐藏，悬停/拖拽时在缝隙中央高亮）
                 MouseArea {
                     id: splitterHandle
                     objectName: "tracksSplitterHandle"
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    x: tracksRoot.effectiveLeftWidth - 2
-                    width: 6
+                    anchors.top: tracksTopicsCard.top
+                    anchors.bottom: tracksTopicsCard.bottom
+                    x: tracksTopicsCard.x + tracksTopicsCard.width + Math.floor(Theme.spacingXs * 0.5) - Math.floor(width * 0.5)
+                    width: Math.max(8, Theme.spacingXs + 4)
                     z: 25
                     acceptedButtons: Qt.LeftButton
                     cursorShape: Qt.SplitHCursor
@@ -1561,8 +1513,9 @@ Window {
                         visible: splitterHandle.containsMouse || splitterHandle.pressed
                         anchors.top: parent.top
                         anchors.bottom: parent.bottom
-                        x: 1
+                        anchors.horizontalCenter: parent.horizontalCenter
                         width: 3
+                        radius: 1
                         color: Theme.borderAccent
                     }
 
@@ -1599,25 +1552,26 @@ Window {
                 }
             }
 
-            // 轨道主区域与右侧数据预览窗口之间的可拖拽调宽分隔线（视觉 1px 硬线，悬停/拖拽时居中加宽至 3px 蓝色高亮）
+            // 轨道主区域与右侧数据预览窗口之间的可拖拽调宽分隔线（常态隐藏，悬停/拖拽时显示在两者缝隙上）
             Item {
                 id: previewSplitterDivider
                 objectName: "tracksPreviewSplitter"
                 anchors.top: parent.top
                 anchors.bottom: tracksStatusBar.top
                 anchors.left: tracksMainSection.right
-                width: 1
+                anchors.leftMargin: Math.ceil(Theme.spacingXs * 0.5)
+                width: 0
                 z: 25
 
                 Rectangle {
                     objectName: "tracksPreviewSplitterHighlight"
+                    visible: previewSplitterMouse.containsMouse || previewSplitterMouse.pressed
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: (previewSplitterMouse.containsMouse || previewSplitterMouse.pressed) ? 3 : 1
-                    color: (previewSplitterMouse.containsMouse || previewSplitterMouse.pressed)
-                               ? Theme.borderAccent
-                               : Theme.borderSubtle
+                    width: 3
+                    radius: 1
+                    color: Theme.borderAccent
                 }
 
                 MouseArea {
@@ -1625,7 +1579,7 @@ Window {
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 6
+                    width: Math.max(8, Theme.spacingXs + 4)
                     acceptedButtons: Qt.LeftButton
                     hoverEnabled: true
                     preventStealing: true
@@ -1666,25 +1620,42 @@ Window {
                 }
             }
 
-            // ==================== 右侧整体数据预览窗口 ====================
+            // ==================== 右侧整体数据预览窗口（圆角矩形卡片） ====================
             Rectangle {
                 id: previewPane
                 objectName: "tracksPreviewPane"
                 anchors.top: parent.top
                 anchors.bottom: tracksStatusBar.top
-                anchors.left: previewSplitterDivider.right
+                anchors.left: tracksMainSection.right
                 anchors.right: parent.right
                 color: Theme.bgBase
                 clip: true
 
-                // 预览面板顶栏
                 Rectangle {
+                    id: previewCard
+                    objectName: "tracksPreviewCard"
+                    anchors.fill: parent
+                    anchors.leftMargin: Theme.spacingXs
+                    anchors.rightMargin: Theme.spacingXs
+                    anchors.topMargin: Theme.spacingXs
+                    anchors.bottomMargin: 0
+                    radius: Theme.dp(6)
+                    color: Theme.bgSurface
+                    border.width: 1
+                    border.color: Theme.borderSubtle
+                    clip: true
+
+                    Item {
+                        anchors.fill: parent
+                        anchors.margins: 1
+
+                // 预览面板顶栏（透明底色以完整保留卡片顶部圆角）
+                Item {
                     id: previewHeader
                     anchors.top: parent.top
                     anchors.left: parent.left
                     anchors.right: parent.right
                     height: tracksWindow.headerBarHeight
-                    color: Theme.bgHeader
 
                     Text {
                         anchors.left: parent.left
@@ -1720,14 +1691,6 @@ Window {
                                 TooltipBus.showNotice(copyPreviewJsonBtn, I18n.tr("common.copied"), ":/ui_icons/checked.png")
                             }
                         }
-                    }
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        height: 1
-                        color: Theme.borderSubtle
                     }
                 }
 
@@ -1767,21 +1730,19 @@ Window {
                         y: 8
                         spacing: 8
 
-                        // 基础元信息卡片
-                        Rectangle {
+                        // 基础元信息（直接展示在预览区域，不使用卡片样式）
+                        Item {
                             width: parent.width
-                            height: metaCol.implicitHeight + 14
-                            radius: Theme.radiusSm
-                            color: Theme.bgSurface
-                            border.width: 1
-                            border.color: Theme.borderSubtle
+                            height: metaCol.implicitHeight + 4
 
                             Column {
                                 id: metaCol
                                 anchors.left: parent.left
                                 anchors.right: parent.right
                                 anchors.top: parent.top
-                                anchors.margins: 7
+                                anchors.leftMargin: 2
+                                anchors.rightMargin: 2
+                                anchors.topMargin: 2
                                 spacing: 4
 
                                 Text {
@@ -1866,11 +1827,13 @@ Window {
                             model: tracksWindow.selectedItemDetail.records || []
 
                             Rectangle {
+                                id: recCard
                                 required property var modelData
+                                property bool expanded: true
                                 width: previewColumn.width
                                 height: recCol.implicitHeight + 14
                                 radius: Theme.radiusSm
-                                color: Theme.bgSurface
+                                color: Theme.bgBase
                                 border.width: 1
                                 border.color: Theme.borderSubtle
 
@@ -1880,29 +1843,62 @@ Window {
                                     anchors.right: parent.right
                                     anchors.top: parent.top
                                     anchors.margins: 7
-                                    spacing: 6
+                                    spacing: recCard.expanded ? 6 : 0
 
-                                    Row {
+                                    Item {
                                         width: parent.width
-                                        spacing: 6
+                                        height: Math.max(20, recTitleText.implicitHeight + 2)
 
-                                        Text {
-                                            text: I18n.tr("tracks.record_prefix") + modelData.index
-                                            font.family: Theme.fontFamily
-                                            font.pixelSize: Theme.fontSizeXs
-                                            font.weight: Font.DemiBold
-                                            color: Theme.textSecondary
+                                        Row {
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            spacing: 5
+
+                                            AppIcon {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: 10
+                                                height: 10
+                                                source: recCard.expanded
+                                                            ? ":/ui_icons/card_expanded.png"
+                                                            : ":/ui_icons/card_collapsed.png"
+                                                color: recHeaderMouse.containsMouse ? Theme.textPrimary : Theme.textSecondary
+                                            }
+
+                                            Text {
+                                                id: recTitleText
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: I18n.tr("tracks.record_prefix") + recCard.modelData.index
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                font.weight: Font.DemiBold
+                                                color: recHeaderMouse.containsMouse ? Theme.textPrimary : Theme.textSecondary
+                                            }
+
+                                            Text {
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                text: I18n.tr("tracks.arrival_prefix") + Math.round(recCard.modelData.arrivalTsMs || 0) + " ms  (" +
+                                                      (recCard.modelData.memoryText || "0 B") + ")"
+                                                font.family: Theme.monoFontFamily
+                                                font.pixelSize: Theme.monoFontSizeTiny
+                                                color: Theme.textMuted
+                                            }
                                         }
 
-                                        Text {
-                                            text: I18n.tr("tracks.arrival_prefix") + Math.round(modelData.arrivalTsMs || 0) + " ms  (" +
-                                                  (modelData.memoryText || "0 B") + ")"
-                                            font.family: Theme.monoFontFamily
-                                            font.pixelSize: Theme.monoFontSizeTiny
-                                            color: Theme.textMuted
-                                            anchors.verticalCenter: parent.verticalCenter
+                                        MouseArea {
+                                            id: recHeaderMouse
+                                            anchors.fill: parent
+                                            hoverEnabled: true
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: recCard.expanded = !recCard.expanded
                                         }
                                     }
+
+                                    Column {
+                                        id: recBodyCol
+                                        visible: recCard.expanded
+                                        width: parent.width
+                                        spacing: 6
 
                                     // 文本日志正文块
                                     Rectangle {
@@ -1910,7 +1906,7 @@ Window {
                                         width: parent.width
                                         height: logTextContent.implicitHeight + 10
                                         radius: 2
-                                        color: Theme.bgBase
+                                        color: Theme.bgSurface
                                         border.width: 1
                                         border.color: Theme.borderSubtle
 
@@ -2049,17 +2045,21 @@ Window {
                                             }
                                         }
                                     }
+                                    }
                                 }
                             }
                         }
 
-                        // 完整结构化 JSON 摘要区
+                        // 完整结构化 JSON 摘要区（可折叠卡片，默认折叠）
                         Rectangle {
+                            id: rawJsonCard
+                            objectName: "tracksPreviewRawJsonCard"
+                            property bool expanded: false
                             visible: (tracksWindow.selectedItemDetail.jsonText || "").length > 0
                             width: parent.width
                             height: jsonCol.implicitHeight + 14
                             radius: Theme.radiusSm
-                            color: Theme.bgSurface
+                            color: Theme.bgBase
                             border.width: 1
                             border.color: Theme.borderSubtle
 
@@ -2069,21 +2069,56 @@ Window {
                                 anchors.right: parent.right
                                 anchors.top: parent.top
                                 anchors.margins: 7
-                                spacing: 4
+                                spacing: rawJsonCard.expanded ? 6 : 0
 
-                                Text {
-                                    text: I18n.tr("tracks.raw_summary")
-                                    font.family: Theme.fontFamily
-                                    font.pixelSize: Theme.fontSizeXs
-                                    font.weight: Font.DemiBold
-                                    color: Theme.textSecondary
+                                Item {
+                                    id: rawJsonHeader
+                                    objectName: "tracksPreviewRawJsonHeader"
+                                    width: parent.width
+                                    height: Math.max(20, rawJsonTitleText.implicitHeight + 2)
+
+                                    Row {
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        spacing: 5
+
+                                        AppIcon {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            width: 10
+                                            height: 10
+                                            source: rawJsonCard.expanded
+                                                        ? ":/ui_icons/card_expanded.png"
+                                                        : ":/ui_icons/card_collapsed.png"
+                                            color: rawJsonHeaderMouse.containsMouse ? Theme.textPrimary : Theme.textSecondary
+                                        }
+
+                                        Text {
+                                            id: rawJsonTitleText
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: I18n.tr("tracks.raw_summary")
+                                            font.family: Theme.fontFamily
+                                            font.pixelSize: Theme.fontSizeXs
+                                            font.weight: Font.DemiBold
+                                            color: rawJsonHeaderMouse.containsMouse ? Theme.textPrimary : Theme.textSecondary
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: rawJsonHeaderMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: rawJsonCard.expanded = !rawJsonCard.expanded
+                                    }
                                 }
 
                                 Rectangle {
+                                    visible: rawJsonCard.expanded
                                     width: parent.width
                                     height: rawJsonText.implicitHeight + 10
                                     radius: 2
-                                    color: Theme.bgBase
+                                    color: Theme.bgSurface
                                     border.width: 1
                                     border.color: Theme.borderSubtle
 
@@ -2105,6 +2140,8 @@ Window {
                                 }
                             }
                         }
+                    }
+                }
                     }
                 }
             }
@@ -2188,17 +2225,9 @@ Window {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: tracksWindow.statusBarHeight
-                color: Theme.bgHeader
+                color: Theme.bgBase
 
                 readonly property string liveHint: TooltipBus.statusHintFor(tracksWindow.contentItem)
-
-                Rectangle {
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: 1
-                    color: Theme.borderSubtle
-                }
 
                 Text {
                     id: tracksStatusHintText
@@ -2221,7 +2250,6 @@ Window {
                 }
             }
         }
-    }
 
     // 顶层 Group By 下拉弹出菜单覆盖层（防止被窄顶栏裁剪，点击空白处收起）
     Item {
@@ -2292,5 +2320,6 @@ Window {
         showLabels: tracksWindow.uiDebugShowLabels
         targetRoot: tracksRoot
         extraRoots: tracksWindow.groupByPopupOpen ? [tracksGroupByMenu] : []
+    }
     }
 }

@@ -68,8 +68,8 @@ Window {
 
     width: 780
     height: 520
-    minimumWidth: 580
-    minimumHeight: 360
+    minimumWidth: Math.min(Math.round(580 * Theme.canvasScale), 1200)
+    minimumHeight: Math.min(Math.round(360 * Theme.canvasScale), 760)
 
     title: I18n.tr("dir_picker.title")
     color: Theme.bgSurface
@@ -277,7 +277,10 @@ Window {
 
     Item {
         id: pickerWindowRoot
-        anchors.fill: parent
+        width: parent.width / Theme.canvasScale
+        height: parent.height / Theme.canvasScale
+        scale: Theme.canvasScale
+        transformOrigin: Item.TopLeft
 
         // 1. 顶部路径导航栏（后退 / 前进 / 上级 / 当前路径输入 / Go / Workdir / SHARE_DIR）
         Rectangle {
@@ -308,7 +311,7 @@ Window {
                     objectName: "dirPickerBackButton"
                     anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/backward.png"
-                    iconSize: Theme.isComfortable ? 22 : 15
+                    iconSize: 15
                     borderless: true
                     enabledState: pickerWindow.canGoBack
                     tooltipText: TooltipBus.text("dir_picker.back")
@@ -319,7 +322,7 @@ Window {
                     objectName: "dirPickerForwardButton"
                     anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/forward.png"
-                    iconSize: Theme.isComfortable ? 22 : 15
+                    iconSize: 15
                     borderless: true
                     enabledState: pickerWindow.canGoForward
                     tooltipText: TooltipBus.text("dir_picker.forward")
@@ -330,7 +333,7 @@ Window {
                     objectName: "dirPickerUpButton"
                     anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/up.png"
-                    iconSize: Theme.isComfortable ? 22 : 15
+                    iconSize: 15
                     borderless: true
                     enabledState: pickerWindow.canGoUp
                     tooltipText: TooltipBus.text("dir_picker.up")
@@ -349,7 +352,7 @@ Window {
                     objectName: "dirPickerGoButton"
                     anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/go.png"
-                    iconSize: Theme.isComfortable ? 24 : 17
+                    iconSize: 17
                     borderless: true
                     tooltipText: TooltipBus.text("dir_picker.go")
                     onClicked: pickerWindow.goToInputPath()
@@ -366,7 +369,7 @@ Window {
                     objectName: "dirPickerWorkdirButton"
                     anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/workdir.png"
-                    iconSize: Theme.isComfortable ? 23 : 16
+                    iconSize: 16
                     borderless: true
                     tooltipText: TooltipBus.text("dir_picker.workdir")
                     onClicked: pickerWindow.goToWorkingDirectory()
@@ -376,7 +379,7 @@ Window {
                     objectName: "dirPickerSharedDirButton"
                     anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/favorites.png"
-                    iconSize: Theme.isComfortable ? 23 : 16
+                    iconSize: 16
                     borderless: true
                     tooltipText: TooltipBus.text("dir_picker.shared_dir")
                     onClicked: pickerWindow.goToSharedLogDirectory()
@@ -982,7 +985,7 @@ Window {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.bottom: parent.bottom
-            height: Theme.isComfortable ? 52 : 42
+            height: 42
             color: Theme.bgHeader
 
             Rectangle {
@@ -1046,7 +1049,6 @@ Window {
                 }
             }
         }
-    }
 
     // 独立窗口内点击穿透悬浮提示层
     AppTooltipLayer {
@@ -1080,7 +1082,7 @@ Window {
                 if (!t.item || !t.item.visible || t.item.width <= 0 || t.item.height <= 0) {
                     continue
                 }
-                const pt = t.item.mapToItem(pickerWindow.contentItem, 0, 0)
+                const pt = t.item.mapToItem(pickerWindowRoot, 0, 0)
                 out.push({
                     elemId: t.id,
                     label: t.label,
@@ -1093,5 +1095,6 @@ Window {
             }
             return out
         }
+    }
     }
 }

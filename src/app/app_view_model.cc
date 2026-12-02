@@ -403,16 +403,12 @@ QString AppViewModel::IconStyleString() const {
     return QString::fromStdString(IconStyleToString(controller_.GetState().icon_style));
 }
 
-QString AppViewModel::LayoutDensityString() const {
-    return QString::fromStdString(LayoutDensityToString(controller_.GetState().layout_density));
+QString AppViewModel::CanvasScaleString() const {
+    return QString::fromStdString(CanvasScaleToString(controller_.GetState().canvas_scale));
 }
 
-QString AppViewModel::UiScaleString() const {
-    return QString::fromStdString(UiScaleToString(controller_.GetState().ui_scale));
-}
-
-double AppViewModel::UiScaleFactor() const {
-    return UiScaleToFactor(controller_.GetState().ui_scale);
+double AppViewModel::CanvasScaleFactor() const {
+    return CanvasScaleToFactor(controller_.GetState().canvas_scale);
 }
 
 QString AppViewModel::LanguageString() const {
@@ -1368,10 +1364,11 @@ QVariantList AppViewModel::WorkspaceConfigGroups() const {
 
         // 2) 再输出用户在 config.json 中自行新增的自定义字段（bool -> checkbox，其余基础类型 ->
         // text_input）
-        for (const auto& [key, val] : *group_fields) {
+        auto append_custom_field = [&](const std::string& key, const JsonValue& val) {
             if (emitted_keys.count(key) > 0 || val.IsNull() || val.IsObject() || val.IsArray()) {
-                continue;
+                return;
             }
+            emitted_keys.insert(key);
             const bool is_bool = val.IsBool();
             QString widget_str =
                 is_bool ? QStringLiteral("checkbox") : QStringLiteral("text_input");
@@ -1414,6 +1411,19 @@ QVariantList AppViewModel::WorkspaceConfigGroups() const {
             entry.insert(QStringLiteral("options"), options_list);
             entry.insert(QStringLiteral("visible"), is_visible);
             items.append(entry);
+        };
+
+        if (group_spec == nullptr && group_name == "algorithm") {
+            static const char* const kAlgoFallbackOrder[] = {
+                "mode", "server_binary", "endpoint", "output_prefix"};
+            for (const char* ordered_key : kAlgoFallbackOrder) {
+                if (const auto* found = group_val.FindField(ordered_key); found != nullptr) {
+                    append_custom_field(ordered_key, *found);
+                }
+            }
+        }
+        for (const auto& [key, val] : *group_fields) {
+            append_custom_field(key, val);
         }
 
         if (!items.isEmpty()) {
@@ -2783,16 +2793,10 @@ void AppViewModel::setIconStyle(const QString& style) {
     controller_.ExecuteCommand("ui.set_icon_style", args);
 }
 
-void AppViewModel::setLayoutDensity(const QString& density) {
-    JsonValue args = JsonValue::MakeObject();
-    args.SetField("density", density.toStdString());
-    controller_.ExecuteCommand("ui.set_layout_density", args);
-}
-
-void AppViewModel::setUiScale(const QString& scale) {
+void AppViewModel::setCanvasScale(const QString& scale) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("scale", scale.toStdString());
-    controller_.ExecuteCommand("ui.set_ui_scale", args);
+    controller_.ExecuteCommand("ui.set_canvas_scale", args);
 }
 
 void AppViewModel::setLanguage(const QString& language) {

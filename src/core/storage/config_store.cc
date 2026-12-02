@@ -212,16 +212,10 @@ bool ConfigStore::LoadPreferences(AppPreferences& out_prefs) const {
             out_prefs.icon_style = style;
         }
     }
-    if (const auto* v = parsed->FindField("layout_density"); v && v->AsString()) {
-        LayoutDensity density = LayoutDensity::Compact;
-        if (TryParseLayoutDensity(*v->AsString(), density)) {
-            out_prefs.layout_density = density;
-        }
-    }
-    if (const auto* v = parsed->FindField("ui_scale"); v && v->AsString()) {
-        UiScale scale = UiScale::Scale100;
-        if (TryParseUiScale(*v->AsString(), scale)) {
-            out_prefs.ui_scale = scale;
+    if (const auto* v = parsed->FindField("canvas_scale"); v && v->AsString()) {
+        CanvasScale scale = CanvasScale::Scale100;
+        if (TryParseCanvasScale(*v->AsString(), scale)) {
+            out_prefs.canvas_scale = scale;
         }
     }
     if (const auto* v = parsed->FindField("language"); v && v->AsString()) {
@@ -328,8 +322,7 @@ bool ConfigStore::SavePreferences(const AppPreferences& prefs) const {
     JsonValue root = JsonValue::MakeObject();
     root.SetField("theme", ThemeModeToString(prefs.theme));
     root.SetField("icon_style", IconStyleToString(prefs.icon_style));
-    root.SetField("layout_density", LayoutDensityToString(prefs.layout_density));
-    root.SetField("ui_scale", UiScaleToString(prefs.ui_scale));
+    root.SetField("canvas_scale", CanvasScaleToString(prefs.canvas_scale));
     root.SetField("language", UiLanguageToString(prefs.language));
     root.SetField("async_load_mode", AsyncLoadModeToString(prefs.async_load_mode));
     root.SetField("ui_font", prefs.ui_font);

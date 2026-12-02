@@ -22,12 +22,12 @@ Window {
     readonly property int targetWidth: rowWidth + contentPadding * 2
     readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2
 
-    width: targetWidth
-    height: targetHeight
-    minimumWidth: targetWidth
-    minimumHeight: targetHeight
-    maximumWidth: targetWidth
-    maximumHeight: targetHeight
+    width: Math.round(targetWidth * Theme.canvasScale)
+    height: Math.round(targetHeight * Theme.canvasScale)
+    minimumWidth: Math.round(targetWidth * Theme.canvasScale)
+    minimumHeight: Math.round(targetHeight * Theme.canvasScale)
+    maximumWidth: Math.round(targetWidth * Theme.canvasScale)
+    maximumHeight: Math.round(targetHeight * Theme.canvasScale)
 
     title: I18n.tr("unsaved.title")
     color: Theme.bgSurface
@@ -50,7 +50,10 @@ Window {
 
     Item {
         id: unsavedWindowRoot
-        anchors.fill: parent
+        width: unsavedWindow.targetWidth
+        height: unsavedWindow.targetHeight
+        scale: Theme.canvasScale
+        transformOrigin: Item.TopLeft
 
         Column {
             id: contentColumn
@@ -99,7 +102,6 @@ Window {
                 }
             }
         }
-    }
 
     // 独立窗口内点击穿透悬浮提示层
     AppTooltipLayer {
@@ -114,5 +116,6 @@ Window {
         active: unsavedWindow.visible && unsavedWindow.uiDebugActive
         showLabels: unsavedWindow.uiDebugShowLabels
         targetRoot: contentColumn
+    }
     }
 }

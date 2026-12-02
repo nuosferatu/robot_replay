@@ -15,8 +15,7 @@ namespace robot_replay {
 struct AppPreferences {
     ThemeMode theme = ThemeMode::Dark;
     IconStyle icon_style = IconStyle::Rounded;
-    LayoutDensity layout_density = LayoutDensity::Compact;
-    UiScale ui_scale = UiScale::Scale100;
+    CanvasScale canvas_scale = CanvasScale::Scale100;
     UiLanguage language = UiLanguage::En;
     AsyncLoadMode async_load_mode = AsyncLoadMode::FullSpeed;
     std::string ui_font = "sarasa_ui_sc";

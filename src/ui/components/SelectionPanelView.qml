@@ -16,6 +16,9 @@ Item {
     property int defaultDetachedWidth: 300
     property bool optionsExpanded: false
     property var popupController: null
+    property bool reorderable: false
+    property bool canMoveUp: false
+    property bool canMoveDown: false
 
     property alias detached: panel.detached
     readonly property bool isDockedVisible: panel.isDockedVisible
@@ -26,6 +29,8 @@ Item {
     signal closeRequested()
     signal detachRequested()
     signal docked()
+    signal moveUpRequested()
+    signal moveDownRequested()
 
     visible: isDockedVisible
 
@@ -49,10 +54,15 @@ Item {
         uiDebugActive: root.uiDebugActive
         uiDebugShowLabels: root.uiDebugShowLabels
         statusBarDefaultHint: I18n.tr("selection.default_hint")
+        reorderable: root.reorderable
+        canMoveUp: root.canMoveUp
+        canMoveDown: root.canMoveDown
 
         onDetachRequested: root.detachRequested()
         onDocked: root.docked()
         onCloseRequested: root.closeRequested()
+        onMoveUpRequested: root.moveUpRequested()
+        onMoveDownRequested: root.moveDownRequested()
 
         Item {
             anchors.fill: parent

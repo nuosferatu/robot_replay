@@ -16,6 +16,9 @@ Item {
     property bool uiDebugShowLabels: true
     property int defaultDetachedWidth: 360
     property var popupController: null
+    property bool reorderable: false
+    property bool canMoveUp: false
+    property bool canMoveDown: false
 
     // 纯运行期折叠状态表（key -> true 表示用户已手动折叠；缺省 false 即默认展开，不写入布局配置）
     property var collapsedGroupMap: ({})
@@ -30,6 +33,8 @@ Item {
     signal closeRequested()
     signal detachRequested()
     signal docked()
+    signal moveUpRequested()
+    signal moveDownRequested()
 
     visible: isDockedVisible
 
@@ -107,10 +112,15 @@ Item {
         uiDebugActive: root.uiDebugActive
         uiDebugShowLabels: root.uiDebugShowLabels
         statusBarDefaultHint: I18n.tr("images.default_hint")
+        reorderable: root.reorderable
+        canMoveUp: root.canMoveUp
+        canMoveDown: root.canMoveDown
 
         onDetachRequested: root.detachRequested()
         onDocked: root.docked()
         onCloseRequested: root.closeRequested()
+        onMoveUpRequested: root.moveUpRequested()
+        onMoveDownRequested: root.moveDownRequested()
 
         Item {
             anchors.fill: parent

@@ -2,7 +2,9 @@
   "panel": {
     "close": "Close panel",
     "float": "Float Window",
-    "dock": "Dock Window"
+    "dock": "Dock Window",
+    "move_up": "Move panel up",
+    "move_down": "Move panel down"
   },
   "popup": {
     "delete_item": "Remove from history"
@@ -204,13 +206,11 @@
     "theme_label": "Choose the application color appearance. Manually switch between 'Dark' and 'Light' themes for the interface and 3D viewport.",
     "theme_dark": "Always use the dark industrial color theme for UI panels and the 3D viewport.",
     "theme_light": "Always use the light industrial color theme for UI panels and the 3D viewport.",
-    "layout_density_label": "Choose UI layout density: 'Compact' maximizes information density, while 'Comfortable' increases control sizes and spacing.",
-    "layout_density_compact": "Compact: traditional high-density industrial layout with tight control heights and spacing.",
-    "layout_density_comfortable": "Comfortable: relaxed layout with taller controls, wider click targets, and more breathing room between elements.",
-    "ui_scale_label": "Choose the overall UI scaling factor (100%, 125%, or 150%) for fonts, controls, and panels without affecting 3D viewport sharpness.",
-    "ui_scale_100": "100%: default native 1:1 UI scaling.",
-    "ui_scale_125": "125%: moderately enlarged UI fonts, controls, and panels for high-resolution displays.",
-    "ui_scale_150": "150%: large UI scaling for 4K / high-DPI monitors or easier readability.",
+    "canvas_scale_label": "Strictly scale the entire UI canvas proportionally (100%, 125%, 150%, or 200%) without altering internal layout or proportions.",
+    "canvas_scale_100": "100%: native 1:1 proportional canvas scale.",
+    "canvas_scale_125": "125%: scale the entire UI proportionally to 125% without changing layout.",
+    "canvas_scale_150": "150%: scale the entire UI proportionally to 150% without changing layout.",
+    "canvas_scale_200": "200%: scale the entire UI proportionally to 200% without changing layout.",
     "app_icon_label": "Choose how the Robot Replay application icon is presented in the macOS Dock and app switcher.",
     "app_icon_rounded": "Display the Robot Replay icon inside a rounded dark tile background.",
     "app_icon_borderless": "Display the Robot Replay icon directly without a surrounding background tile.",

@@ -14,8 +14,8 @@ Window {
 
     width: 1360
     height: 840
-    minimumWidth: Math.min(Theme.dp(Theme.isComfortable ? 1120 : 980), 1400)
-    minimumHeight: Math.min(Theme.dp(620), 820)
+    minimumWidth: Math.min(Math.round(Theme.dp(980) * Theme.canvasScale), 1400)
+    minimumHeight: Math.min(Math.round(Theme.dp(620) * Theme.canvasScale), 820)
     visible: true
     color: Theme.bgBase
     title: "Robot Replay"
@@ -237,6 +237,46 @@ Window {
             return
         }
         AppViewModel.setPanelDockMode(panelKey, mode)
+    }
+
+    function movePanelInSidebar(side, dockArea, panelKey, delta) {
+        const docked = dockArea.dockedPanelKeys()
+        const pos = docked.indexOf(panelKey)
+        const targetPos = pos + delta
+        if (pos < 0 || targetPos < 0 || targetPos >= docked.length) {
+            return
+        }
+        const otherKey = docked[targetPos]
+        const defaultOrder = (side === "left")
+                                 ? ["displays", "selection"]
+                                 : ["details", "images", "logs", "debug"]
+        let nextOrder = []
+        const curOrder = dockArea.panelOrder || []
+        for (let i = 0; i < curOrder.length; ++i) {
+            if (nextOrder.indexOf(curOrder[i]) < 0) {
+                nextOrder.push(curOrder[i])
+            }
+        }
+        for (let i = 0; i < defaultOrder.length; ++i) {
+            if (nextOrder.indexOf(defaultOrder[i]) < 0) {
+                nextOrder.push(defaultOrder[i])
+            }
+        }
+        const idxA = nextOrder.indexOf(panelKey)
+        const idxB = nextOrder.indexOf(otherKey)
+        if (idxA < 0 || idxB < 0) {
+            return
+        }
+        nextOrder[idxA] = otherKey
+        nextOrder[idxB] = panelKey
+        dockArea.panelOrder = nextOrder
+        if (dockArea.refreshDockedLayout) {
+            dockArea.refreshDockedLayout()
+        }
+        dockArea.splitRevision++
+        if (!mainWindow.syncingWorkspaceLayout && !mainWindow.shuttingDown) {
+            AppViewModel.setSidebarLayout(side, dockArea.panelOrder, dockArea.panelWeights)
+        }
     }
 
     function syncPanelDetachedState(panelObj, isVisible, desiredPos) {
@@ -1251,14 +1291,8 @@ Window {
 
     Binding {
         target: Theme
-        property: "density"
-        value: AppViewModel.layoutDensity
-    }
-
-    Binding {
-        target: Theme
-        property: "uiScale"
-        value: AppViewModel.uiScaleFactor
+        property: "canvasScale"
+        value: AppViewModel.canvasScaleFactor
     }
 
     Binding {
@@ -1476,6 +1510,14 @@ Window {
             mainWindow.pendingWorkspaceTarget = ""
         }
     }
+
+    // 全局等比画布缩放容器：严格按 Theme.canvasScale 等比缩放，完全不影响内部任何布局与比例
+    Item {
+        id: scaledRoot
+        width: parent.width / Theme.canvasScale
+        height: parent.height / Theme.canvasScale
+        scale: Theme.canvasScale
+        transformOrigin: Item.TopLeft
 
     // 主窗口独立点击穿透悬浮提示层（位于弹窗之上、UI Debug 框线之下）
     AppTooltipLayer {
@@ -1743,7 +1785,7 @@ Window {
                 objectName: "browseButton"
                 anchors.verticalCenter: parent.verticalCenter
                 iconSource: ":/ui_icons/browse.png"
-                iconSize: Theme.isComfortable ? 24 : 16
+                iconSize: 16
                 borderless: true
                 enabledState: mainWindow.playbackStopped
                 tooltipText: TooltipBus.text("topbar.browse_button")
@@ -1764,13 +1806,13 @@ Window {
 
                 Rectangle {
                     objectName: "topBarWorkspaceDividerHighlight"
+                    visible: topBarDividerMouse.containsMouse || topBarDividerMouse.pressed
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: (topBarDividerMouse.containsMouse || topBarDividerMouse.pressed) ? 3 : 1
-                    color: (topBarDividerMouse.containsMouse || topBarDividerMouse.pressed)
-                               ? Theme.borderAccent
-                               : Theme.borderSubtle
+                    width: 3
+                    radius: 1
+                    color: Theme.borderAccent
                 }
 
                 MouseArea {
@@ -1788,7 +1830,7 @@ Window {
 
                     onPressed: function(mouse) {
                         TooltipBus.hideAll()
-                        pressGlobalX = mapToItem(mainWindow.contentItem, mouse.x, 0).x
+                        pressGlobalX = mapToItem(scaledRoot, mouse.x, 0).x
                         startDropdownWidth = workspaceDropdown.width
                     }
 
@@ -1796,7 +1838,7 @@ Window {
                         if (!pressed) {
                             return
                         }
-                        const curX = mapToItem(mainWindow.contentItem, mouse.x, 0).x
+                        const curX = mapToItem(scaledRoot, mouse.x, 0).x
                         const nextWidth = Math.round(startDropdownWidth - (curX - pressGlobalX))
                         mainWindow.workspaceDropdownCustomWidth = Math.max(
                             workspaceDropdown.minWidthLimit,
@@ -1856,7 +1898,7 @@ Window {
                 objectName: "workspaceConfigButton"
                 anchors.verticalCenter: parent.verticalCenter
                 iconSource: ":/ui_icons/configuration.png"
-                iconSize: Theme.isComfortable ? 24 : 16
+                iconSize: 16
                 borderless: true
                 enabledState: mainWindow.playbackStopped
                 tooltipText: TooltipBus.text("topbar.workspace_config_button")
@@ -2014,14 +2056,6 @@ Window {
                 }
             }
         }
-
-        Rectangle {
-            anchors.bottom: parent.bottom
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 1
-            color: Theme.borderSubtle
-        }
     }
 
     // -------------------- 中央主工作区（左停靠栏：Displays + Selection / 3D 视口 / 右停靠栏：Logs + Debug） --------------------
@@ -2044,6 +2078,24 @@ Window {
             property var panelWeights: ({ "displays": 0.5, "selection": 0.5 })
             property int splitRevision: 0
             readonly property int minPaneHeight: 80
+            readonly property int cardGap: Theme.spacingXs
+
+            function cardY(slot, total) {
+                if (total <= 0) {
+                    return 0
+                }
+                const topPad = (slot === 0) ? 0 : Math.ceil(cardGap * 0.5)
+                return slotY(slot, total) + topPad
+            }
+
+            function cardHeight(slot, total) {
+                if (total <= 0) {
+                    return 0
+                }
+                const topPad = (slot === 0) ? 0 : Math.ceil(cardGap * 0.5)
+                const botPad = (slot + 1 >= total) ? 0 : Math.floor(cardGap * 0.5)
+                return Math.max(0, slotHeight(slot, total) - topPad - botPad)
+            }
 
             function isPanelKeyDockedVisible(key) {
                 if (key === "displays") {
@@ -2171,24 +2223,23 @@ Window {
             readonly property int dividerY: dockedCount > 1 ? slotY(1, dockedCount) : Math.max(0, height)
             visible: dockedCount > 0
 
+            Rectangle {
+                anchors.fill: parent
+                color: Theme.bgBase
+            }
+
             // 左侧可调宽显示边栏（DISPLAYS）
             AppPanel {
                 id: leftPanel
                 objectName: "leftPanel"
                 panelVisible: AppViewModel.leftPanelVisible
-                x: 0
+                x: leftDockArea.cardGap
                 y: leftPanel.isDockedVisible
-                       ? (leftDockArea.displaysSlot > 0
-                              ? (leftDockArea.slotY(leftDockArea.displaysSlot, leftDockArea.dockedCount) + 1)
-                              : 0)
+                       ? leftDockArea.cardY(leftDockArea.displaysSlot, leftDockArea.dockedCount)
                        : 0
-                width: leftDockArea.width
+                width: Math.max(0, leftDockArea.width - leftDockArea.cardGap * 2)
                 height: leftPanel.isDockedVisible
-                            ? Math.max(
-                                  0,
-                                  leftDockArea.slotHeight(leftDockArea.displaysSlot, leftDockArea.dockedCount) -
-                                  (leftDockArea.displaysSlot > 0 ? 1 : 0)
-                              )
+                            ? leftDockArea.cardHeight(leftDockArea.displaysSlot, leftDockArea.dockedCount)
                             : 0
                 title: I18n.tr("panel.displays")
                 windowTitle: I18n.tr("panel.displays")
@@ -2196,6 +2247,12 @@ Window {
                 detachedDefaultHeight: 620
                 uiDebugActive: mainWindow.uiDebugSecondaryActive
                 uiDebugShowLabels: mainWindow.uiDebugShowLabels
+                reorderable: true
+                canMoveUp: leftPanel.isDockedVisible && leftDockArea.displaysSlot > 0
+                canMoveDown: leftPanel.isDockedVisible && leftDockArea.displaysSlot >= 0 &&
+                             (leftDockArea.displaysSlot + 1) < leftDockArea.dockedCount
+                onMoveUpRequested: mainWindow.movePanelInSidebar("left", leftDockArea, "displays", -1)
+                onMoveDownRequested: mainWindow.movePanelInSidebar("left", leftDockArea, "displays", 1)
             onDetachRequested: mainWindow.closePopup()
             onDetachedChanged: {
                 if (leftPanel.detached) {
@@ -4765,7 +4822,7 @@ Window {
             }
         }
 
-            // 左侧边栏相邻面板可拖拽调高分隔线（视觉 1px 硬线，悬停/拖拽时居中加宽至 3px 蓝色高亮 + 6px 拖拽热区）
+            // 左侧边栏相邻圆角面板之间的可拖拽调高分隔线（常态隐藏，悬停/拖拽时显示 3px 蓝色高亮 + 8px 拖拽热区）
             Item {
                 id: selectionTopDivider
                 objectName: "leftDockSplitter"
@@ -4778,13 +4835,15 @@ Window {
 
                 Rectangle {
                     objectName: "leftDockSplitterHighlight"
+                    visible: leftDockResizeMouse.containsMouse || leftDockResizeMouse.pressed
                     anchors.left: parent.left
+                    anchors.leftMargin: leftDockArea.cardGap
                     anchors.right: parent.right
+                    anchors.rightMargin: leftDockArea.cardGap
                     anchors.verticalCenter: parent.verticalCenter
-                    height: (leftDockResizeMouse.containsMouse || leftDockResizeMouse.pressed) ? 3 : 1
-                    color: (leftDockResizeMouse.containsMouse || leftDockResizeMouse.pressed)
-                               ? Theme.borderAccent
-                               : Theme.borderSubtle
+                    height: 3
+                    radius: 1
+                    color: Theme.borderAccent
                 }
 
                 MouseArea {
@@ -4793,7 +4852,7 @@ Window {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    height: 6
+                    height: Math.max(8, leftDockArea.cardGap + 4)
                     acceptedButtons: Qt.LeftButton
                     hoverEnabled: true
                     preventStealing: true
@@ -4843,24 +4902,24 @@ Window {
             SelectionPanelView {
                 id: selectionPanel
                 panelVisible: AppViewModel.selectionPanelVisible
-                x: 0
+                x: leftDockArea.cardGap
                 y: selectionPanel.isDockedVisible
-                       ? (leftDockArea.selectionSlot > 0
-                              ? (leftDockArea.slotY(leftDockArea.selectionSlot, leftDockArea.dockedCount) + 1)
-                              : 0)
+                       ? leftDockArea.cardY(leftDockArea.selectionSlot, leftDockArea.dockedCount)
                        : 0
-                width: leftDockArea.width
+                width: Math.max(0, leftDockArea.width - leftDockArea.cardGap * 2)
                 height: selectionPanel.isDockedVisible
-                            ? Math.max(
-                                  0,
-                                  leftDockArea.slotHeight(leftDockArea.selectionSlot, leftDockArea.dockedCount) -
-                                  (leftDockArea.selectionSlot > 0 ? 1 : 0)
-                              )
+                            ? leftDockArea.cardHeight(leftDockArea.selectionSlot, leftDockArea.dockedCount)
                             : 0
                 defaultDetachedWidth: Math.max(300, mainWindow.leftPanelWidth)
                 uiDebugActive: mainWindow.uiDebugSecondaryActive
                 uiDebugShowLabels: mainWindow.uiDebugShowLabels
                 popupController: mainWindow
+                reorderable: true
+                canMoveUp: selectionPanel.isDockedVisible && leftDockArea.selectionSlot > 0
+                canMoveDown: selectionPanel.isDockedVisible && leftDockArea.selectionSlot >= 0 &&
+                             (leftDockArea.selectionSlot + 1) < leftDockArea.dockedCount
+                onMoveUpRequested: mainWindow.movePanelInSidebar("left", leftDockArea, "selection", -1)
+                onMoveDownRequested: mainWindow.movePanelInSidebar("left", leftDockArea, "selection", 1)
                 onDetachRequested: mainWindow.closePopup()
                 onDetachedChanged: {
                     if (selectionPanel.detached) {
@@ -4888,7 +4947,7 @@ Window {
             }
         }
 
-        // 左侧边栏可拖拽调宽分隔线（视觉 1px 硬线，悬停/拖拽时居中加宽至 3px 蓝色高亮 + 6px 拖拽热区）
+        // 左侧边栏可拖拽调宽分隔线（常态隐藏，悬停/拖拽时居中显示在侧边栏与视口之间的缝隙上 + 8px 拖拽热区）
         Item {
             id: leftDivider
             objectName: "leftSidebarSplitter"
@@ -4896,18 +4955,19 @@ Window {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.left: leftDockArea.right
-            width: 1
+            anchors.leftMargin: -Math.ceil(leftDockArea.cardGap * 0.5)
+            width: 0
             z: 30
 
             Rectangle {
                 objectName: "leftSidebarSplitterHighlight"
+                visible: leftResizeMouse.containsMouse || leftResizeMouse.pressed
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: (leftResizeMouse.containsMouse || leftResizeMouse.pressed) ? 3 : 1
-                color: (leftResizeMouse.containsMouse || leftResizeMouse.pressed)
-                           ? Theme.borderAccent
-                           : Theme.borderSubtle
+                width: 3
+                radius: 1
+                color: Theme.borderAccent
             }
 
             MouseArea {
@@ -4916,7 +4976,7 @@ Window {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 6
+                width: Math.max(8, leftDockArea.cardGap + 4)
                 acceptedButtons: Qt.LeftButton
                 hoverEnabled: true
                 preventStealing: true
@@ -4956,14 +5016,25 @@ Window {
             id: viewportContainer
             anchors.top: parent.top
             anchors.bottom: parent.bottom
-            anchors.left: leftDockArea.visible ? leftDivider.right : parent.left
-            anchors.right: rightDockArea.visible ? rightDivider.left : parent.right
+            anchors.left: leftDockArea.visible ? leftDockArea.right : parent.left
+            anchors.right: rightDockArea.visible ? rightDockArea.left : parent.right
             clip: true
+
+            Rectangle {
+                anchors.fill: parent
+                color: Theme.bgBase
+            }
 
             GlViewport {
                 id: glViewport
                 objectName: "glViewport"
-                anchors.fill: parent
+                // 反向抵消外层 canvasScale，使 OpenGL FBO 始终按屏幕原生分辨率 1:1 渲染（避免放大发糊）
+                x: leftDockArea.visible ? 0 : Theme.spacingXs
+                y: 0
+                width: Math.max(0, parent.width - (leftDockArea.visible ? 0 : Theme.spacingXs) - (rightDockArea.visible ? 0 : Theme.spacingXs)) * Theme.canvasScale
+                height: parent.height * Theme.canvasScale
+                scale: 1.0 / Theme.canvasScale
+                transformOrigin: Item.TopLeft
 
                 showGrid: AppViewModel.showGrid
                 showAxes: AppViewModel.showAxes
@@ -4994,11 +5065,16 @@ Window {
                 objectName: "selectionBoxOverlay"
                 anchors.fill: parent
                 visible: glViewport.selectionDragging &&
-                         glViewport.selectionRect.width > 1 &&
-                         glViewport.selectionRect.height > 1
+                         boxRect.width > 1 &&
+                         boxRect.height > 1
                 z: 10
 
-                readonly property rect boxRect: glViewport.selectionRect
+                readonly property rect boxRect: Qt.rect(
+                    glViewport.selectionRect.x / Theme.canvasScale,
+                    glViewport.selectionRect.y / Theme.canvasScale,
+                    glViewport.selectionRect.width / Theme.canvasScale,
+                    glViewport.selectionRect.height / Theme.canvasScale
+                )
                 onBoxRectChanged: requestPaint()
                 onVisibleChanged: if (visible) requestPaint()
 
@@ -5134,9 +5210,58 @@ Window {
                 statusHint: TooltipBus.text("status.reset_view_button")
                 onClicked: AppViewModel.resetCamera()
             }
+            // 遮罩 OpenGL 矩形视口四角超出圆角矩形之外的像素，避免出现亮色小角落残留
+            Repeater {
+                model: 4
+
+                Canvas {
+                    id: cornerMaskCanvas
+                    required property int index
+                    readonly property int r: Theme.dp(6)
+                    readonly property color maskColor: Theme.bgBase
+                    width: r
+                    height: r
+                    z: 19
+                    anchors.top: (index === 0 || index === 1) ? viewportBorder.top : undefined
+                    anchors.bottom: (index === 2 || index === 3) ? viewportBorder.bottom : undefined
+                    anchors.left: (index === 0 || index === 2) ? viewportBorder.left : undefined
+                    anchors.right: (index === 1 || index === 3) ? viewportBorder.right : undefined
+                    onMaskColorChanged: requestPaint()
+                    onRChanged: requestPaint()
+                    onPaint: {
+                        const ctx = getContext("2d")
+                        ctx.reset()
+                        ctx.fillStyle = String(maskColor)
+                        ctx.fillRect(0, 0, width, height)
+                        ctx.globalCompositeOperation = "destination-out"
+                        ctx.beginPath()
+                        const cx = (index === 0 || index === 2) ? r : 0
+                        const cy = (index === 0 || index === 1) ? r : 0
+                        ctx.arc(cx, cy, r, 0, Math.PI * 2, false)
+                        ctx.fill()
+                    }
+                }
+            }
+
+            // 渲染视口圆角矩形边框（上下左右 1px 轮廓线）
+            Rectangle {
+                id: viewportBorder
+                objectName: "viewportBorder"
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.leftMargin: leftDockArea.visible ? 0 : Theme.spacingXs
+                anchors.right: parent.right
+                anchors.rightMargin: rightDockArea.visible ? 0 : Theme.spacingXs
+                z: 20
+                color: "transparent"
+                radius: Theme.dp(6)
+                border.width: 1
+                border.color: Theme.borderSubtle
+            }
         }
 
-        // 右侧停靠栏可拖拽调宽分隔线（视觉 1px 硬线，悬停/拖拽时居中加宽至 3px 蓝色高亮 + 6px 拖拽热区）
+        // 右侧停靠栏可拖拽调宽分隔线（常态隐藏，悬停/拖拽时居中显示在视口与侧边栏之间的缝隙上 + 8px 拖拽热区）
         Item {
             id: rightDivider
             objectName: "rightSidebarSplitter"
@@ -5144,18 +5269,19 @@ Window {
             anchors.top: parent.top
             anchors.bottom: parent.bottom
             anchors.right: rightDockArea.left
-            width: 1
+            anchors.rightMargin: -Math.ceil(rightDockArea.cardGap * 0.5)
+            width: 0
             z: 30
 
             Rectangle {
                 objectName: "rightSidebarSplitterHighlight"
+                visible: rightResizeMouse.containsMouse || rightResizeMouse.pressed
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: (rightResizeMouse.containsMouse || rightResizeMouse.pressed) ? 3 : 1
-                color: (rightResizeMouse.containsMouse || rightResizeMouse.pressed)
-                           ? Theme.borderAccent
-                           : Theme.borderSubtle
+                width: 3
+                radius: 1
+                color: Theme.borderAccent
             }
 
             MouseArea {
@@ -5164,7 +5290,7 @@ Window {
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 6
+                width: Math.max(8, rightDockArea.cardGap + 4)
                 acceptedButtons: Qt.LeftButton
                 hoverEnabled: true
                 preventStealing: true
@@ -5215,6 +5341,7 @@ Window {
             property int splitRevision: 0
             property bool anySplitterPressed: false
             readonly property int minPaneHeight: 72
+            readonly property int cardGap: Theme.spacingXs
             readonly property int detailsSlot: dockedSlotMap["details"] !== undefined ? dockedSlotMap["details"] : 0
             readonly property int imagesSlot: dockedSlotMap["images"] !== undefined ? dockedSlotMap["images"] : 0
             readonly property int logsSlot: dockedSlotMap["logs"] !== undefined ? dockedSlotMap["logs"] : 0
@@ -5372,22 +5499,49 @@ Window {
                 return Math.max(0, bounds[slot + 1] - bounds[slot])
             }
 
+            function cardY(slot, total) {
+                if (total <= 0) {
+                    return 0
+                }
+                const topPad = (slot === 0) ? 0 : Math.ceil(cardGap * 0.5)
+                return slotY(slot, total) + topPad
+            }
+
+            function cardHeight(slot, total) {
+                if (total <= 0) {
+                    return 0
+                }
+                const topPad = (slot === 0) ? 0 : Math.ceil(cardGap * 0.5)
+                const botPad = (slot + 1 >= total) ? 0 : Math.floor(cardGap * 0.5)
+                return Math.max(0, slotHeight(slot, total) - topPad - botPad)
+            }
+
             Component.onCompleted: refreshDockedLayout()
+
+            Rectangle {
+                anchors.fill: parent
+                color: Theme.bgBase
+            }
 
             // 右侧 Details 键值文本面板（默认停靠右侧边栏）
             DetailsPanelView {
                 id: detailsPanel
                 panelVisible: AppViewModel.detailsPanelVisible
-                showTopDivider: rightDockArea.detailsSlot > 0
+                showTopDivider: false
                 uiDebugActive: mainWindow.uiDebugSecondaryActive
                 uiDebugShowLabels: mainWindow.uiDebugShowLabels
                 defaultDetachedWidth: Math.max(360, mainWindow.rightPanelWidth)
                 popupController: mainWindow
+                reorderable: true
+                canMoveUp: detailsPanel.isDockedVisible && rightDockArea.detailsSlot > 0
+                canMoveDown: detailsPanel.isDockedVisible && (rightDockArea.detailsSlot + 1) < rightDockArea.totalDockedCount
+                onMoveUpRequested: mainWindow.movePanelInSidebar("right", rightDockArea, "details", -1)
+                onMoveDownRequested: mainWindow.movePanelInSidebar("right", rightDockArea, "details", 1)
 
-                x: 0
-                width: rightDockArea.width
-                y: isDockedVisible ? rightDockArea.slotY(rightDockArea.detailsSlot, rightDockArea.totalDockedCount) : 0
-                height: isDockedVisible ? rightDockArea.slotHeight(rightDockArea.detailsSlot, rightDockArea.totalDockedCount) : 0
+                x: rightDockArea.cardGap
+                width: Math.max(0, rightDockArea.width - rightDockArea.cardGap * 2)
+                y: isDockedVisible ? rightDockArea.cardY(rightDockArea.detailsSlot, rightDockArea.totalDockedCount) : 0
+                height: isDockedVisible ? rightDockArea.cardHeight(rightDockArea.detailsSlot, rightDockArea.totalDockedCount) : 0
 
                 onIsDockedVisibleChanged: rightDockArea.refreshDockedLayout()
                 onDetachRequested: mainWindow.closePopup()
@@ -5426,16 +5580,21 @@ Window {
             ImagesPanelView {
                 id: imagesPanel
                 panelVisible: AppViewModel.imagesPanelVisible
-                showTopDivider: rightDockArea.imagesSlot > 0
+                showTopDivider: false
                 uiDebugActive: mainWindow.uiDebugSecondaryActive
                 uiDebugShowLabels: mainWindow.uiDebugShowLabels
                 defaultDetachedWidth: Math.max(380, mainWindow.rightPanelWidth)
                 popupController: mainWindow
+                reorderable: true
+                canMoveUp: imagesPanel.isDockedVisible && rightDockArea.imagesSlot > 0
+                canMoveDown: imagesPanel.isDockedVisible && (rightDockArea.imagesSlot + 1) < rightDockArea.totalDockedCount
+                onMoveUpRequested: mainWindow.movePanelInSidebar("right", rightDockArea, "images", -1)
+                onMoveDownRequested: mainWindow.movePanelInSidebar("right", rightDockArea, "images", 1)
 
-                x: 0
-                width: rightDockArea.width
-                y: isDockedVisible ? rightDockArea.slotY(rightDockArea.imagesSlot, rightDockArea.totalDockedCount) : 0
-                height: isDockedVisible ? rightDockArea.slotHeight(rightDockArea.imagesSlot, rightDockArea.totalDockedCount) : 0
+                x: rightDockArea.cardGap
+                width: Math.max(0, rightDockArea.width - rightDockArea.cardGap * 2)
+                y: isDockedVisible ? rightDockArea.cardY(rightDockArea.imagesSlot, rightDockArea.totalDockedCount) : 0
+                height: isDockedVisible ? rightDockArea.cardHeight(rightDockArea.imagesSlot, rightDockArea.totalDockedCount) : 0
 
                 onIsDockedVisibleChanged: rightDockArea.refreshDockedLayout()
                 onDetachRequested: mainWindow.closePopup()
@@ -5474,16 +5633,21 @@ Window {
             LogPanelView {
                 id: logsPanel
                 panelVisible: AppViewModel.logPanelVisible
-                showTopDivider: rightDockArea.logsSlot > 0
+                showTopDivider: false
                 uiDebugActive: mainWindow.uiDebugSecondaryActive
                 uiDebugShowLabels: mainWindow.uiDebugShowLabels
                 defaultDetachedWidth: Math.max(420, mainWindow.rightPanelWidth)
                 popupController: mainWindow
+                reorderable: true
+                canMoveUp: logsPanel.isDockedVisible && rightDockArea.logsSlot > 0
+                canMoveDown: logsPanel.isDockedVisible && (rightDockArea.logsSlot + 1) < rightDockArea.totalDockedCount
+                onMoveUpRequested: mainWindow.movePanelInSidebar("right", rightDockArea, "logs", -1)
+                onMoveDownRequested: mainWindow.movePanelInSidebar("right", rightDockArea, "logs", 1)
 
-                x: 0
-                width: rightDockArea.width
-                y: isDockedVisible ? rightDockArea.slotY(rightDockArea.logsSlot, rightDockArea.totalDockedCount) : 0
-                height: isDockedVisible ? rightDockArea.slotHeight(rightDockArea.logsSlot, rightDockArea.totalDockedCount) : 0
+                x: rightDockArea.cardGap
+                width: Math.max(0, rightDockArea.width - rightDockArea.cardGap * 2)
+                y: isDockedVisible ? rightDockArea.cardY(rightDockArea.logsSlot, rightDockArea.totalDockedCount) : 0
+                height: isDockedVisible ? rightDockArea.cardHeight(rightDockArea.logsSlot, rightDockArea.totalDockedCount) : 0
 
                 onIsDockedVisibleChanged: {
                     rightDockArea.refreshDockedLayout()
@@ -5522,35 +5686,29 @@ Window {
                 }
             }
 
-            Rectangle {
-                id: debugTopDivider
-                visible: probeDrawer.isDockedVisible && rightDockArea.debugSlot > 0
-                x: 0
-                y: rightDockArea.slotY(rightDockArea.debugSlot, rightDockArea.totalDockedCount)
-                width: rightDockArea.width
-                height: 1
-                color: Theme.borderSubtle
-            }
-
             AppPanel {
                 id: probeDrawer
                 objectName: "debugPanel"
                 panelVisible: AppViewModel.debugPanelVisible
-                x: 0
-                y: rightDockArea.slotY(rightDockArea.debugSlot, rightDockArea.totalDockedCount) +
-                   (debugTopDivider.visible ? 1 : 0)
-                width: rightDockArea.width
-                height: Math.max(
-                    0,
-                    rightDockArea.slotHeight(rightDockArea.debugSlot, rightDockArea.totalDockedCount) -
-                    (debugTopDivider.visible ? 1 : 0)
-                )
+                x: rightDockArea.cardGap
+                y: probeDrawer.isDockedVisible
+                       ? rightDockArea.cardY(rightDockArea.debugSlot, rightDockArea.totalDockedCount)
+                       : 0
+                width: Math.max(0, rightDockArea.width - rightDockArea.cardGap * 2)
+                height: probeDrawer.isDockedVisible
+                            ? rightDockArea.cardHeight(rightDockArea.debugSlot, rightDockArea.totalDockedCount)
+                            : 0
                 title: I18n.tr("panel.debug")
                 windowTitle: I18n.tr("panel.debug")
                 detachedDefaultWidth: Math.max(420, mainWindow.rightPanelWidth)
                 detachedDefaultHeight: 560
                 uiDebugActive: mainWindow.uiDebugSecondaryActive
                 uiDebugShowLabels: mainWindow.uiDebugShowLabels
+                reorderable: true
+                canMoveUp: probeDrawer.isDockedVisible && rightDockArea.debugSlot > 0
+                canMoveDown: probeDrawer.isDockedVisible && (rightDockArea.debugSlot + 1) < rightDockArea.totalDockedCount
+                onMoveUpRequested: mainWindow.movePanelInSidebar("right", rightDockArea, "debug", -1)
+                onMoveDownRequested: mainWindow.movePanelInSidebar("right", rightDockArea, "debug", 1)
                 onIsDockedVisibleChanged: rightDockArea.refreshDockedLayout()
                 onDetachRequested: mainWindow.closePopup()
                 onDetachedChanged: {
@@ -6127,7 +6285,7 @@ Window {
                 }
             }
 
-            // 右侧边栏相邻停靠面板之间的可拖拽调高分隔线（视觉 1px 硬线，悬停/拖拽时居中加宽至 3px 蓝色高亮 + 6px 拖拽热区）
+            // 右侧边栏相邻圆角面板之间的可拖拽调高分隔线（常态隐藏，悬停/拖拽时显示 3px 蓝色高亮 + 8px 拖拽热区）
             Repeater {
                 id: rightDockSplitters
                 model: Math.max(0, rightDockArea.totalDockedCount - 1)
@@ -6144,13 +6302,15 @@ Window {
 
                     Rectangle {
                         objectName: "rightDockSplitterHighlight_" + index
+                        visible: rightPaneResizeMouse.containsMouse || rightPaneResizeMouse.pressed
                         anchors.left: parent.left
+                        anchors.leftMargin: rightDockArea.cardGap
                         anchors.right: parent.right
+                        anchors.rightMargin: rightDockArea.cardGap
                         anchors.verticalCenter: parent.verticalCenter
-                        height: (rightPaneResizeMouse.containsMouse || rightPaneResizeMouse.pressed) ? 3 : 1
-                        color: (rightPaneResizeMouse.containsMouse || rightPaneResizeMouse.pressed)
-                                   ? Theme.borderAccent
-                                   : Theme.borderSubtle
+                        height: 3
+                        radius: 1
+                        color: Theme.borderAccent
                     }
 
                     MouseArea {
@@ -6159,7 +6319,7 @@ Window {
                         anchors.left: parent.left
                         anchors.right: parent.right
                         anchors.verticalCenter: parent.verticalCenter
-                        height: 6
+                        height: Math.max(8, rightDockArea.cardGap + 4)
                         acceptedButtons: Qt.LeftButton
                         hoverEnabled: true
                         preventStealing: true
@@ -6238,24 +6398,30 @@ Window {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: statusStrip.top
-        height: Theme.playbackBarHeight
-        color: Theme.bgSurface
+        height: Theme.playbackBarHeight + Theme.spacingXs * 2
+        color: Theme.bgBase
 
         Rectangle {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 1
-            color: Theme.borderSubtle
-        }
-
-        Column {
+            id: playbackCard
+            objectName: "playbackCard"
             anchors.fill: parent
-            anchors.leftMargin: Theme.spacingMd
-            anchors.rightMargin: Theme.spacingMd
-            anchors.topMargin: Theme.spacingSm
+            anchors.leftMargin: Theme.spacingXs
+            anchors.rightMargin: Theme.spacingXs
+            anchors.topMargin: Theme.spacingXs
             anchors.bottomMargin: Theme.spacingXs
-            spacing: Theme.spacingXs
+            radius: Theme.dp(6)
+            color: Theme.bgSurface
+            border.width: 1
+            border.color: Theme.borderSubtle
+            clip: true
+
+            Column {
+                anchors.fill: parent
+                anchors.leftMargin: Theme.spacingMd
+                anchors.rightMargin: Theme.spacingMd
+                anchors.topMargin: Theme.spacingSm
+                anchors.bottomMargin: Theme.spacingXs
+                spacing: Theme.spacingXs
 
             AppTimelineSlider {
                 id: timelineSlider
@@ -6407,6 +6573,7 @@ Window {
                     }
                 }
             }
+            }
         }
     }
 
@@ -6421,6 +6588,7 @@ Window {
         message: AppViewModel.statusMessage
         level: AppViewModel.statusLevel
         rightInfo: AppViewModel.statusRightInfo
+    }
     }
     }
 }

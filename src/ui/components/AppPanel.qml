@@ -15,6 +15,9 @@ Rectangle {
     property bool closable: true
     property bool detachable: true
     property bool detached: false
+    property bool reorderable: false
+    property bool canMoveUp: false
+    property bool canMoveDown: false
     property string statusBarDefaultHint: ""
     property int detachedDefaultWidth: 340
     property int detachedDefaultHeight: 560
@@ -25,6 +28,7 @@ Rectangle {
 
     readonly property int detachedStatusBarHeight: Theme.settingsStatusBarHeight
     readonly property bool isDockedVisible: panelVisible && !detached
+    readonly property bool isDockedCard: panelVisible && !detached
     readonly property alias detachedWindowItem: detachedWindow
     readonly property alias contentHostItem: contentHost
 
@@ -33,10 +37,15 @@ Rectangle {
     signal closeRequested()
     signal detachRequested()
     signal docked()
+    signal moveUpRequested()
+    signal moveDownRequested()
 
     visible: isDockedVisible
     color: Theme.bgSurface
-    radius: 0
+    radius: isDockedCard ? Theme.dp(6) : 0
+    border.width: isDockedCard ? 1 : 0
+    border.color: Theme.borderSubtle
+    clip: isDockedCard
 
     // 当业务可见性关闭时自动复位独立窗口标志，确保下次从侧边栏方式打开时默认停靠回边栏
     onPanelVisibleChanged: {
@@ -88,6 +97,7 @@ Rectangle {
 
     Column {
         anchors.fill: parent
+        anchors.margins: root.isDockedCard ? 1 : 0
 
         Item {
             id: headerBar
@@ -96,27 +106,19 @@ Rectangle {
             height: visible ? (Theme.controlHeight + Theme.spacingXs * 2) : 0
             visible: root.title.length > 0
 
-            // 左侧 Float 按钮（与独立窗口模式按钮样式一致）
-            AppButton {
-                id: floatBtn
-                objectName: "titleBarFloatButton"
-                visible: root.detachable
-                anchors.left: parent.left
-                anchors.leftMargin: Theme.spacingXs
-                anchors.verticalCenter: parent.verticalCenter
-                iconSource: ":/ui_icons/outside.png"
-                iconSize: Theme.iconSizeXs
-                borderless: true
-                tooltipText: TooltipBus.text("panel.float")
-                onClicked: root.floatToWindow()
+            readonly property bool showHeaderActions: headerHoverHandler.hovered
+
+            HoverHandler {
+                id: headerHoverHandler
             }
 
             Text {
                 objectName: "panelHeaderTitleText"
-                anchors.left: floatBtn.visible ? floatBtn.right : parent.left
-                anchors.leftMargin: 6
-                anchors.right: closeBtn.visible ? closeBtn.left : parent.right
-                anchors.rightMargin: 6
+                z: 0
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.spacingXs
+                anchors.right: parent.right
+                anchors.rightMargin: Theme.spacingXs
                 anchors.verticalCenter: parent.verticalCenter
                 horizontalAlignment: Text.AlignHCenter
                 verticalAlignment: Text.AlignVCenter
@@ -128,11 +130,83 @@ Rectangle {
                 color: Theme.textPrimary
             }
 
-            // 右侧 Close 按钮（与独立窗口模式按钮样式一致）
+            // 左侧 Float 按钮遮罩底板（悬浮显示时干净遮挡底层超长标题）
+            Rectangle {
+                visible: floatBtn.visible
+                z: 1
+                anchors.fill: floatBtn
+                color: Theme.bgSurface
+            }
+
+            // 左侧 Float 按钮（仅鼠标悬浮标题行时显示）
+            AppButton {
+                id: floatBtn
+                objectName: "titleBarFloatButton"
+                z: 2
+                visible: headerBar.showHeaderActions && root.detachable
+                anchors.left: parent.left
+                anchors.leftMargin: Theme.spacingXs
+                anchors.verticalCenter: parent.verticalCenter
+                iconSource: ":/ui_icons/outside.png"
+                iconSize: Theme.iconSizeXs
+                borderless: true
+                tooltipText: TooltipBus.text("panel.float")
+                onClicked: root.floatToWindow()
+            }
+
+            // 右侧操作按钮遮罩底板（悬浮显示时干净遮挡底层超长标题）
+            Rectangle {
+                visible: moveUpBtn.visible || moveDownBtn.visible || closeBtn.visible
+                z: 1
+                anchors.top: closeBtn.visible ? closeBtn.top : (moveDownBtn.visible ? moveDownBtn.top : moveUpBtn.top)
+                anchors.bottom: closeBtn.visible ? closeBtn.bottom : (moveDownBtn.visible ? moveDownBtn.bottom : moveUpBtn.bottom)
+                anchors.left: moveUpBtn.visible ? moveUpBtn.left : (moveDownBtn.visible ? moveDownBtn.left : closeBtn.left)
+                anchors.right: closeBtn.visible ? closeBtn.right : (moveDownBtn.visible ? moveDownBtn.right : moveUpBtn.right)
+                color: Theme.bgSurface
+            }
+
+            // 右侧上移按钮（位于下移按钮与关闭按钮左侧，仅鼠标悬浮标题行时显示）
+            AppButton {
+                id: moveUpBtn
+                objectName: "titleBarMoveUpButton"
+                z: 2
+                visible: headerBar.showHeaderActions && root.reorderable
+                enabledState: root.canMoveUp
+                anchors.right: moveDownBtn.visible
+                                   ? moveDownBtn.left
+                                   : (closeBtn.visible ? closeBtn.left : parent.right)
+                anchors.rightMargin: (moveDownBtn.visible || closeBtn.visible) ? 2 : Theme.spacingXs
+                anchors.verticalCenter: parent.verticalCenter
+                iconSource: ":/ui_icons/up.png"
+                iconSize: Theme.iconSizeXs
+                borderless: true
+                tooltipText: TooltipBus.text("panel.move_up")
+                onClicked: root.moveUpRequested()
+            }
+
+            // 右侧下移按钮（位于关闭按钮左侧，仅鼠标悬浮标题行时显示）
+            AppButton {
+                id: moveDownBtn
+                objectName: "titleBarMoveDownButton"
+                z: 2
+                visible: headerBar.showHeaderActions && root.reorderable
+                enabledState: root.canMoveDown
+                anchors.right: closeBtn.visible ? closeBtn.left : parent.right
+                anchors.rightMargin: closeBtn.visible ? 2 : Theme.spacingXs
+                anchors.verticalCenter: parent.verticalCenter
+                iconSource: ":/ui_icons/down.png"
+                iconSize: Theme.iconSizeXs
+                borderless: true
+                tooltipText: TooltipBus.text("panel.move_down")
+                onClicked: root.moveDownRequested()
+            }
+
+            // 右侧 Close 按钮（仅鼠标悬浮标题行时显示）
             AppButton {
                 id: closeBtn
                 objectName: "titleBarCloseButton"
-                visible: root.closable
+                z: 2
+                visible: headerBar.showHeaderActions && root.closable
                 anchors.right: parent.right
                 anchors.rightMargin: Theme.spacingXs
                 anchors.verticalCenter: parent.verticalCenter
@@ -178,10 +252,10 @@ Rectangle {
 
         width: root.detachedDefaultWidth
         height: root.detachedDefaultHeight
-        minimumWidth: root.detachedMinWidth
-        minimumHeight: root.detachedMinHeight
+        minimumWidth: Math.min(Math.round(root.detachedMinWidth * Theme.canvasScale), 1200)
+        minimumHeight: Math.min(Math.round(root.detachedMinHeight * Theme.canvasScale), 760)
         title: root.windowTitle.length > 0 ? root.windowTitle : root.title
-        color: Theme.bgSurface
+        color: Theme.bgBase
         modality: Qt.NonModal
         flags: Qt.Window
         visible: root.panelVisible && root.detached
@@ -261,7 +335,31 @@ Rectangle {
 
         Item {
             id: detachedWindowRoot
-            anchors.fill: parent
+            width: parent.width / Theme.canvasScale
+            height: parent.height / Theme.canvasScale
+            scale: Theme.canvasScale
+            transformOrigin: Item.TopLeft
+
+            Rectangle {
+                id: detachedCard
+                objectName: "detachedPanelCard"
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: detachedStatusBar.top
+                anchors.leftMargin: Theme.spacingXs
+                anchors.rightMargin: Theme.spacingXs
+                anchors.topMargin: Theme.spacingXs
+                anchors.bottomMargin: 0
+                radius: Theme.dp(6)
+                color: Theme.bgSurface
+                border.width: 1
+                border.color: Theme.borderSubtle
+                clip: true
+
+                Item {
+                    anchors.fill: parent
+                    anchors.margins: 1
 
             // 窗口第一行：与停靠模式保持一致（无额外背景色，左侧 Dock 按钮 + 中间居中标题文本）
             Item {
@@ -308,8 +406,10 @@ Rectangle {
                 anchors.top: detachedDockRow.bottom
                 anchors.left: parent.left
                 anchors.right: parent.right
-                anchors.bottom: detachedStatusBar.top
+                anchors.bottom: parent.bottom
                 property var hostedWindowRef: detachedWindow
+            }
+                }
             }
 
             // 独立窗口底部统一 3 行实时操作提示状态栏（永久默认开启，0ms 响应本窗口内悬浮）
@@ -320,15 +420,7 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: root.detachedStatusBarHeight
-                color: Theme.bgHeader
-
-                Rectangle {
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    height: 1
-                    color: Theme.borderSubtle
-                }
+                color: Theme.bgBase
 
                 readonly property string liveHint: TooltipBus.statusHintFor(detachedWindow.contentItem)
 
@@ -354,7 +446,6 @@ Rectangle {
                                : Theme.textMuted
                 }
             }
-        }
 
         // 独立窗口内顶层弹出菜单层（确保弹出态下的所有下拉与右键菜单零裁切）
         Item {
@@ -412,6 +503,7 @@ Rectangle {
             showLabels: root.uiDebugShowLabels
             targetRoot: detachedBody
             extraRoots: detachedWindow.popupOpen ? [detachedPopupMenu] : []
+        }
         }
     }
 }

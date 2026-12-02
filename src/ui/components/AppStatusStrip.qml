@@ -16,15 +16,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        color: Theme.bgHeader
-
-        Rectangle {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 1
-            color: Theme.borderSubtle
-        }
+        color: Theme.bgBase
     }
 
     // 左侧：实时操作提示区（占满中区左侧全部剩余宽度，超长自动右侧省略）

@@ -32,7 +32,6 @@ Window {
     readonly property int contentPadding: Theme.spacingMd
     readonly property int rowWidth: Theme.configRowWidth
     readonly property int controlColWidth: Theme.configControlWidth
-    property real customLabelRatio: -1
     readonly property int statusBarHeight: Theme.settingsStatusBarHeight
     readonly property int targetWidth: rowWidth + contentPadding * 2
     readonly property int maxWindowHeight: Theme.dp(600)
@@ -52,10 +51,10 @@ Window {
     property var popupItems: []
     property var popupSelectCallback: null
 
-    width: targetWidth
-    height: targetHeight
-    minimumWidth: targetWidth
-    minimumHeight: Math.min(260, targetHeight)
+    width: Math.round(targetWidth * Theme.canvasScale)
+    height: Math.round(targetHeight * Theme.canvasScale)
+    minimumWidth: Math.round(targetWidth * Theme.canvasScale)
+    minimumHeight: Math.round(Math.min(260, targetHeight) * Theme.canvasScale)
 
     title: I18n.tr("config.title_prefix") + AppViewModel.activeWorkspace
     color: Theme.bgSurface
@@ -121,7 +120,10 @@ Window {
 
     Item {
         id: configWindowRoot
-        anchors.fill: parent
+        width: parent.width / Theme.canvasScale
+        height: parent.height / Theme.canvasScale
+        scale: Theme.canvasScale
+        transformOrigin: Item.TopLeft
 
         Flickable {
             anchors.top: parent.top
@@ -148,16 +150,6 @@ Window {
                     required property var modelData
                     readonly property string groupName: String(groupBlock.modelData.groupName || "")
                     readonly property bool groupExpanded: configWindow.isGroupExpanded(groupName)
-                    readonly property bool hasAdjustableControl: {
-                        const list = groupBlock.modelData.items || []
-                        for (let i = 0; i < list.length; ++i) {
-                            const entry = list[i]
-                            if (entry && entry.visible !== false && (entry.widget || "checkbox") !== "checkbox") {
-                                return true
-                            }
-                        }
-                        return false
-                    }
                     width: parent.width
                     spacing: Theme.spacingXs
 
@@ -193,7 +185,7 @@ Window {
                             font.family: Theme.fontFamily
                             font.pixelSize: Theme.fontSizeSm
                             font.weight: Font.DemiBold
-                            color: Theme.accent
+                            color: Theme.textPrimary
                         }
 
                         AppIcon {
@@ -223,12 +215,7 @@ Window {
                         readonly property int maxLabelColWidth: Math.max(minLabelColWidth, innerWidth - minControlColWidth)
                         readonly property int labelColWidth: Math.max(
                             minLabelColWidth,
-                            Math.min(
-                                maxLabelColWidth,
-                                configWindow.customLabelRatio >= 0
-                                    ? Math.round(innerWidth * configWindow.customLabelRatio)
-                                    : (innerWidth - configWindow.controlColWidth)
-                            )
+                            Math.min(maxLabelColWidth, innerWidth - configWindow.controlColWidth)
                         )
                         readonly property int controlColWidth: Math.max(minControlColWidth, innerWidth - labelColWidth)
 
@@ -479,64 +466,6 @@ Window {
                                 }
                             }
                         }
-                    }
-
-                        // 贯穿该分组所有配置项的可调整隐藏分割线（仅对含下拉/单选/输入框的分组启用）
-                        Item {
-                            id: groupLabelDivider
-                            objectName: "configGroupLabelDivider_" + groupBlock.groupName
-                            visible: groupBlock.hasAdjustableControl
-                            x: groupItemsCol.x + groupItemsContainer.labelColWidth - Math.max(3, Math.floor(Theme.spacingSm / 2))
-                            anchors.top: parent.top
-                            anchors.bottom: parent.bottom
-                            width: 1
-                            z: 10
-
-                            Rectangle {
-                                objectName: "configGroupLabelDividerHighlight"
-                                anchors.top: parent.top
-                                anchors.bottom: parent.bottom
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: (groupLabelDividerMouse.containsMouse || groupLabelDividerMouse.pressed) ? 3 : 1
-                                color: (groupLabelDividerMouse.containsMouse || groupLabelDividerMouse.pressed)
-                                           ? Theme.borderAccent
-                                           : "transparent"
-                            }
-
-                            MouseArea {
-                                id: groupLabelDividerMouse
-                                objectName: "configGroupLabelDividerMouse_" + groupBlock.groupName
-                                anchors.top: parent.top
-                                anchors.bottom: parent.bottom
-                                anchors.horizontalCenter: parent.horizontalCenter
-                                width: 6
-                                acceptedButtons: Qt.LeftButton
-                                hoverEnabled: true
-                                preventStealing: true
-                                cursorShape: Qt.SplitHCursor
-
-                                property real pressLocalX: 0
-                                property int startLabelWidth: 0
-
-                                onPressed: function(mouse) {
-                                    configWindow.closePopup()
-                                    TooltipBus.hideAll()
-                                    pressLocalX = mapToItem(groupItemsCol, mouse.x, 0).x
-                                    startLabelWidth = groupItemsContainer.labelColWidth
-                                }
-
-                                onPositionChanged: function(mouse) {
-                                    if (!pressed) {
-                                        return
-                                    }
-                                    const curX = mapToItem(groupItemsCol, mouse.x, 0).x
-                                    const nextWidth = Math.max(
-                                        groupItemsContainer.minLabelColWidth,
-                                        Math.min(groupItemsContainer.maxLabelColWidth, Math.round(startLabelWidth + (curX - pressLocalX)))
-                                    )
-                                    configWindow.customLabelRatio = nextWidth / Math.max(1, groupItemsContainer.innerWidth)
-                                }
-                            }
                         }
                     }
                 }
@@ -562,15 +491,7 @@ Window {
         anchors.right: parent.right
         anchors.bottom: parent.bottom
         height: configWindow.statusBarHeight
-        color: Theme.bgHeader
-
-        Rectangle {
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.right: parent.right
-            height: 1
-            color: Theme.borderSubtle
-        }
+        color: Theme.bgBase
 
         readonly property string liveHint: TooltipBus.statusHintFor(configWindow.contentItem)
 
@@ -595,7 +516,6 @@ Window {
                        ? Theme.textPrimary
                        : Theme.textMuted
         }
-    }
     }
 
     // 窗口内顶层下拉弹出菜单层
@@ -649,5 +569,6 @@ Window {
         showLabels: configWindow.uiDebugShowLabels
         targetRoot: contentColumn
         extraRoots: configWindow.popupOpen ? [configPopupMenu] : []
+    }
     }
 }
