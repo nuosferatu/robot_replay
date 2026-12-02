@@ -24,7 +24,7 @@
 ```
 
 界面操作说明：
-- **New Container**：输入后缀创建新容器（前缀默认 `robot-replay-dev-`，可通过 `ROBOT_REPLAY_DOCKER_CONTAINER` 覆盖），自动完成宿主机 UID/GID 映射、`/workspace/robot_replay` 与 `/workspace/COPY_LOG_HERE` 挂载、X11 转发与 GPU/OpenGL 适配。
+- **New Container**：输入后缀创建新容器（前缀默认 `robot-replay-dev-`，可通过 `ROBOT_REPLAY_DOCKER_CONTAINER` 覆盖），自动完成宿主机 UID/GID 映射、`/workspace/robot_replay` 与 `/workspace/SHARE_DIR` 挂载、X11 转发与 GPU/OpenGL 适配。
 - **Start Container**：选择当前镜像对应的容器，自动启动并进入交互式 `bash`。
 - **Remove Container**：停止并删除不再需要的容器（按 `Shift+Tab` 可在「当前镜像」与「全部镜像」容器间切换）。
 
@@ -54,7 +54,7 @@
 
 ## 4. 共享日志目录与渲染/静音适配
 
-- **共享日志目录**：宿主机项目根目录下的 `COPY_LOG_HERE/` 读写挂载到容器内 `/workspace/COPY_LOG_HERE`，并自动设置 `ROBOT_REPLAY_SHARED_LOG_DIR=/workspace/COPY_LOG_HERE` 及 GTK 收藏书签；日志保存在宿主机，删除容器不会丢失。
+- **共享目录**：宿主机项目根目录下的 `SHARE_DIR/` 读写挂载到容器内 `/workspace/SHARE_DIR`，并自动设置 `ROBOT_REPLAY_SHARED_LOG_DIR=/workspace/SHARE_DIR` 及 GTK 收藏书签；日志与运行依赖保存在宿主机，删除容器不会丢失。
 - **OpenGL / GPU 适配**：
   - 宿主机为 NVIDIA 闭源驱动且已安装 `nvidia-container-toolkit`：自动透传 `--gpus all` 与 `NVIDIA_DRIVER_CAPABILITIES=all`。
   - 宿主机为 NVIDIA 闭源驱动但未安装 `nvidia-container-toolkit`：避免挂载 `/dev/dri` 触发 Mesa nouveau 报错，自动回退 Mesa 软件 OpenGL（`LIBGL_ALWAYS_SOFTWARE=1`）。

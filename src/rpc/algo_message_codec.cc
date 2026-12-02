@@ -7,10 +7,50 @@ namespace robot_replay::rpc {
 
 namespace {
 
+template <typename TMarker>
+void EncodeAlgoMarkerMeta(const TMarker& m, MarkerPrimitive* dst) {
+    if (m.color.has_value()) {
+        auto* c = dst->mutable_color();
+        c->set_r(m.color->r);
+        c->set_g(m.color->g);
+        c->set_b(m.color->b);
+        c->set_a(m.color->a);
+    }
+    if (m.alpha.has_value()) {
+        dst->set_override_alpha(true);
+        dst->set_alpha(*m.alpha);
+    }
+    if (!m.ns.empty()) {
+        dst->set_ns(m.ns);
+    }
+    if (m.id != 0) {
+        dst->set_id(m.id);
+    }
+}
+
+void DecodeAlgoMarkerMeta(const MarkerPrimitive& src, algo::MarkerPrimitive& dst) {
+    std::visit(
+        [&src](auto& m) {
+            if (src.has_color()) {
+                m.color = algo::ColorRGBA{
+                    src.color().r(), src.color().g(), src.color().b(), src.color().a()
+                };
+            }
+            if (src.override_alpha()) {
+                m.alpha = src.alpha();
+            }
+            m.ns = src.ns();
+            m.id = src.id();
+        },
+        dst
+    );
+}
+
 void EncodeAlgoMarkerPrimitive(const algo::MarkerPrimitive& src, MarkerPrimitive* dst) {
     std::visit(
         [dst](const auto& m) {
             using T = std::decay_t<decltype(m)>;
+            EncodeAlgoMarkerMeta(m, dst);
             if constexpr (std::is_same_v<T, algo::MarkerRect2D>) {
                 auto* out = dst->mutable_rect_2d();
                 out->set_x(m.x);
@@ -75,6 +115,11 @@ void EncodeAlgoMarkerPrimitive(const algo::MarkerPrimitive& src, MarkerPrimitive
                 out->set_roll_rad(m.roll_rad);
                 out->set_pitch_rad(m.pitch_rad);
                 out->set_yaw_rad(m.yaw_rad);
+                out->set_use_quaternion(m.use_quaternion);
+                out->set_qx(m.qx);
+                out->set_qy(m.qy);
+                out->set_qz(m.qz);
+                out->set_qw(m.qw);
             } else if constexpr (std::is_same_v<T, algo::MarkerCone3D>) {
                 auto* out = dst->mutable_cone_3d();
                 out->set_x0(m.x0);
@@ -132,36 +177,76 @@ void EncodeAlgoMarkerPrimitive(const algo::MarkerPrimitive& src, MarkerPrimitive
 }
 
 bool DecodeAlgoMarkerPrimitive(const MarkerPrimitive& src, algo::MarkerPrimitive& dst) {
+    bool ok = false;
     switch (src.primitive_case()) {
         case MarkerPrimitive::kRect2D: {
             const auto& m = src.rect_2d();
-            dst = algo::MarkerRect2D{m.x(), m.y(), m.width(), m.height(), m.yaw_rad()};
-            return true;
+            algo::MarkerRect2D v;
+            v.x = m.x();
+            v.y = m.y();
+            v.width = m.width();
+            v.height = m.height();
+            v.yaw_rad = m.yaw_rad();
+            dst = std::move(v);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kCircle2D: {
             const auto& m = src.circle_2d();
-            dst = algo::MarkerCircle2D{m.x(), m.y(), m.radius()};
-            return true;
+            algo::MarkerCircle2D v;
+            v.x = m.x();
+            v.y = m.y();
+            v.radius = m.radius();
+            dst = std::move(v);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kLine2D: {
             const auto& m = src.line_2d();
-            dst = algo::MarkerLine2D{m.x0(), m.y0(), m.x1(), m.y1()};
-            return true;
+            algo::MarkerLine2D v;
+            v.x0 = m.x0();
+            v.y0 = m.y0();
+            v.x1 = m.x1();
+            v.y1 = m.y1();
+            dst = std::move(v);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kArrow2D: {
             const auto& m = src.arrow_2d();
-            dst = algo::MarkerArrow2D{m.x0(), m.y0(), m.x1(), m.y1()};
-            return true;
+            algo::MarkerArrow2D v;
+            v.x0 = m.x0();
+            v.y0 = m.y0();
+            v.x1 = m.x1();
+            v.y1 = m.y1();
+            dst = std::move(v);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kText2D: {
             const auto& m = src.text_2d();
-            dst = algo::MarkerText2D{m.x(), m.y(), m.height(), m.yaw_rad(), m.text()};
-            return true;
+            algo::MarkerText2D v;
+            v.x = m.x();
+            v.y = m.y();
+            v.height = m.height();
+            v.yaw_rad = m.yaw_rad();
+            v.text = m.text();
+            dst = std::move(v);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kTriangle2D: {
             const auto& m = src.triangle_2d();
-            dst = algo::MarkerTriangle2D{m.x0(), m.y0(), m.x1(), m.y1(), m.x2(), m.y2()};
-            return true;
+            algo::MarkerTriangle2D v;
+            v.x0 = m.x0();
+            v.y0 = m.y0();
+            v.x1 = m.x1();
+            v.y1 = m.y1();
+            v.x2 = m.x2();
+            v.y2 = m.y2();
+            dst = std::move(v);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kPolygon2D: {
             const auto& m = src.polygon_2d();
@@ -171,48 +256,106 @@ bool DecodeAlgoMarkerPrimitive(const MarkerPrimitive& src, algo::MarkerPrimitive
                 poly.vertices.push_back(algo::MarkerPoint2d{v.x(), v.y()});
             }
             dst = std::move(poly);
-            return true;
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kSphere3D: {
             const auto& m = src.sphere_3d();
-            dst = algo::MarkerSphere3D{m.x(), m.y(), m.z(), m.radius()};
-            return true;
+            algo::MarkerSphere3D v;
+            v.x = m.x();
+            v.y = m.y();
+            v.z = m.z();
+            v.radius = m.radius();
+            dst = std::move(v);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kCube3D: {
             const auto& m = src.cube_3d();
-            dst = algo::MarkerCube3D{
-                m.x(), m.y(), m.z(),
-                m.size_x(), m.size_y(), m.size_z(),
-                m.roll_rad(), m.pitch_rad(), m.yaw_rad()
-            };
-            return true;
+            algo::MarkerCube3D cube;
+            cube.x = m.x();
+            cube.y = m.y();
+            cube.z = m.z();
+            cube.size_x = m.size_x();
+            cube.size_y = m.size_y();
+            cube.size_z = m.size_z();
+            cube.roll_rad = m.roll_rad();
+            cube.pitch_rad = m.pitch_rad();
+            cube.yaw_rad = m.yaw_rad();
+            cube.use_quaternion = m.use_quaternion();
+            cube.qx = m.qx();
+            cube.qy = m.qy();
+            cube.qz = m.qz();
+            cube.qw = (m.use_quaternion() || m.qw() != 0.0) ? m.qw() : 1.0;
+            dst = std::move(cube);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kCone3D: {
             const auto& m = src.cone_3d();
-            dst = algo::MarkerCone3D{
-                m.x0(), m.y0(), m.z0(), m.x1(), m.y1(), m.z1(), m.base_radius()};
-            return true;
+            algo::MarkerCone3D v;
+            v.x0 = m.x0();
+            v.y0 = m.y0();
+            v.z0 = m.z0();
+            v.x1 = m.x1();
+            v.y1 = m.y1();
+            v.z1 = m.z1();
+            v.base_radius = m.base_radius();
+            dst = std::move(v);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kCylinder3D: {
             const auto& m = src.cylinder_3d();
-            dst = algo::MarkerCylinder3D{
-                m.x0(), m.y0(), m.z0(), m.x1(), m.y1(), m.z1(), m.radius()};
-            return true;
+            algo::MarkerCylinder3D v;
+            v.x0 = m.x0();
+            v.y0 = m.y0();
+            v.z0 = m.z0();
+            v.x1 = m.x1();
+            v.y1 = m.y1();
+            v.z1 = m.z1();
+            v.radius = m.radius();
+            dst = std::move(v);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kLine3D: {
             const auto& m = src.line_3d();
-            dst = algo::MarkerLine3D{m.x0(), m.y0(), m.z0(), m.x1(), m.y1(), m.z1()};
-            return true;
+            algo::MarkerLine3D v;
+            v.x0 = m.x0();
+            v.y0 = m.y0();
+            v.z0 = m.z0();
+            v.x1 = m.x1();
+            v.y1 = m.y1();
+            v.z1 = m.z1();
+            dst = std::move(v);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kArrow3D: {
             const auto& m = src.arrow_3d();
-            dst = algo::MarkerArrow3D{m.x0(), m.y0(), m.z0(), m.x1(), m.y1(), m.z1()};
-            return true;
+            algo::MarkerArrow3D v;
+            v.x0 = m.x0();
+            v.y0 = m.y0();
+            v.z0 = m.z0();
+            v.x1 = m.x1();
+            v.y1 = m.y1();
+            v.z1 = m.z1();
+            dst = std::move(v);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kText3D: {
             const auto& m = src.text_3d();
-            dst = algo::MarkerText3D{m.x(), m.y(), m.z(), m.height(), m.text()};
-            return true;
+            algo::MarkerText3D v;
+            v.x = m.x();
+            v.y = m.y();
+            v.z = m.z();
+            v.height = m.height();
+            v.text = m.text();
+            dst = std::move(v);
+            ok = true;
+            break;
         }
         case MarkerPrimitive::kPolygon3D: {
             const auto& m = src.polygon_3d();
@@ -222,12 +365,16 @@ bool DecodeAlgoMarkerPrimitive(const MarkerPrimitive& src, algo::MarkerPrimitive
                 poly.vertices.push_back(algo::MarkerPoint3d{v.x(), v.y(), v.z()});
             }
             dst = std::move(poly);
-            return true;
+            ok = true;
+            break;
         }
         case MarkerPrimitive::PRIMITIVE_NOT_SET:
             return false;
     }
-    return false;
+    if (ok) {
+        DecodeAlgoMarkerMeta(src, dst);
+    }
+    return ok;
 }
 
 }  // namespace
@@ -258,6 +405,8 @@ DataType ToProtoDataType(algo::DataType type) {
             return DATA_TYPE_PATH;
         case algo::DataType::MarkerArray:
             return DATA_TYPE_MARKER_ARRAY;
+        case algo::DataType::OccupancyMap3D:
+            return DATA_TYPE_OCCUPANCY_MAP_3D;
         case algo::DataType::Unknown:
             return DATA_TYPE_UNKNOWN;
     }
@@ -290,6 +439,8 @@ algo::DataType FromProtoDataType(DataType type) {
             return algo::DataType::Path;
         case DATA_TYPE_MARKER_ARRAY:
             return algo::DataType::MarkerArray;
+        case DATA_TYPE_OCCUPANCY_MAP_3D:
+            return algo::DataType::OccupancyMap3D;
         default:
             return algo::DataType::Unknown;
     }
@@ -306,6 +457,9 @@ bool EncodeAlgoMessage(const algo::AlgoMessage& message,
     out_envelope.set_data_type(ToProtoDataType(message.data_type));
     out_envelope.set_data_ts_ms(message.data_ts_ms);
     out_envelope.set_arrival_ts_ms(message.arrival_ts_ms);
+    if (!message.frame_id.empty()) {
+        out_envelope.set_frame_id(message.frame_id);
+    }
 
     if (const auto* cloud = std::get_if<algo::PointCloud3D>(&message.payload)) {
         auto* dst = out_envelope.mutable_point_cloud_3d();
@@ -529,6 +683,17 @@ bool EncodeAlgoMessage(const algo::AlgoMessage& message,
         auto* dst = out_envelope.mutable_path();
         for (const auto& sp : path->paths) {
             auto* dst_sp = dst->add_paths();
+            dst_sp->set_track_id(sp.track_id);
+            if (!sp.label.empty()) {
+                dst_sp->set_label(sp.label);
+            }
+            if (sp.color.has_value()) {
+                auto* c = dst_sp->mutable_color();
+                c->set_r(sp.color->r);
+                c->set_g(sp.color->g);
+                c->set_b(sp.color->b);
+                c->set_a(sp.color->a);
+            }
             dst_sp->mutable_points()->Reserve(static_cast<int>(sp.points.size()));
             for (const auto& pt : sp.points) {
                 auto* p = dst_sp->add_points();
@@ -552,6 +717,48 @@ bool EncodeAlgoMessage(const algo::AlgoMessage& message,
         return true;
     }
 
+    if (const auto* occ = std::get_if<algo::OccupancyMap3D>(&message.payload)) {
+        auto* dst = out_envelope.mutable_occupancy_map_3d();
+        dst->set_voxel_size_x(occ->voxel_size_x);
+        dst->set_voxel_size_y(occ->voxel_size_y);
+        dst->set_voxel_size_z(occ->voxel_size_z);
+        const int n = static_cast<int>(occ->voxels.size());
+        dst->mutable_xs()->Reserve(n);
+        dst->mutable_ys()->Reserve(n);
+        dst->mutable_zs()->Reserve(n);
+
+        bool any_value = false;
+        bool any_color = false;
+        bool any_label = false;
+        for (const auto& v : occ->voxels) {
+            dst->add_xs(v.x);
+            dst->add_ys(v.y);
+            dst->add_zs(v.z);
+            if (v.value != 1.0f) any_value = true;
+            if (v.color.has_value()) any_color = true;
+            if (v.label != 0U) any_label = true;
+        }
+        if (any_value) {
+            dst->mutable_values()->Reserve(n);
+            for (const auto& v : occ->voxels) {
+                dst->add_values(v.value);
+            }
+        }
+        if (any_color) {
+            dst->mutable_rgba_packed()->Reserve(n);
+            for (const auto& v : occ->voxels) {
+                dst->add_rgba_packed(v.color.has_value() ? v.color->PackRgba32() : 0U);
+            }
+        }
+        if (any_label) {
+            dst->mutable_labels()->Reserve(n);
+            for (const auto& v : occ->voxels) {
+                dst->add_labels(v.label);
+            }
+        }
+        return true;
+    }
+
     return false;
 }
 
@@ -561,6 +768,7 @@ bool DecodeAlgoMessage(const DataEnvelope& envelope, algo::AlgoMessage& out_mess
     out_message.data_type = FromProtoDataType(envelope.data_type());
     out_message.data_ts_ms = envelope.data_ts_ms();
     out_message.arrival_ts_ms = envelope.arrival_ts_ms();
+    out_message.frame_id = envelope.frame_id();
 
     switch (envelope.payload_case()) {
         case DataEnvelope::kPointCloud3D: {
@@ -821,6 +1029,13 @@ bool DecodeAlgoMessage(const DataEnvelope& envelope, algo::AlgoMessage& out_mess
             path.paths.reserve(static_cast<size_t>(src.paths_size()));
             for (const auto& sp : src.paths()) {
                 algo::SinglePath dst_sp;
+                dst_sp.track_id = sp.track_id();
+                dst_sp.label = sp.label();
+                if (sp.has_color()) {
+                    dst_sp.color = algo::ColorRGBA{
+                        sp.color().r(), sp.color().g(), sp.color().b(), sp.color().a()
+                    };
+                }
                 dst_sp.points.reserve(static_cast<size_t>(sp.points_size()));
                 for (const auto& pt : sp.points()) {
                     dst_sp.points.push_back(algo::PathPoint{
@@ -844,6 +1059,37 @@ bool DecodeAlgoMessage(const DataEnvelope& envelope, algo::AlgoMessage& out_mess
             }
             out_message.data_type = algo::DataType::MarkerArray;
             out_message.payload = std::move(arr);
+            return true;
+        }
+        case DataEnvelope::kOccupancyMap3D: {
+            algo::OccupancyMap3D occ;
+            const auto& src = envelope.occupancy_map_3d();
+            occ.voxel_size_x = src.voxel_size_x() > 0.0f ? src.voxel_size_x() : 0.05f;
+            occ.voxel_size_y = src.voxel_size_y() > 0.0f ? src.voxel_size_y() : 0.05f;
+            occ.voxel_size_z = src.voxel_size_z() > 0.0f ? src.voxel_size_z() : 0.05f;
+            const int n = std::min({src.xs_size(), src.ys_size(), src.zs_size()});
+            occ.voxels.reserve(static_cast<size_t>(n));
+            const bool has_values = (src.values_size() == n);
+            const bool has_colors = (src.rgba_packed_size() == n);
+            const bool has_labels = (src.labels_size() == n);
+            for (int i = 0; i < n; ++i) {
+                algo::Voxel3D v;
+                v.x = src.xs(i);
+                v.y = src.ys(i);
+                v.z = src.zs(i);
+                if (has_values) {
+                    v.value = src.values(i);
+                }
+                if (has_colors && src.rgba_packed(i) != 0U) {
+                    v.color = algo::ColorRGBA::UnpackRgba32(src.rgba_packed(i));
+                }
+                if (has_labels) {
+                    v.label = src.labels(i);
+                }
+                occ.voxels.push_back(std::move(v));
+            }
+            out_message.data_type = algo::DataType::OccupancyMap3D;
+            out_message.payload = std::move(occ);
             return true;
         }
         case DataEnvelope::PAYLOAD_NOT_SET:

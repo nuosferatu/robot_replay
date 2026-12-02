@@ -454,6 +454,10 @@ public:
     Q_INVOKABLE void setRendererArrowHeadRadius(const QString& id, double radius);
     Q_INVOKABLE void setRendererAlpha(const QString& id, double alpha);
     Q_INVOKABLE void setRendererRenderMode(const QString& id, const QString& render_mode);
+    Q_INVOKABLE void setRendererVoxelScale(const QString& id, double voxel_scale);
+    Q_INVOKABLE void setRendererModelPath(const QString& id, const QString& model_path);
+    Q_INVOKABLE void setRendererScale(const QString& id, double scale);
+    Q_INVOKABLE void setRendererYawDeg(const QString& id, double yaw_deg);
     Q_INVOKABLE void setRendererTagFilter(const QString& id, const QString& tag_filter);
     Q_INVOKABLE void setRendererRainbowColors(const QString& id, bool rainbow_colors);
     Q_INVOKABLE void setRendererShowTag(const QString& id, bool show_tag);

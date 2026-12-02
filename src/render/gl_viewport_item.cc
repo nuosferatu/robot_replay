@@ -28,6 +28,7 @@
 #include <QWheelEvent>
 
 #include "render/camera_math.h"
+#include "render/stl_loader.h"
 
 namespace robot_replay {
 
@@ -1074,6 +1075,28 @@ std::vector<std::array<size_t, 3>> TriangulatePolygon2D(
     return tris;
 }
 
+Vec3f RotateQuat(const Vec3f& v, double qx, double qy, double qz, double qw) {
+    const double norm = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+    if (norm < 1e-8) {
+        return v;
+    }
+    const double x = qx / norm;
+    const double y = qy / norm;
+    const double z = qz / norm;
+    const double w = qw / norm;
+    const double vx = static_cast<double>(v.x);
+    const double vy = static_cast<double>(v.y);
+    const double vz = static_cast<double>(v.z);
+    const double tx = 2.0 * (y * vz - z * vy);
+    const double ty = 2.0 * (z * vx - x * vz);
+    const double tz = 2.0 * (x * vy - y * vx);
+    return {
+        static_cast<float>(vx + w * tx + (y * tz - z * ty)),
+        static_cast<float>(vy + w * ty + (z * tx - x * tz)),
+        static_cast<float>(vz + w * tz + (x * ty - y * tx))
+    };
+}
+
 void AppendBox3D(std::vector<ShadedVertex>& out_tris,
                  std::vector<ColoredVertex>& out_lines,
                  const RigidTransform3D& tf,
@@ -1092,6 +1115,12 @@ void AppendBox3D(std::vector<ShadedVertex>& out_tris,
     const float r = static_cast<float>(cube.roll_rad);
     const float p = static_cast<float>(cube.pitch_rad);
     const float y = static_cast<float>(cube.yaw_rad);
+    auto rotate_local = [&](const Vec3f& v) -> Vec3f {
+        if (cube.use_quaternion) {
+            return RotateQuat(v, cube.qx, cube.qy, cube.qz, cube.qw);
+        }
+        return RotateRpy(v, r, p, y);
+    };
 
     const Vec3f local_corners[8] = {
         {-hx, -hy, -hz}, {hx, -hy, -hz}, {hx, hy, -hz}, {-hx, hy, -hz},
@@ -1099,7 +1128,7 @@ void AppendBox3D(std::vector<ShadedVertex>& out_tris,
     };
     Vec3f c[8];
     for (int i = 0; i < 8; ++i) {
-        c[i] = center + RotateRpy(local_corners[i], r, p, y);
+        c[i] = center + rotate_local(local_corners[i]);
     }
 
     if (wireframe) {
@@ -1127,7 +1156,7 @@ void AppendBox3D(std::vector<ShadedVertex>& out_tris,
         {{3, 0, 4, 7}, {-1.0f, 0.0f, 0.0f}}
     };
     for (const auto& f : FACES) {
-        const Vec3f n = Normalize(RotateRpy(f.local_normal, r, p, y));
+        const Vec3f n = Normalize(rotate_local(f.local_normal));
         PushTri(out_tris, tf, c[f.idx[0]], c[f.idx[1]], c[f.idx[2]], n, n, n, color, false, alpha);
         PushTri(out_tris, tf, c[f.idx[0]], c[f.idx[2]], c[f.idx[3]], n, n, n, color, false, alpha);
     }
@@ -1236,19 +1265,76 @@ void AppendConeWireframe3D(std::vector<ColoredVertex>& out_lines,
     }
 }
 
+ColorRgb ResolvePathTrackPaletteColor(size_t index, bool light_theme) {
+    static constexpr ColorRgb DARK_PALETTE[] = {
+        {0.22f, 0.86f, 0.48f},  // green
+        {0.24f, 0.78f, 0.98f},  // cyan
+        {0.98f, 0.68f, 0.18f},  // amber
+        {0.96f, 0.36f, 0.42f},  // coral red
+        {0.68f, 0.48f, 0.98f},  // violet
+        {0.96f, 0.88f, 0.24f},  // yellow
+        {0.98f, 0.42f, 0.78f},  // pink
+        {0.32f, 0.92f, 0.76f},  // teal
+        {0.44f, 0.64f, 0.98f},  // sky blue
+        {0.96f, 0.52f, 0.22f},  // orange
+        {0.64f, 0.94f, 0.30f},  // lime
+        {0.86f, 0.56f, 0.94f}   // lavender
+    };
+    static constexpr ColorRgb LIGHT_PALETTE[] = {
+        {0.08f, 0.58f, 0.28f},
+        {0.04f, 0.48f, 0.78f},
+        {0.82f, 0.46f, 0.04f},
+        {0.82f, 0.16f, 0.22f},
+        {0.46f, 0.22f, 0.78f},
+        {0.68f, 0.54f, 0.02f},
+        {0.78f, 0.16f, 0.52f},
+        {0.04f, 0.58f, 0.48f},
+        {0.14f, 0.36f, 0.82f},
+        {0.82f, 0.30f, 0.06f},
+        {0.34f, 0.62f, 0.06f},
+        {0.62f, 0.22f, 0.72f}
+    };
+    constexpr size_t COUNT = sizeof(DARK_PALETTE) / sizeof(DARK_PALETTE[0]);
+    const size_t slot = index % COUNT;
+    return light_theme ? LIGHT_PALETTE[slot] : DARK_PALETTE[slot];
+}
+
 void AppendPathRenderer(std::vector<ShadedVertex>& out_tris,
+                        std::vector<ShadedVertex>& out_translucent_tris,
                         const PathRendererConfig& cfg,
                         const PathPayload& payload,
                         const RigidTransform3D& tf,
                         bool light_theme) {
-    const ColorRgb color = ResolvePresetColor(cfg.color_name, light_theme);
+    const ColorRgb fallback_color = ResolvePresetColor(cfg.color_name, light_theme);
+    const bool uniform_mode = (cfg.color_mode == "uniform");
     const float seg_radius = std::max(0.001f, cfg.line_width * 0.5f);
 
-    for (const auto& single_path : payload.paths) {
+    for (size_t path_idx = 0; path_idx < payload.paths.size(); ++path_idx) {
+        const auto& single_path = payload.paths[path_idx];
         const auto& pts = single_path.points;
         if (pts.empty()) {
             continue;
         }
+
+        ColorRgb color = fallback_color;
+        float alpha = 1.0f;
+        if (!uniform_mode) {
+            if (single_path.color.has_value()) {
+                color = {
+                    std::clamp(single_path.color->r, 0.0f, 1.0f),
+                    std::clamp(single_path.color->g, 0.0f, 1.0f),
+                    std::clamp(single_path.color->b, 0.0f, 1.0f)
+                };
+                alpha = std::clamp(single_path.color->a, 0.05f, 1.0f);
+            } else if (payload.paths.size() > 1 || single_path.track_id >= 0) {
+                const size_t palette_key = (single_path.track_id >= 0)
+                                               ? static_cast<size_t>(single_path.track_id)
+                                               : path_idx;
+                color = ResolvePathTrackPaletteColor(palette_key, light_theme);
+            }
+        }
+        auto& target_tris = (alpha < 0.999f) ? out_translucent_tris : out_tris;
+
         // 绘制完整路径折线段（使用圆柱管段保证在 macOS OpenGL 3.3 Core 下线宽严格生效）
         for (size_t i = 0; i + 1 < pts.size(); ++i) {
             const Vec3f p0{
@@ -1261,7 +1347,7 @@ void AppendPathRenderer(std::vector<ShadedVertex>& out_tris,
                 static_cast<float>(pts[i + 1].y),
                 static_cast<float>(pts[i + 1].z)
             };
-            AppendCylinder3D(out_tris, tf, p0, p1, seg_radius, color, 8, true, true, 1.0f);
+            AppendCylinder3D(target_tris, tf, p0, p1, seg_radius, color, 8, true, true, alpha);
         }
 
         // 可选：在每个带有效 XYZ 朝向向量的航点处绘制方向箭头
@@ -1282,7 +1368,7 @@ void AppendPathRenderer(std::vector<ShadedVertex>& out_tris,
                     static_cast<float>(pt.z)
                 };
                 AppendArrow3D(
-                    out_tris,
+                    target_tris,
                     tf,
                     pos,
                     dir * (1.0f / dir_len),
@@ -1291,7 +1377,7 @@ void AppendPathRenderer(std::vector<ShadedVertex>& out_tris,
                     cfg.arrow_head_ratio,
                     cfg.arrow_head_radius,
                     color,
-                    1.0f
+                    alpha
                 );
             }
         }
@@ -1299,14 +1385,17 @@ void AppendPathRenderer(std::vector<ShadedVertex>& out_tris,
 }
 
 void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
+                               std::vector<ColoredVertex>& out_translucent_lines,
                                std::vector<ShadedVertex>& out_tris,
+                               std::vector<ShadedVertex>& out_translucent_tris,
                                std::vector<TextDrawItem>& out_texts,
                                const MarkerArrayRendererConfig& cfg,
                                const MarkerArrayPayload& payload,
                                const RigidTransform3D& tf,
                                bool light_theme) {
-    const ColorRgb color = ResolvePresetColor(cfg.color_name, light_theme);
-    const float alpha = std::clamp(cfg.alpha, 0.05f, 1.0f);
+    const ColorRgb fallback_color = ResolvePresetColor(cfg.color_name, light_theme);
+    const float fallback_alpha = std::clamp(cfg.alpha, 0.05f, 1.0f);
+    const bool use_primitive_style = (cfg.color_mode != "uniform");
     const bool wireframe = (cfg.render_mode == "wireframe");
     const float line_w = std::max(0.002f, cfg.line_width);
     const float line_r = line_w * 0.5f;
@@ -1317,6 +1406,24 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
         std::visit(
             [&](const auto& m) {
                 using T = std::decay_t<decltype(m)>;
+
+                ColorRgb color = fallback_color;
+                float alpha = fallback_alpha;
+                if (use_primitive_style) {
+                    if (m.color.has_value()) {
+                        color = {
+                            std::clamp(m.color->r, 0.0f, 1.0f),
+                            std::clamp(m.color->g, 0.0f, 1.0f),
+                            std::clamp(m.color->b, 0.0f, 1.0f)
+                        };
+                        alpha = std::clamp(m.color->a, 0.05f, 1.0f);
+                    }
+                    if (m.alpha.has_value()) {
+                        alpha = std::clamp(*m.alpha, 0.05f, 1.0f);
+                    }
+                }
+                auto& dst_lines = (alpha < 0.999f) ? out_translucent_lines : out_lines;
+                auto& dst_tris = (alpha < 0.999f) ? out_translucent_tris : out_tris;
 
                 // 1. 2D 方块
                 if constexpr (std::is_same_v<T, MarkerRect2D>) {
@@ -1334,14 +1441,14 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                     const Vec3f p2 = rot2(hw, hh);
                     const Vec3f p3 = rot2(-hw, hh);
                     if (wireframe) {
-                        PushLineSeg(out_lines, tf, p0, p1, color, alpha);
-                        PushLineSeg(out_lines, tf, p1, p2, color, alpha);
-                        PushLineSeg(out_lines, tf, p2, p3, color, alpha);
-                        PushLineSeg(out_lines, tf, p3, p0, color, alpha);
+                        PushLineSeg(dst_lines, tf, p0, p1, color, alpha);
+                        PushLineSeg(dst_lines, tf, p1, p2, color, alpha);
+                        PushLineSeg(dst_lines, tf, p2, p3, color, alpha);
+                        PushLineSeg(dst_lines, tf, p3, p0, color, alpha);
                     } else {
                         const Vec3f n{0.0f, 0.0f, 0.0f};
-                        PushTri(out_tris, tf, p0, p1, p2, n, n, n, color, true, alpha);
-                        PushTri(out_tris, tf, p0, p2, p3, n, n, n, color, true, alpha);
+                        PushTri(dst_tris, tf, p0, p1, p2, n, n, n, color, true, alpha);
+                        PushTri(dst_tris, tf, p0, p2, p3, n, n, n, color, true, alpha);
                     }
                 }
                 // 2. 2D 圆
@@ -1355,14 +1462,14 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                             const float a0 = TWO_PI * static_cast<float>(i) / static_cast<float>(SEGMENTS);
                             const float a1 = TWO_PI * static_cast<float>(i + 1) / static_cast<float>(SEGMENTS);
                             PushLineSeg(
-                                out_lines, tf,
+                                dst_lines, tf,
                                 {cx + r * std::cos(a0), cy + r * std::sin(a0), Z_2D},
                                 {cx + r * std::cos(a1), cy + r * std::sin(a1), Z_2D},
                                 color, alpha
                             );
                         }
                     } else {
-                        AppendDisc2D(out_tris, tf, cx, cy, Z_2D, r, color, SEGMENTS, alpha);
+                        AppendDisc2D(dst_tris, tf, cx, cy, Z_2D, r, color, SEGMENTS, alpha);
                     }
                 }
                 // 3. 2D 线段
@@ -1370,7 +1477,7 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                     const Vec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), Z_2D + 0.002f};
                     const Vec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), Z_2D + 0.002f};
                     if (wireframe) {
-                        PushLineSeg(out_lines, tf, p0, p1, color, alpha);
+                        PushLineSeg(dst_lines, tf, p0, p1, color, alpha);
                     } else {
                         const float dx = p1.x - p0.x;
                         const float dy = p1.y - p0.y;
@@ -1383,8 +1490,8 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                             const Vec3f c{p1.x - nx, p1.y - ny, p1.z};
                             const Vec3f d{p1.x + nx, p1.y + ny, p1.z};
                             const Vec3f n{0.0f, 0.0f, 0.0f};
-                            PushTri(out_tris, tf, a, b, c, n, n, n, color, true, alpha);
-                            PushTri(out_tris, tf, a, c, d, n, n, n, color, true, alpha);
+                            PushTri(dst_tris, tf, a, b, c, n, n, n, color, true, alpha);
+                            PushTri(dst_tris, tf, a, c, d, n, n, n, color, true, alpha);
                         }
                     }
                 }
@@ -1407,10 +1514,10 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                         const Vec3f right{joint.x + uy * head_half_w, joint.y - ux * head_half_w, z};
 
                         if (wireframe) {
-                            PushLineSeg(out_lines, tf, p0, joint, color, alpha);
-                            PushLineSeg(out_lines, tf, left, p1, color, alpha);
-                            PushLineSeg(out_lines, tf, p1, right, color, alpha);
-                            PushLineSeg(out_lines, tf, right, left, color, alpha);
+                            PushLineSeg(dst_lines, tf, p0, joint, color, alpha);
+                            PushLineSeg(dst_lines, tf, left, p1, color, alpha);
+                            PushLineSeg(dst_lines, tf, p1, right, color, alpha);
+                            PushLineSeg(dst_lines, tf, right, left, color, alpha);
                         } else {
                             const Vec3f n{0.0f, 0.0f, 0.0f};
                             if (shaft_len > 1e-4f) {
@@ -1420,10 +1527,10 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                                 const Vec3f s1{p0.x - nx, p0.y - ny, z};
                                 const Vec3f s2{joint.x - nx, joint.y - ny, z};
                                 const Vec3f s3{joint.x + nx, joint.y + ny, z};
-                                PushTri(out_tris, tf, s0, s1, s2, n, n, n, color, true, alpha);
-                                PushTri(out_tris, tf, s0, s2, s3, n, n, n, color, true, alpha);
+                                PushTri(dst_tris, tf, s0, s1, s2, n, n, n, color, true, alpha);
+                                PushTri(dst_tris, tf, s0, s2, s3, n, n, n, color, true, alpha);
                             }
-                            PushTri(out_tris, tf, right, p1, left, n, n, n, color, true, alpha);
+                            PushTri(dst_tris, tf, right, p1, left, n, n, n, color, true, alpha);
                         }
                     }
                 }
@@ -1453,12 +1560,12 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                     const Vec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), Z_2D};
                     const Vec3f p2{static_cast<float>(m.x2), static_cast<float>(m.y2), Z_2D};
                     if (wireframe) {
-                        PushLineSeg(out_lines, tf, p0, p1, color, alpha);
-                        PushLineSeg(out_lines, tf, p1, p2, color, alpha);
-                        PushLineSeg(out_lines, tf, p2, p0, color, alpha);
+                        PushLineSeg(dst_lines, tf, p0, p1, color, alpha);
+                        PushLineSeg(dst_lines, tf, p1, p2, color, alpha);
+                        PushLineSeg(dst_lines, tf, p2, p0, color, alpha);
                     } else {
                         const Vec3f n{0.0f, 0.0f, 0.0f};
-                        PushTri(out_tris, tf, p0, p1, p2, n, n, n, color, true, alpha);
+                        PushTri(dst_tris, tf, p0, p1, p2, n, n, n, color, true, alpha);
                     }
                 }
                 // 7. 2D 多边形
@@ -1470,7 +1577,7 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                                 const auto& a = m.vertices[i];
                                 const auto& b = m.vertices[(i + 1) % n_pts];
                                 PushLineSeg(
-                                    out_lines, tf,
+                                    dst_lines, tf,
                                     {static_cast<float>(a.x), static_cast<float>(a.y), Z_2D},
                                     {static_cast<float>(b.x), static_cast<float>(b.y), Z_2D},
                                     color, alpha
@@ -1486,7 +1593,7 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                             const Vec3f n{0.0f, 0.0f, 0.0f};
                             for (const auto& tri : tris) {
                                 PushTri(
-                                    out_tris, tf,
+                                    dst_tris, tf,
                                     {pts2d[tri[0]].first, pts2d[tri[0]].second, Z_2D},
                                     {pts2d[tri[1]].first, pts2d[tri[1]].second, Z_2D},
                                     {pts2d[tri[2]].first, pts2d[tri[2]].second, Z_2D},
@@ -1503,14 +1610,14 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                     };
                     const float radius = static_cast<float>(std::max(1e-4, m.radius));
                     if (wireframe) {
-                        AppendSphereWireframe3D(out_lines, tf, center, radius, color, alpha);
+                        AppendSphereWireframe3D(dst_lines, tf, center, radius, color, alpha);
                     } else {
-                        AppendSphere3D(out_tris, tf, center, radius, color, 12, 20, alpha);
+                        AppendSphere3D(dst_tris, tf, center, radius, color, 12, 20, alpha);
                     }
                 }
-                // 9. 3D 立方体
+                // 9. 3D 立方体（支持欧拉角或四元数姿态）
                 else if constexpr (std::is_same_v<T, MarkerCube3D>) {
-                    AppendBox3D(out_tris, out_lines, tf, m, color, alpha, wireframe);
+                    AppendBox3D(dst_tris, dst_lines, tf, m, color, alpha, wireframe);
                 }
                 // 10. 3D 圆锥
                 else if constexpr (std::is_same_v<T, MarkerCone3D>) {
@@ -1518,9 +1625,9 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                     const Vec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), static_cast<float>(m.z1)};
                     const float r = static_cast<float>(std::max(1e-4, m.base_radius));
                     if (wireframe) {
-                        AppendConeWireframe3D(out_lines, tf, p0, p1, r, color, alpha);
+                        AppendConeWireframe3D(dst_lines, tf, p0, p1, r, color, alpha);
                     } else {
-                        AppendCone3D(out_tris, tf, p0, p1, r, color, 20, true, alpha);
+                        AppendCone3D(dst_tris, tf, p0, p1, r, color, 20, true, alpha);
                     }
                 }
                 // 11. 3D 圆柱
@@ -1529,9 +1636,9 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                     const Vec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), static_cast<float>(m.z1)};
                     const float r = static_cast<float>(std::max(1e-4, m.radius));
                     if (wireframe) {
-                        AppendCylinderWireframe3D(out_lines, tf, p0, p1, r, color, alpha);
+                        AppendCylinderWireframe3D(dst_lines, tf, p0, p1, r, color, alpha);
                     } else {
-                        AppendCylinder3D(out_tris, tf, p0, p1, r, color, 20, true, true, alpha);
+                        AppendCylinder3D(dst_tris, tf, p0, p1, r, color, 20, true, true, alpha);
                     }
                 }
                 // 12. 3D 线段
@@ -1539,9 +1646,9 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                     const Vec3f p0{static_cast<float>(m.x0), static_cast<float>(m.y0), static_cast<float>(m.z0)};
                     const Vec3f p1{static_cast<float>(m.x1), static_cast<float>(m.y1), static_cast<float>(m.z1)};
                     if (wireframe) {
-                        PushLineSeg(out_lines, tf, p0, p1, color, alpha);
+                        PushLineSeg(dst_lines, tf, p0, p1, color, alpha);
                     } else {
-                        AppendCylinder3D(out_tris, tf, p0, p1, line_r, color, 8, true, true, alpha);
+                        AppendCylinder3D(dst_tris, tf, p0, p1, line_r, color, 8, true, true, alpha);
                     }
                 }
                 // 13. 3D 箭头
@@ -1559,11 +1666,11 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                         );
                         if (wireframe) {
                             const Vec3f joint = p0 + dir * (len - head_len);
-                            PushLineSeg(out_lines, tf, p0, joint, color, alpha);
-                            AppendConeWireframe3D(out_lines, tf, joint, p1, head_radius, color, alpha);
+                            PushLineSeg(dst_lines, tf, p0, joint, color, alpha);
+                            AppendConeWireframe3D(dst_lines, tf, joint, p1, head_radius, color, alpha);
                         } else {
                             AppendArrow3D(
-                                out_tris, tf, p0, dir, len, line_r, head_ratio, head_radius, color, alpha
+                                dst_tris, tf, p0, dir, len, line_r, head_ratio, head_radius, color, alpha
                             );
                         }
                     }
@@ -1597,7 +1704,7 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                         }
                         if (wireframe) {
                             for (size_t i = 0; i < n_pts; ++i) {
-                                PushLineSeg(out_lines, tf, pts3d[i], pts3d[(i + 1) % n_pts], color, alpha);
+                                PushLineSeg(dst_lines, tf, pts3d[i], pts3d[(i + 1) % n_pts], color, alpha);
                             }
                         } else {
                             // 使用 Newell 法计算多边形最佳拟合平面法向，并投影到该平面进行耳切三角化
@@ -1626,7 +1733,7 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
                             const auto tris = TriangulatePolygon2D(proj);
                             for (const auto& tri : tris) {
                                 PushTri(
-                                    out_tris, tf,
+                                    dst_tris, tf,
                                     pts3d[tri[0]], pts3d[tri[1]], pts3d[tri[2]],
                                     unit_n, unit_n, unit_n, color, false, alpha
                                 );
@@ -1637,6 +1744,209 @@ void AppendMarkerArrayRenderer(std::vector<ColoredVertex>& out_lines,
             },
             primitive
         );
+    }
+}
+
+void AppendStaticStlSpec(std::vector<ColoredVertex>& out_lines,
+                         std::vector<ColoredVertex>& out_translucent_lines,
+                         std::vector<ShadedVertex>& out_tris,
+                         std::vector<ShadedVertex>& out_translucent_tris,
+                         const StaticModelRenderSpec& spec,
+                         bool light_theme) {
+    if (spec.model_path.empty()) {
+        return;
+    }
+
+    static std::mutex s_stl_cache_mutex;
+    static std::unordered_map<std::string, std::vector<StlTriangle>> s_stl_cache;
+    std::vector<StlTriangle> tris;
+    {
+        std::lock_guard<std::mutex> lock(s_stl_cache_mutex);
+        auto it = s_stl_cache.find(spec.model_path);
+        if (it == s_stl_cache.end()) {
+            std::string err;
+            std::vector<StlTriangle> loaded;
+            if (LoadStlTriangles(spec.model_path, loaded, err)) {
+                it = s_stl_cache.emplace(spec.model_path, std::move(loaded)).first;
+            } else {
+                it = s_stl_cache.emplace(spec.model_path, std::vector<StlTriangle>{}).first;
+            }
+        }
+        tris = it->second;
+    }
+    if (tris.empty()) {
+        return;
+    }
+
+    const ColorRgb color = ResolvePresetColor(spec.color_name, light_theme);
+    const float alpha = std::clamp(spec.alpha, 0.05f, 1.0f);
+    const bool wireframe = (spec.render_mode == "wireframe");
+    const float s = std::clamp(spec.scale, 0.001f, 1000.0f);
+    const float yaw_rad = spec.yaw_deg * 3.14159265358979323846f / 180.0f;
+    const float cy = std::cos(yaw_rad);
+    const float sy = std::sin(yaw_rad);
+    auto xform_pt = [&](const std::array<float, 3>& p) -> Vec3f {
+        const float px = p[0] * s;
+        const float py = p[1] * s;
+        const float pz = p[2] * s;
+        return {
+            px * cy - py * sy + spec.offset_x,
+            px * sy + py * cy + spec.offset_y,
+            pz + spec.offset_z
+        };
+    };
+    auto xform_n = [&](const std::array<float, 3>& n) -> Vec3f {
+        return Normalize({n[0] * cy - n[1] * sy, n[0] * sy + n[1] * cy, n[2]});
+    };
+
+    if (wireframe) {
+        auto& target = (alpha < 0.999f) ? out_translucent_lines : out_lines;
+        target.reserve(target.size() + tris.size() * 6);
+        for (const auto& t : tris) {
+            const Vec3f v0 = xform_pt(t.v0);
+            const Vec3f v1 = xform_pt(t.v1);
+            const Vec3f v2 = xform_pt(t.v2);
+            target.push_back({v0.x, v0.y, v0.z, color.r, color.g, color.b, alpha});
+            target.push_back({v1.x, v1.y, v1.z, color.r, color.g, color.b, alpha});
+            target.push_back({v1.x, v1.y, v1.z, color.r, color.g, color.b, alpha});
+            target.push_back({v2.x, v2.y, v2.z, color.r, color.g, color.b, alpha});
+            target.push_back({v2.x, v2.y, v2.z, color.r, color.g, color.b, alpha});
+            target.push_back({v0.x, v0.y, v0.z, color.r, color.g, color.b, alpha});
+        }
+        return;
+    }
+
+    auto& target = (alpha < 0.999f) ? out_translucent_tris : out_tris;
+    target.reserve(target.size() + tris.size() * 3);
+    for (const auto& t : tris) {
+        const Vec3f v0 = xform_pt(t.v0);
+        const Vec3f v1 = xform_pt(t.v1);
+        const Vec3f v2 = xform_pt(t.v2);
+        const Vec3f n = xform_n(t.normal);
+        target.push_back({v0.x, v0.y, v0.z, n.x, n.y, n.z, color.r, color.g, color.b, alpha});
+        target.push_back({v1.x, v1.y, v1.z, n.x, n.y, n.z, color.r, color.g, color.b, alpha});
+        target.push_back({v2.x, v2.y, v2.z, n.x, n.y, n.z, color.r, color.g, color.b, alpha});
+    }
+}
+
+// 批量 3D 体素占据地图渲染（单次顶点缓冲组装，支持数千~数万体素高效绘制）
+void AppendOccupancyMap3DRenderer(std::vector<ColoredVertex>& out_lines,
+                                  std::vector<ColoredVertex>& out_translucent_lines,
+                                  std::vector<ShadedVertex>& out_tris,
+                                  std::vector<ShadedVertex>& out_translucent_tris,
+                                  const OccupancyMap3DRendererConfig& cfg,
+                                  const OccupancyMap3DPayload& payload,
+                                  const RigidTransform3D& tf,
+                                  bool light_theme) {
+    if (payload.voxels.empty()) {
+        return;
+    }
+
+    const float scale = std::clamp(cfg.voxel_scale, 0.1f, 1.0f);
+    const float hx = std::max(1e-4f, payload.voxel_size_x * 0.5f * scale);
+    const float hy = std::max(1e-4f, payload.voxel_size_y * 0.5f * scale);
+    const float hz = std::max(1e-4f, payload.voxel_size_z * 0.5f * scale);
+    const bool wireframe = (cfg.render_mode == "wireframe");
+    const ColorRgb solid_color = ResolvePresetColor(cfg.color_name, light_theme);
+    const float base_alpha = std::clamp(cfg.alpha, 0.05f, 1.0f);
+    const float range_span = std::max(1e-5f, cfg.max_value - cfg.min_value);
+
+    // 预计算变换后的局部基向量与 6 个面法向，避免逐体素重复做四元数旋转
+    const Vec3f rx = tf.RotateDir({hx, 0.0f, 0.0f});
+    const Vec3f ry = tf.RotateDir({0.0f, hy, 0.0f});
+    const Vec3f rz = tf.RotateDir({0.0f, 0.0f, hz});
+
+    const Vec3f face_normals[6] = {
+        Normalize(tf.RotateDir({0.0f, 0.0f, -1.0f})),
+        Normalize(tf.RotateDir({0.0f, 0.0f, 1.0f})),
+        Normalize(tf.RotateDir({0.0f, -1.0f, 0.0f})),
+        Normalize(tf.RotateDir({0.0f, 1.0f, 0.0f})),
+        Normalize(tf.RotateDir({1.0f, 0.0f, 0.0f})),
+        Normalize(tf.RotateDir({-1.0f, 0.0f, 0.0f}))
+    };
+
+    static constexpr int FACE_IDX[6][4] = {
+        {0, 3, 2, 1},
+        {4, 5, 6, 7},
+        {0, 1, 5, 4},
+        {2, 3, 7, 6},
+        {1, 2, 6, 5},
+        {3, 0, 4, 7}
+    };
+    static constexpr int EDGE_IDX[12][2] = {
+        {0, 1}, {1, 2}, {2, 3}, {3, 0},
+        {4, 5}, {5, 6}, {6, 7}, {7, 4},
+        {0, 4}, {1, 5}, {2, 6}, {3, 7}
+    };
+
+    const bool uniform_alpha = (cfg.color_mode != "auto");
+    if (uniform_alpha) {
+        if (wireframe) {
+            auto& target = (base_alpha < 0.999f) ? out_translucent_lines : out_lines;
+            target.reserve(target.size() + payload.voxels.size() * 24);
+        } else {
+            auto& target = (base_alpha < 0.999f) ? out_translucent_tris : out_tris;
+            target.reserve(target.size() + payload.voxels.size() * 36);
+        }
+    }
+
+    for (const auto& voxel : payload.voxels) {
+        ColorRgb color = solid_color;
+        float alpha = base_alpha;
+
+        if (cfg.color_mode == "auto") {
+            if (voxel.color.has_value()) {
+                color = {
+                    std::clamp(voxel.color->r, 0.0f, 1.0f),
+                    std::clamp(voxel.color->g, 0.0f, 1.0f),
+                    std::clamp(voxel.color->b, 0.0f, 1.0f)
+                };
+                alpha = std::clamp(voxel.color->a * base_alpha, 0.05f, 1.0f);
+            }
+        } else if (cfg.color_mode == "height") {
+            const float t = (voxel.z - cfg.min_value) / range_span;
+            color = SampleColormap(cfg.colormap, t);
+        } else if (cfg.color_mode == "value") {
+            const float t = (voxel.value - cfg.min_value) / range_span;
+            color = SampleColormap(cfg.colormap, t);
+        }
+
+        const Vec3f wc = tf.ApplyPoint({voxel.x, voxel.y, voxel.z});
+        const Vec3f c[8] = {
+            wc - rx - ry - rz,
+            wc + rx - ry - rz,
+            wc + rx + ry - rz,
+            wc - rx + ry - rz,
+            wc - rx - ry + rz,
+            wc + rx - ry + rz,
+            wc + rx + ry + rz,
+            wc - rx + ry + rz
+        };
+
+        if (wireframe) {
+            auto& dst_lines = (alpha < 0.999f) ? out_translucent_lines : out_lines;
+            for (const auto& e : EDGE_IDX) {
+                const Vec3f& a = c[e[0]];
+                const Vec3f& b = c[e[1]];
+                dst_lines.push_back({a.x, a.y, a.z, color.r, color.g, color.b, alpha});
+                dst_lines.push_back({b.x, b.y, b.z, color.r, color.g, color.b, alpha});
+            }
+        } else {
+            auto& dst_tris = (alpha < 0.999f) ? out_translucent_tris : out_tris;
+            for (int f = 0; f < 6; ++f) {
+                const Vec3f& n = face_normals[f];
+                const Vec3f& v0 = c[FACE_IDX[f][0]];
+                const Vec3f& v1 = c[FACE_IDX[f][1]];
+                const Vec3f& v2 = c[FACE_IDX[f][2]];
+                const Vec3f& v3 = c[FACE_IDX[f][3]];
+                dst_tris.push_back({v0.x, v0.y, v0.z, n.x, n.y, n.z, color.r, color.g, color.b, alpha});
+                dst_tris.push_back({v1.x, v1.y, v1.z, n.x, n.y, n.z, color.r, color.g, color.b, alpha});
+                dst_tris.push_back({v2.x, v2.y, v2.z, n.x, n.y, n.z, color.r, color.g, color.b, alpha});
+                dst_tris.push_back({v0.x, v0.y, v0.z, n.x, n.y, n.z, color.r, color.g, color.b, alpha});
+                dst_tris.push_back({v2.x, v2.y, v2.z, n.x, n.y, n.z, color.r, color.g, color.b, alpha});
+                dst_tris.push_back({v3.x, v3.y, v3.z, n.x, n.y, n.z, color.r, color.g, color.b, alpha});
+            }
+        }
     }
 }
 
@@ -2027,11 +2337,13 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
                 path_cfg->sync_pose_topic,
                 slice->matched_ts_ms
             );
-            AppendPathRenderer(out_tris, *path_cfg, *path_payload, sync_tf, light_theme);
+            AppendPathRenderer(
+                out_tris, out_translucent_tris, *path_cfg, *path_payload, sync_tf, light_theme
+            );
             continue;
         }
 
-        // 7. 通用几何图元数组渲染器（支持 15 种 2D/3D 图元、填充/线框、透明度、Decay 与位姿同步）
+        // 7. 通用几何图元数组渲染器（支持 15 种 2D/3D 图元、逐图元颜色/透明度、填充/线框、Decay 与位姿同步）
         if (const auto* marker_cfg =
                 dynamic_cast<const MarkerArrayRendererConfig*>(renderer_ptr.get())) {
             if (marker_cfg->topic.empty()) {
@@ -2061,16 +2373,90 @@ void BuildUnifiedSceneGeometry(const ViewportSceneData& scene,
                 marker_cfg->sync_pose_topic,
                 slice->matched_ts_ms
             );
-            const bool is_translucent = (marker_cfg->alpha < 0.999f);
             AppendMarkerArrayRenderer(
-                is_translucent ? out_translucent_lines : out_lines,
-                is_translucent ? out_translucent_tris : out_tris,
+                out_lines,
+                out_translucent_lines,
+                out_tris,
+                out_translucent_tris,
                 out_texts,
                 *marker_cfg,
                 *marker_payload,
                 sync_tf,
                 light_theme
             );
+            continue;
+        }
+
+        // 8. 稀疏 3D 占据地图渲染器（支持批量体素渲染、按高度/值/逐体素着色、填充/线框、透明度与位姿同步）
+        if (const auto* occ_cfg =
+                dynamic_cast<const OccupancyMap3DRendererConfig*>(renderer_ptr.get())) {
+            if (occ_cfg->topic.empty()) {
+                continue;
+            }
+            const TopicSlice* slice =
+                scene.snapshot.FindTopic(DataType::OccupancyMap3D, occ_cfg->topic);
+            if (slice == nullptr ||
+                slice->IsExpiredAt(scene.snapshot.timestamp_ms, occ_cfg->decay_ms)) {
+                continue;
+            }
+            const DataRecord* latest = slice->LatestRecord();
+            if (latest == nullptr || !latest->payload ||
+                latest->data_type != DataType::OccupancyMap3D) {
+                continue;
+            }
+            const auto* occ_payload =
+                dynamic_cast<const OccupancyMap3DPayload*>(latest->payload.get());
+            if (occ_payload == nullptr || occ_payload->voxels.empty()) {
+                continue;
+            }
+
+            const RigidTransform3D sync_tf = ResolveSyncTransform(
+                scene,
+                DataType::OccupancyMap3D,
+                occ_cfg->sync_pose_type,
+                occ_cfg->sync_pose_topic,
+                slice->matched_ts_ms
+            );
+            AppendOccupancyMap3DRenderer(
+                out_lines,
+                out_translucent_lines,
+                out_tris,
+                out_translucent_tris,
+                *occ_cfg,
+                *occ_payload,
+                sync_tf,
+                light_theme
+            );
+            continue;
+        }
+
+        // 9. 静态 STL 三维参考模型渲染器
+        if (const auto* stl_cfg =
+                dynamic_cast<const StaticStlRendererConfig*>(renderer_ptr.get())) {
+            if (!stl_cfg->model_path.empty()) {
+                StaticModelRenderSpec spec;
+                spec.model_path = stl_cfg->model_path;
+                spec.color_name = stl_cfg->color_name;
+                spec.alpha = stl_cfg->alpha;
+                spec.render_mode = stl_cfg->render_mode;
+                spec.scale = stl_cfg->scale;
+                spec.offset_x = stl_cfg->offset_x;
+                spec.offset_y = stl_cfg->offset_y;
+                spec.offset_z = stl_cfg->offset_z;
+                spec.yaw_deg = stl_cfg->yaw_deg;
+                AppendStaticStlSpec(
+                    out_lines, out_translucent_lines, out_tris, out_translucent_tris,
+                    spec, light_theme);
+            }
+        }
+    }
+
+    // 10. Workspace 参数配置窗口中启用的静态 STL 模型
+    for (const auto& spec : scene.workspace_static_models) {
+        if (!spec.model_path.empty()) {
+            AppendStaticStlSpec(
+                out_lines, out_translucent_lines, out_tris, out_translucent_tris,
+                spec, light_theme);
         }
     }
 }

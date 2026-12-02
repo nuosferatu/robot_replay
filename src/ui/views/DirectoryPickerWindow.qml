@@ -4,7 +4,7 @@ import RobotReplay
 import RobotReplay.App 1.0
 
 // 全平台统一自建 QML 模态日志目录选择器（标准原生系统窗体，替代系统原生 FileDialog）：
-// - 顶部导航栏支持后退 / 前进 / 上一级、手输路径 + Go / 回车跳转，以及 Workdir 与 COPY_LOG_HERE 两个固定快捷按钮；
+// - 顶部导航栏支持后退 / 前进 / 上一级、手输路径 + Go / 回车跳转，以及 Workdir 与 SHARE_DIR 两个固定快捷按钮；
 // - 支持 Show Files 与 Show Hidden 复选开关（实时刷新并保持列表状态正确）；
 // - 支持 Name / Type / Modified 三列展示、点击表头升/降序排序及拖拽列分隔线调整列宽。
 Window {
@@ -279,7 +279,7 @@ Window {
         id: pickerWindowRoot
         anchors.fill: parent
 
-        // 1. 顶部路径导航栏（后退 / 前进 / 上级 / 当前路径输入 / Go / Workdir / COPY_LOG_HERE）
+        // 1. 顶部路径导航栏（后退 / 前进 / 上级 / 当前路径输入 / Go / Workdir / SHARE_DIR）
         Rectangle {
             id: navBar
             objectName: "dirPickerNavBar"

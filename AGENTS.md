@@ -14,4 +14,4 @@
      - X11 `DISPLAY` 自动探测（兼容抽象套接字 `@/tmp/.X11-unix/X*`）、`xhost +local:docker` 与只读 `XAUTHORITY` 挂载；
      - OpenGL / GPU 四分支适配（NVIDIA + `nvidia-container-toolkit` 启用 `--gpus all`；NVIDIA 无 toolkit 不挂载 `/dev/dri` 并回退 `LIBGL_ALWAYS_SOFTWARE=1`；Intel/AMD 挂载 `/dev/dri` 并同步设备属组 GID；无 DRI 回退 `LIBGL_ALWAYS_SOFTWARE=1`）；
      - 控制台静音与渲染稳定环境变量：`QT_X11_NO_MITSHM=1`、`GSETTINGS_BACKEND=memory`、`NO_AT_BRIDGE=1`、`GTK_MODULES=`、`QT_LOGGING_RULES=qt.qpa.theme.dbus.warning=false` 与 `0700` 权限的 `XDG_RUNTIME_DIR`；
-     - 宿主机 `COPY_LOG_HERE/` 读写挂载到 `/workspace/COPY_LOG_HERE`，同步设置 `ROBOT_REPLAY_SHARED_LOG_DIR=/workspace/COPY_LOG_HERE` 与 GTK 收藏书签。
+     - 宿主机 `SHARE_DIR/` 读写挂载到 `/workspace/SHARE_DIR`，同步设置 `ROBOT_REPLAY_SHARED_LOG_DIR=/workspace/SHARE_DIR` 与 GTK 收藏书签。

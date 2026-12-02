@@ -1069,6 +1069,116 @@ bool TestMarkerArrayAndPathOcclusionAndSyncPose() {
     return true;
 }
 
+bool TestOccupancyMap3DSelectionAndP1RendererConfigs() {
+    // 1. 校验 OccupancyMap3D / Path / MarkerArray 新增 P1 渲染器配置序列化与校验
+    auto occ_cfg = std::make_shared<OccupancyMap3DRendererConfig>();
+    occ_cfg->id = "renderer_occ_1";
+    occ_cfg->name = "OccMap3D";
+    occ_cfg->topic = "/algo/occ_3d";
+    occ_cfg->enabled = true;
+
+    std::string err;
+    JsonValue bad_patch = JsonValue::MakeObject();
+    bad_patch.SetField("color_mode", "invalid_mode");
+    if (!Expect(!occ_cfg->ApplyPatch(bad_patch, err),
+                "OccupancyMap3DRendererConfig must reject invalid color_mode")) {
+        return false;
+    }
+
+    JsonValue good_patch = JsonValue::MakeObject();
+    good_patch.SetField("color_mode", "value");
+    good_patch.SetField("colormap", "viridis");
+    good_patch.SetField("voxel_scale", 0.85);
+    good_patch.SetField("alpha", 0.75);
+    good_patch.SetField("render_mode", "fill");
+    if (!Expect(occ_cfg->ApplyPatch(good_patch, err),
+                "OccupancyMap3DRendererConfig valid patch must succeed")) {
+        return false;
+    }
+
+    auto round_tripped = DeserializeRendererConfig(occ_cfg->ToJson());
+    const auto* occ_rt = dynamic_cast<const OccupancyMap3DRendererConfig*>(round_tripped.get());
+    if (!Expect(occ_rt != nullptr && occ_rt->color_mode == "value" &&
+                    occ_rt->colormap == "viridis" && std::abs(occ_rt->voxel_scale - 0.85f) < 1e-4f,
+                "OccupancyMap3DRendererConfig must round-trip via JSON")) {
+        return false;
+    }
+
+    auto path_cfg = std::make_shared<PathRendererConfig>();
+    JsonValue path_patch = JsonValue::MakeObject();
+    path_patch.SetField("color_mode", "uniform");
+    if (!Expect(path_cfg->ApplyPatch(path_patch, err) && path_cfg->color_mode == "uniform",
+                "PathRendererConfig color_mode patch must succeed")) {
+        return false;
+    }
+
+    auto marker_cfg = std::make_shared<MarkerArrayRendererConfig>();
+    JsonValue marker_patch = JsonValue::MakeObject();
+    marker_patch.SetField("color_mode", "uniform");
+    if (!Expect(marker_cfg->ApplyPatch(marker_patch, err) && marker_cfg->color_mode == "uniform",
+                "MarkerArrayRendererConfig color_mode patch must succeed")) {
+        return false;
+    }
+
+    // 2. 校验 OccupancyMap3D 对象级与体素元素级框选拾取
+    auto occ_payload = std::make_shared<OccupancyMap3DPayload>();
+    occ_payload->voxel_size_x = 0.2f;
+    occ_payload->voxel_size_y = 0.2f;
+    occ_payload->voxel_size_z = 0.2f;
+    occ_payload->voxels.push_back(Voxel3D{0.0f, 0.0f, 0.1f, 0.9f, 2U, ColorRGBA{1.0f, 0.2f, 0.2f, 1.0f}});
+    occ_payload->voxels.push_back(Voxel3D{0.5f, 0.0f, 0.1f, 0.7f, 1U, std::nullopt});
+    occ_payload->voxels.push_back(Voxel3D{-0.5f, 0.0f, 0.1f, 0.8f, 0U, std::nullopt});
+
+    WorldSnapshot snap;
+    snap.valid = true;
+    snap.timestamp_ms = 7000;
+    TopicSlice slice;
+    slice.data_type = DataType::OccupancyMap3D;
+    slice.topic = "/algo/occ_3d";
+    slice.matched_ts_ms = 7000;
+    slice.records_at_ts.push_back(
+        {"/algo/occ_3d", DataType::OccupancyMap3D, 7000, 7000, occ_payload, "map"});
+    snap.topics[{DataType::OccupancyMap3D, "/algo/occ_3d"}] = slice;
+
+    std::vector<RendererConfigPtr> renderers = {occ_cfg};
+    CameraState cam;
+    cam.target_x = 0.0f;
+    cam.target_y = 0.0f;
+    cam.target_z = 0.0f;
+    cam.distance = 8.0f;
+    cam.yaw_deg = 0.0f;
+    cam.pitch_deg = 89.0f;
+    cam.fov_deg = 45.0f;
+
+    ScreenSelectionBox full_box;
+    full_box.use_ndc = true;
+    full_box.x0 = -1.0;
+    full_box.y0 = -1.0;
+    full_box.x1 = 1.0;
+    full_box.y1 = 1.0;
+    full_box.viewport_width = 1200.0;
+    full_box.viewport_height = 900.0;
+    SelectionOptions obj_opts;
+    obj_opts.granularity = SelectionGranularity::Object;
+    const auto obj_res = ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, full_box, obj_opts);
+    if (!Expect(obj_res.items.size() == 1 &&
+                    obj_res.items[0].id.entity_kind == PickableEntityKind::OccupancyGridObject,
+                "OccupancyMap3D object-level selection must return 1 OccupancyGridObject")) {
+        return false;
+    }
+
+    SelectionOptions elem_opts;
+    elem_opts.granularity = SelectionGranularity::Element;
+    const auto elem_res = ExecuteBoxSelection(snap, renderers, CoordFrame::Map, cam, full_box, elem_opts);
+    if (!Expect(elem_res.items.size() == 3 &&
+                    elem_res.items[0].id.entity_kind == PickableEntityKind::OccupancyCell,
+                "OccupancyMap3D element-level selection must return all 3 OccupancyCell voxels")) {
+        return false;
+    }
+
+    return true;
+}
+
 }  // namespace
 
 int main() {
@@ -1094,6 +1204,9 @@ int main() {
         return 1;
     }
     if (!TestMarkerArrayAndPathOcclusionAndSyncPose()) {
+        return 1;
+    }
+    if (!TestOccupancyMap3DSelectionAndP1RendererConfigs()) {
         return 1;
     }
 

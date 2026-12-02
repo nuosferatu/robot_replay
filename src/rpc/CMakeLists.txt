@@ -27,6 +27,7 @@ add_library(robot_replay_proto STATIC
     ${GRPC_SRC}
     ${GRPC_HDR}
 )
+add_library(robot_replay::proto ALIAS robot_replay_proto)
 
 target_include_directories(robot_replay_proto
     PUBLIC
@@ -38,15 +39,16 @@ target_link_libraries(robot_replay_proto
         PkgConfig::GRPC_DEPS
 )
 
-target_compile_features(robot_replay_proto PUBLIC cxx_std_20)
+target_compile_features(robot_replay_proto PUBLIC cxx_std_17)
 
-# 2. 独立算法进程宿主框架库（仅依赖纯算法接口与 Proto，不依赖 robot_replay_core）
+# 2. 独立算法进程宿主框架库（仅依赖纯算法接口与 Proto，不依赖 echo_algo 或 robot_replay_core）
 add_library(robot_replay_algo_runner STATIC
     algo_message_codec.h
     algo_message_codec.cc
     algo_runner.h
     algo_runner.cc
 )
+add_library(robot_replay::algo_runner ALIAS robot_replay_algo_runner)
 
 target_include_directories(robot_replay_algo_runner
     PUBLIC
@@ -55,11 +57,11 @@ target_include_directories(robot_replay_algo_runner
 
 target_link_libraries(robot_replay_algo_runner
     PUBLIC
-        echo_algo
+        robot_replay_algo_api
         robot_replay_proto
 )
 
-target_compile_features(robot_replay_algo_runner PUBLIC cxx_std_20)
+target_compile_features(robot_replay_algo_runner PUBLIC cxx_std_17)
 
 if(MSVC)
     target_compile_options(robot_replay_algo_runner PRIVATE /W4)
@@ -98,6 +100,8 @@ add_library(robot_replay_rpc STATIC
     grpc_algo_bridge.cc
     grpc_echo_workspace.h
     grpc_echo_workspace.cc
+    tof_dynamic_obstacle_sim_workspace.h
+    tof_dynamic_obstacle_sim_workspace.cc
 )
 
 target_include_directories(robot_replay_rpc

@@ -2,9 +2,12 @@
 #define ROBOT_REPLAY_ALGO_ALGO_MODULE_H_
 
 #include <array>
+#include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -13,7 +16,7 @@
 
 namespace robot_replay::algo {
 
-// 算法侧独立数据类型枚举（覆盖平台全部 12 种数据类型；零 gRPC / Protobuf / Qt / 核心框架依赖）
+// 算法侧独立数据类型枚举（覆盖平台全部 13 种数据类型；零 gRPC / Protobuf / Qt / 核心框架依赖）
 enum class DataType {
     Unknown = 0,
     PointCloud3D = 1,
@@ -27,7 +30,8 @@ enum class DataType {
     Details = 9,
     Images = 10,
     Path = 11,
-    MarkerArray = 12
+    MarkerArray = 12,
+    OccupancyMap3D = 13
 };
 
 inline constexpr size_t STEREO_CLASSIFY_COUNT = 11;
@@ -43,6 +47,32 @@ struct Vec3d {
     double x = 0.0;
     double y = 0.0;
     double z = 0.0;
+};
+
+// 通用 RGBA 浮点颜色（各分量范围 [0.0, 1.0]）
+struct ColorRGBA {
+    float r = 1.0f;
+    float g = 1.0f;
+    float b = 1.0f;
+    float a = 1.0f;
+
+    uint32_t PackRgba32() const noexcept {
+        auto to_u8 = [](float v) -> uint32_t {
+            if (v <= 0.0f) return 0U;
+            if (v >= 1.0f) return 255U;
+            return static_cast<uint32_t>(std::lround(v * 255.0f));
+        };
+        return (to_u8(r) << 24) | (to_u8(g) << 16) | (to_u8(b) << 8) | to_u8(a);
+    }
+
+    static ColorRGBA UnpackRgba32(uint32_t packed) noexcept {
+        return ColorRGBA{
+            static_cast<float>((packed >> 24) & 0xFFU) / 255.0f,
+            static_cast<float>((packed >> 16) & 0xFFU) / 255.0f,
+            static_cast<float>((packed >> 8) & 0xFFU) / 255.0f,
+            static_cast<float>(packed & 0xFFU) / 255.0f
+        };
+    }
 };
 
 // 1. PointCloud3D
@@ -226,6 +256,9 @@ struct PathPoint {
 
 struct SinglePath {
     std::vector<PathPoint> points;
+    std::optional<ColorRGBA> color;
+    int32_t track_id = -1;
+    std::string label;
 };
 
 struct Path {
@@ -250,12 +283,20 @@ struct MarkerRect2D {
     double width = 1.0;
     double height = 1.0;
     double yaw_rad = 0.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerCircle2D {
     double x = 0.0;
     double y = 0.0;
     double radius = 0.5;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerLine2D {
@@ -263,6 +304,10 @@ struct MarkerLine2D {
     double y0 = 0.0;
     double x1 = 1.0;
     double y1 = 0.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerArrow2D {
@@ -270,6 +315,10 @@ struct MarkerArrow2D {
     double y0 = 0.0;
     double x1 = 1.0;
     double y1 = 0.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerText2D {
@@ -278,6 +327,10 @@ struct MarkerText2D {
     double height = 0.4;
     double yaw_rad = 0.0;
     std::string text;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerTriangle2D {
@@ -287,10 +340,18 @@ struct MarkerTriangle2D {
     double y1 = 0.0;
     double x2 = 0.0;
     double y2 = 1.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerPolygon2D {
     std::vector<MarkerPoint2d> vertices;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerSphere3D {
@@ -298,6 +359,10 @@ struct MarkerSphere3D {
     double y = 0.0;
     double z = 0.0;
     double radius = 0.5;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerCube3D {
@@ -310,6 +375,15 @@ struct MarkerCube3D {
     double roll_rad = 0.0;
     double pitch_rad = 0.0;
     double yaw_rad = 0.0;
+    bool use_quaternion = false;
+    double qx = 0.0;
+    double qy = 0.0;
+    double qz = 0.0;
+    double qw = 1.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerCone3D {
@@ -320,6 +394,10 @@ struct MarkerCone3D {
     double y1 = 0.0;
     double z1 = 1.0;
     double base_radius = 0.5;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerCylinder3D {
@@ -330,6 +408,10 @@ struct MarkerCylinder3D {
     double y1 = 0.0;
     double z1 = 1.0;
     double radius = 0.5;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerLine3D {
@@ -339,6 +421,10 @@ struct MarkerLine3D {
     double x1 = 1.0;
     double y1 = 0.0;
     double z1 = 0.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerArrow3D {
@@ -348,6 +434,10 @@ struct MarkerArrow3D {
     double x1 = 1.0;
     double y1 = 0.0;
     double z1 = 0.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerText3D {
@@ -356,10 +446,18 @@ struct MarkerText3D {
     double z = 0.0;
     double height = 0.4;
     std::string text;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerPolygon3D {
     std::vector<MarkerPoint3d> vertices;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 using MarkerPrimitive = std::variant<
@@ -383,6 +481,23 @@ struct MarkerArray {
     std::vector<MarkerPrimitive> markers;
 };
 
+// 13. OccupancyMap3D（稀疏 3D 体素占据地图）
+struct Voxel3D {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+    float value = 1.0f;
+    uint32_t label = 0;
+    std::optional<ColorRGBA> color;
+};
+
+struct OccupancyMap3D {
+    float voxel_size_x = 0.05f;
+    float voxel_size_y = 0.05f;
+    float voxel_size_z = 0.05f;
+    std::vector<Voxel3D> voxels;
+};
+
 using AlgoPayload = std::variant<
     std::monostate,
     PointCloud3D,
@@ -396,7 +511,8 @@ using AlgoPayload = std::variant<
     Details,
     Images,
     Path,
-    MarkerArray>;
+    MarkerArray,
+    OccupancyMap3D>;
 
 // 算法输入/输出通用消息结构
 struct AlgoMessage {
@@ -405,6 +521,7 @@ struct AlgoMessage {
     int64_t data_ts_ms = 0;
     int64_t arrival_ts_ms = 0;
     AlgoPayload payload;
+    std::string frame_id;  // 可选坐标系标识（如 "base_link" / "map"）
 };
 
 // 算法声明的输入订阅描述（data_type=Unknown 且 topic="*" 表示订阅全部支持类型）
@@ -424,10 +541,63 @@ struct AlgoInitConfig {
     std::string session_id;
     std::string config_json;
     std::string output_prefix;
+    std::string log_topic;  // 可选：算法注入 logger 默认回传的 TextLog Topic
+};
+
+// 算法侧虚拟时钟（由 AlgoRunner 根据上游输入 data_ts_ms 自动推进，线程安全）：
+// 第三方算法适配器（例如通过 rock_perceptor_set_chrono 劫持 SDK 时钟）可直接读取 NowMs()/NowSec()/NowNs()，
+// 在暂停、慢放或逐帧调试时保持算法内部时钟与回放数据时间严格一致。
+class AlgoVirtualClock {
+public:
+    void Reset(int64_t ts_ms = 0) noexcept {
+        now_ms_.store(ts_ms, std::memory_order_release);
+    }
+
+    // 单调向前推进虚拟时钟（允许重置后再从较小时间开始）
+    void Advance(int64_t ts_ms) noexcept {
+        if (ts_ms <= 0) {
+            return;
+        }
+        int64_t cur = now_ms_.load(std::memory_order_acquire);
+        while (ts_ms > cur && !now_ms_.compare_exchange_weak(
+                                  cur, ts_ms, std::memory_order_acq_rel, std::memory_order_acquire)) {
+        }
+    }
+
+    int64_t NowMs() const noexcept { return now_ms_.load(std::memory_order_acquire); }
+    double NowSec() const noexcept { return static_cast<double>(NowMs()) * 0.001; }
+    int64_t NowNs() const noexcept { return NowMs() * 1000000LL; }
+
+private:
+    std::atomic<int64_t> now_ms_{0};
+};
+
+// 算法日志注入接口：
+// 适配器侧（例如对接 rock_perceptor_set_logger）无需自行过滤，直接将完整日志原文通过本接口回传，
+// 由 AlgoRunner 封装为 TextLog 消息回传至主工具，交由主工具专用文本解析器动态解析、发布并过滤。
+class IAlgoLogger {
+public:
+    virtual ~IAlgoLogger() = default;
+
+    // 完整回传原始日志文本（data_ts_ms <= 0 时由宿主自动取当前虚拟时钟；tag 可留空交由主工具动态解析）
+    virtual void Log(int64_t data_ts_ms,
+                     std::string raw_text,
+                     std::string tag = "",
+                     std::string topic = "") = 0;
+
+    // 附带扩展字段的完整文本日志回传
+    virtual void LogWithFields(int64_t data_ts_ms,
+                               std::string raw_text,
+                               std::string tag,
+                               std::map<std::string, std::string> fields,
+                               std::string topic = "") {
+        (void)fields;
+        Log(data_ts_ms, std::move(raw_text), std::move(tag), std::move(topic));
+    }
 };
 
 // 纯 C++ 算法静态库统一抽象接口：
-// 算法实现仅依赖本头文件，不耦合 gRPC / Protobuf / 回放框架，可独立编译为静态库。
+// 算法实现仅依赖本头文件，不耦合 gRPC / Protobuf / 回放框架，可在独立 CMake 子工程中构建。
 class IAlgoModule {
 public:
     using OutputCallback = std::function<void(AlgoMessage)>;
@@ -437,19 +607,54 @@ public:
     // 声明算法能力与期望订阅的输入通道
     virtual AlgoCapabilities Capabilities() const = 0;
 
-    // 会话初始化：注入配置与异步输出回调（允许算法在内部工作线程中安全调用 on_output）
+    // 宿主在 Init 之前注入统一日志接口（算法适配器可将第三方 SDK 的 logger 回调直接桥接到此处）
+    virtual void SetLogger(std::shared_ptr<IAlgoLogger> logger) {
+        logger_ = std::move(logger);
+    }
+
+    // 宿主在 Init 之前注入只读虚拟时钟（算法适配器可直接读取当前回放逻辑时间）
+    virtual void SetVirtualClock(std::shared_ptr<const AlgoVirtualClock> clock) {
+        virtual_clock_ = std::move(clock);
+    }
+
+    // 会话初始化：注入配置与异步输出回调（允许算法在内部工作线程中安全调用 on_output 或 Logger()；
+    // 即使在 StreamData 建流前触发的输出，AlgoRunner 也会缓存并在建流后按序冲刷，不会静默丢失）
     virtual bool Init(const AlgoInitConfig& config,
                       OutputCallback on_output,
                       std::string& out_error) = 0;
 
+    // 可选钩子：当 StreamData 双向流建立且就绪时通知算法（适合需要建流后下发初始事件的场景）
+    virtual void OnStreamReady() {}
+
     // 接收一条上游输入消息
     virtual void OnInput(const AlgoMessage& message) = 0;
+
+    // 可选钩子：上游所有输入帧发送完毕（WritesDone）后、关闭输出流之前调用；
+    // 异步多线程算法应在此等待内部队列/DAG 处理完尾部帧并完成所有 on_output 回调，防止尾部结果丢失。
+    virtual void Flush() {}
 
     // 会话重置（清空内部状态）
     virtual void Reset() {}
 
     // 会话结束：安全停止内部线程并释放回调
     virtual void Shutdown() {}
+
+protected:
+    std::shared_ptr<IAlgoLogger> Logger() const { return logger_; }
+    std::shared_ptr<const AlgoVirtualClock> VirtualClock() const { return virtual_clock_; }
+
+    // 便捷日志回传辅助（未注入 logger 时安全空操作）
+    void EmitLog(int64_t data_ts_ms,
+                 std::string raw_text,
+                 std::string tag = "",
+                 std::string topic = "") const {
+        if (logger_) {
+            logger_->Log(data_ts_ms, std::move(raw_text), std::move(tag), std::move(topic));
+        }
+    }
+
+    std::shared_ptr<IAlgoLogger> logger_;
+    std::shared_ptr<const AlgoVirtualClock> virtual_clock_;
 };
 
 }  // namespace robot_replay::algo

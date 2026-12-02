@@ -21,6 +21,7 @@
 #include "render/gl_viewport_item.h"
 #ifdef ROBOT_REPLAY_ENABLE_GRPC
 #include "rpc/grpc_echo_workspace.h"
+#include "rpc/tof_dynamic_obstacle_sim_workspace.h"
 #endif
 
 Q_IMPORT_QML_PLUGIN(RobotReplayPlugin)
@@ -133,6 +134,10 @@ int main(int argc, char* argv[]) {
         robot_replay::rpc::GrpcEchoWorkspace::WORKSPACE_NAME,
         []() { return std::make_unique<robot_replay::rpc::GrpcEchoWorkspace>(); }
     );
+    controller.RegisterWorkspace(
+        robot_replay::rpc::TofDynamicObstacleSimWorkspace::WORKSPACE_NAME,
+        []() { return std::make_unique<robot_replay::rpc::TofDynamicObstacleSimWorkspace>(); }
+    );
 #endif
 
     // 注入纯 C++ 场景提供器给 OpenGL 视口（零 QML 大数据序列化）
@@ -142,6 +147,50 @@ int main(int argc, char* argv[]) {
         scene.renderers = robot_replay::CloneRendererList(controller.GetState().renderers);
         scene.coord_frame = controller.GetState().viewport.coord_frame;
         scene.selection_highlight = controller.GetState().selection.highlight_snapshot;
+
+        // 从当前 Workspace 参数配置窗口的 static_models 分组采集启用的静态 STL 模型
+        if (const auto* static_models =
+                controller.GetState().workspace_config.FindField("static_models")) {
+            float alpha = 0.75f;
+            if (const auto* a = static_models->FindField("model_alpha"); a && a->AsString()) {
+                try {
+                    alpha = std::clamp(std::stof(*a->AsString()), 0.05f, 1.0f);
+                } catch (...) {
+                    alpha = 0.75f;
+                }
+            } else if (a && a->AsDouble()) {
+                alpha = std::clamp(static_cast<float>(*a->AsDouble()), 0.05f, 1.0f);
+            }
+            struct BuiltinStlDef {
+                const char* key;
+                const char* path;
+                const char* color;
+            };
+            static constexpr BuiltinStlDef kBuiltinStls[] = {
+                {"world_stairs", "assets/models/world_stairs.stl", "cyan"},
+                {"staircase", "assets/models/staircase.stl", "amber"},
+                {"walls", "assets/models/walls.stl", "gray"},
+                {"plane", "assets/models/plane.stl", "blue"},
+            };
+            for (const auto& def : kBuiltinStls) {
+                if (const auto* v = static_models->FindField(def.key);
+                    v && v->AsBool() && *v->AsBool()) {
+                    robot_replay::StaticModelRenderSpec spec;
+                    spec.model_path = def.path;
+                    spec.color_name = def.color;
+                    spec.alpha = alpha;
+                    scene.workspace_static_models.push_back(std::move(spec));
+                }
+            }
+            if (const auto* custom = static_models->FindField("custom_stl_path");
+                custom && custom->AsString() && !custom->AsString()->empty()) {
+                robot_replay::StaticModelRenderSpec spec;
+                spec.model_path = *custom->AsString();
+                spec.color_name = "green";
+                spec.alpha = alpha;
+                scene.workspace_static_models.push_back(std::move(spec));
+            }
+        }
         return scene;
     });
 

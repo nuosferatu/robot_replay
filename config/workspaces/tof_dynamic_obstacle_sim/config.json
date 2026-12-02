@@ -1,0 +1,22 @@
+{
+    "algorithm": {
+        "backpressure_mode": "Block",
+        "enable_stair_detection": true,
+        "endpoint": "127.0.0.1:50051",
+        "mode": "Managed",
+        "output_prefix": "/algo",
+        "server_binary": "/workspace/SHARE_DIR/tof_dynamic_obstacle_sim/tof_dynamic_obstacle_sim",
+        "tof_config_path": "/workspace/SHARE_DIR/tof_dynamic_obstacle_sim/dynamic_obstacle_tof.conf"
+    },
+    "parser": {
+        "MultiTofPointsParser": true,
+        "PerceptorLogParser": true,
+        "RrldrFprintfParser": false,
+        "SlamPose3DParser": true,
+        "StereoPointsParser": false
+    },
+    "simulation": {
+        "feed_mode": "Follow Playback",
+        "sim_speed": "1x"
+    }
+}

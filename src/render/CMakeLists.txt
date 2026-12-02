@@ -2,11 +2,18 @@ add_library(robot_replay_render STATIC
     camera_math.h
     gl_viewport_item.h
     gl_viewport_item.cc
+    stl_loader.h
+    stl_loader.cc
 )
 
 target_include_directories(robot_replay_render
     PUBLIC
         ${CMAKE_CURRENT_SOURCE_DIR}/..
+)
+
+target_compile_definitions(robot_replay_render
+    PRIVATE
+        ROBOT_REPLAY_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 
 target_link_libraries(robot_replay_render

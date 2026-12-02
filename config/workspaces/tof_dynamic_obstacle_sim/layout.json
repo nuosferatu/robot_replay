@@ -1,0 +1,266 @@
+{
+    "camera": {
+        "distance": 8.748359206,
+        "fov_deg": 45,
+        "is_default": false,
+        "pitch_deg": 26.75,
+        "target": {
+            "x": 3.472772281,
+            "y": 1.263611736,
+            "z": 0
+        },
+        "view_mode": "perspective",
+        "yaw_deg": -120.25
+    },
+    "camera_expanded": false,
+    "coord_frame": "map",
+    "debug_panel_visible": false,
+    "details_decay_ms": 100,
+    "details_panel_visible": true,
+    "images_decay_ms": 100,
+    "images_panel_visible": false,
+    "left_panel_visible": true,
+    "left_panel_width": 364,
+    "logs_panel_visible": true,
+    "name": "tof_dynamic_obstacle_sim",
+    "panels": {
+        "debug": {
+            "mode": "dock"
+        },
+        "details": {
+            "mode": "dock"
+        },
+        "displays": {
+            "mode": "dock"
+        },
+        "images": {
+            "mode": "dock"
+        },
+        "logs": {
+            "mode": "dock"
+        },
+        "selection": {
+            "mode": "dock"
+        }
+    },
+    "renderers": [
+        {
+            "color_name": "gray",
+            "enabled": true,
+            "expanded": false,
+            "grid_major_cells": 8,
+            "grid_resolution": 1,
+            "grid_subdivisions": 5,
+            "id": "renderer_1",
+            "kind": "grid",
+            "name": "Grid"
+        },
+        {
+            "axes_style": "rgb",
+            "axis_length": 1,
+            "axis_x_color": "red",
+            "axis_y_color": "green",
+            "axis_z_color": "blue",
+            "color_name": "cyan",
+            "enabled": true,
+            "expanded": false,
+            "head_radius": 0.07999999821,
+            "head_ratio": 0.200000003,
+            "id": "renderer_2",
+            "kind": "axes",
+            "line_radius": 0.02999999933,
+            "name": "Axes",
+            "shape_style": "arrow"
+        },
+        {
+            "color_name": "amber",
+            "decay_ms": 100,
+            "enabled": true,
+            "expanded": false,
+            "head_radius": 0.1199999973,
+            "head_ratio": 0.25,
+            "id": "renderer_3",
+            "kind": "pose_3d",
+            "length": 1.200000048,
+            "line_radius": 0.03999999911,
+            "name": "Input Pose 3D",
+            "origin_radius": 0.1199999973,
+            "pose_style": "robot",
+            "robot_color": "blue",
+            "robot_height": 0.5,
+            "robot_radius": 0.349999994,
+            "topic": "/input/localization/slam_pose_3d"
+        },
+        {
+            "alpha": 0.8500000238,
+            "color_mode": "height",
+            "color_name": "amber",
+            "colormap": "rainbow",
+            "decay_ms": 200,
+            "enabled": true,
+            "expanded": false,
+            "id": "renderer_4",
+            "kind": "occupancy_map_3d",
+            "max_value": 1.200000048,
+            "min_value": 0,
+            "name": "Occupancy Map 3D",
+            "render_mode": "fill",
+            "sync_pose_topic": "",
+            "sync_pose_type": "",
+            "topic": "/algo/occupancy_map_3d_point_counts",
+            "voxel_scale": 0.9499999881
+        },
+        {
+            "alpha": 0.6000000238,
+            "color_mode": "auto",
+            "color_name": "cyan",
+            "decay_ms": 200,
+            "enabled": true,
+            "expanded": false,
+            "id": "renderer_5",
+            "kind": "marker_array",
+            "line_width": 0.01999999955,
+            "name": "Dynamic Obstacle OBB",
+            "render_mode": "fill",
+            "sync_pose_topic": "",
+            "sync_pose_type": "",
+            "topic": "/algo/dynamic_obstacle_tof_oriented_box_3d"
+        },
+        {
+            "arrow_head_radius": 0.04500000179,
+            "arrow_head_ratio": 0.3000000119,
+            "arrow_length": 0.4499999881,
+            "arrow_line_radius": 0.01499999966,
+            "color_mode": "per_path",
+            "color_name": "green",
+            "decay_ms": 200,
+            "enabled": true,
+            "expanded": false,
+            "id": "renderer_6",
+            "kind": "path",
+            "line_width": 0.009999999776,
+            "name": "Obstacle Trajectories",
+            "show_orientation": false,
+            "sync_pose_topic": "",
+            "sync_pose_type": "",
+            "topic": "/algo/dynamic_obstacle_tof_result_3d"
+        },
+        {
+            "alpha": 0.6000000238,
+            "color_mode": "auto",
+            "color_name": "cyan",
+            "decay_ms": 200,
+            "enabled": true,
+            "expanded": false,
+            "id": "renderer_7",
+            "kind": "marker_array",
+            "line_width": 0.01999999955,
+            "name": "Stair Rectangles",
+            "render_mode": "fill",
+            "sync_pose_topic": "",
+            "sync_pose_type": "",
+            "topic": "/algo/dynamic_obstacle_tof_stair_rectangles_3d"
+        },
+        {
+            "color_channel": "intensity",
+            "color_mode": "solid",
+            "color_name": "cyan",
+            "colormap": "jet",
+            "decay_ms": 200,
+            "enabled": true,
+            "expanded": false,
+            "id": "renderer_8",
+            "kind": "point_cloud",
+            "max_value": 1,
+            "min_value": 0,
+            "name": "Filtered ToF Cloud",
+            "point_size": 3,
+            "sync_pose_topic": "",
+            "sync_pose_type": "",
+            "topic": "/algo/filtered_tof_point_cloud"
+        },
+        {
+            "enabled": true,
+            "expanded": false,
+            "follow": true,
+            "id": "renderer_9",
+            "kind": "log_view",
+            "name": "Algo Logs",
+            "panel_mode": "dock",
+            "rainbow_colors": true,
+            "show_tag": true,
+            "tag_filter": "All",
+            "topic": "/algo/log"
+        },
+        {
+            "enabled": true,
+            "expanded": false,
+            "id": "renderer_10",
+            "kind": "details",
+            "name": "Stair Details",
+            "topic": "/algo/stair_detection"
+        },
+        {
+            "alpha": 0.2599999905,
+            "color_name": "blue",
+            "enabled": true,
+            "expanded": false,
+            "id": "renderer_11",
+            "kind": "static_stl",
+            "model_path": "assets/models/world_stairs.stl",
+            "name": "Static STL",
+            "offset_x": 0,
+            "offset_y": 0,
+            "offset_z": 0,
+            "render_mode": "fill",
+            "scale": 1,
+            "yaw_deg": 0
+        }
+    ],
+    "right_panel_width": 475,
+    "selection_options": {
+        "containment": "intersect",
+        "granularity": "element",
+        "highlight_style": "outline",
+        "occlusion": "pass_through"
+    },
+    "selection_panel_visible": true,
+    "sidebars": {
+        "left": {
+            "panels": [
+                {
+                    "id": "displays",
+                    "weight": 0.5504
+                },
+                {
+                    "id": "selection",
+                    "weight": 0.4496
+                }
+            ],
+            "width": 364
+        },
+        "right": {
+            "panels": [
+                {
+                    "id": "details",
+                    "weight": 1
+                },
+                {
+                    "id": "images",
+                    "weight": 1
+                },
+                {
+                    "id": "logs",
+                    "weight": 1
+                },
+                {
+                    "id": "debug",
+                    "weight": 1
+                }
+            ],
+            "width": 475
+        }
+    },
+    "tracks_group_by": "renderer",
+    "tracks_window_open": false
+}

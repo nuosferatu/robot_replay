@@ -13,7 +13,7 @@
 
 namespace robot_replay {
 
-// 左侧边栏统一图层渲染器种类枚举（2D/3D 位姿独立，支持 MultiTofPoints、MultiLaser、Path、MarkerArray、Details、Images）
+// 左侧边栏统一图层渲染器种类枚举（2D/3D 位姿独立，支持 MultiTofPoints、MultiLaser、Path、MarkerArray、OccupancyMap3D、Details、Images）
 enum class RendererKind {
     Grid,
     Axes,
@@ -24,6 +24,8 @@ enum class RendererKind {
     Pose3D,
     Path,
     MarkerArray,
+    OccupancyMap3D,
+    StaticStl,
     LogView,
     Details,
     Images
@@ -49,6 +51,10 @@ inline std::string RendererKindToString(RendererKind kind) {
             return "path";
         case RendererKind::MarkerArray:
             return "marker_array";
+        case RendererKind::OccupancyMap3D:
+            return "occupancy_map_3d";
+        case RendererKind::StaticStl:
+            return "static_stl";
         case RendererKind::LogView:
             return "log_view";
         case RendererKind::Details:
@@ -97,6 +103,14 @@ inline bool TryParseRendererKind(const std::string& text, RendererKind& out_kind
         out_kind = RendererKind::MarkerArray;
         return true;
     }
+    if (text == "occupancy_map_3d") {
+        out_kind = RendererKind::OccupancyMap3D;
+        return true;
+    }
+    if (text == "static_stl") {
+        out_kind = RendererKind::StaticStl;
+        return true;
+    }
     if (text == "log_view") {
         out_kind = RendererKind::LogView;
         return true;
@@ -128,6 +142,8 @@ inline DataType ExpectedDataTypeForRenderer(RendererKind kind) {
             return DataType::Path;
         case RendererKind::MarkerArray:
             return DataType::MarkerArray;
+        case RendererKind::OccupancyMap3D:
+            return DataType::OccupancyMap3D;
         case RendererKind::LogView:
             return DataType::TextLog;
         case RendererKind::Details:
@@ -136,6 +152,7 @@ inline DataType ExpectedDataTypeForRenderer(RendererKind kind) {
             return DataType::Images;
         case RendererKind::Grid:
         case RendererKind::Axes:
+        case RendererKind::StaticStl:
             return DataType::Unknown;
     }
     return DataType::Unknown;
@@ -161,6 +178,10 @@ inline std::string DefaultDisplayNameForRenderer(RendererKind kind) {
             return "Path";
         case RendererKind::MarkerArray:
             return "Marker Array";
+        case RendererKind::OccupancyMap3D:
+            return "Occupancy Map 3D";
+        case RendererKind::StaticStl:
+            return "Static STL";
         case RendererKind::LogView:
             return "Log View";
         case RendererKind::Details:
@@ -934,13 +955,14 @@ struct ImagesRendererConfig : public RendererConfig {
     }
 };
 
-// 9. 多路径（Path）渲染器专属配置（支持可选朝向箭头可视化、Decay 与位姿同步）
+// 9. 多路径（Path）渲染器专属配置（支持逐轨迹独立配色/统一配色、可选朝向箭头可视化、Decay 与位姿同步）
 struct PathRendererConfig : public RendererConfig {
     std::string topic;
     int64_t decay_ms = DEFAULT_DECAY_MS;  // 独立过期时间窗口（毫秒；默认 100ms）
     std::string sync_pose_type;           // 为空表示不同步（世界坐标）
     std::string sync_pose_topic;          // 选中 sync_pose_type 后绑定的同步位姿 Topic
-    std::string color_name = "green";     // 路径线与朝向箭头配色预设
+    std::string color_mode = "per_path";  // 着色模式：per_path（优先轨迹自带色，多轨迹自动分色） / uniform（统一配色）
+    std::string color_name = "green";     // uniform 模式或单条无自带色路径的配色预设
     float line_width = 0.04f;             // 路径线宽/直径（米）
     bool show_orientation = false;        // 是否在航点处用箭头渲染 XYZ 朝向
     float arrow_length = 0.45f;           // 朝向箭头总长度（米）
@@ -961,6 +983,7 @@ struct PathRendererConfig : public RendererConfig {
         root.SetField("decay_ms", decay_ms);
         root.SetField("sync_pose_type", sync_pose_type);
         root.SetField("sync_pose_topic", sync_pose_topic);
+        root.SetField("color_mode", color_mode);
         root.SetField("color_name", color_name);
         root.SetField("line_width", static_cast<double>(line_width));
         root.SetField("show_orientation", show_orientation);
@@ -980,6 +1003,14 @@ struct PathRendererConfig : public RendererConfig {
         ApplyDecayMsField(args, decay_ms);
         if (!ApplySyncPoseFields(args, DataType::Path, sync_pose_type, sync_pose_topic, out_error)) {
             return false;
+        }
+        if (const auto* v = args.FindField("color_mode"); v && v->AsString()) {
+            const std::string mode = *v->AsString();
+            if (mode != "per_path" && mode != "uniform") {
+                out_error = "Invalid path color_mode: " + mode;
+                return false;
+            }
+            color_mode = mode;
         }
         if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
             color_name = *v->AsString();
@@ -1014,14 +1045,15 @@ struct PathRendererConfig : public RendererConfig {
     }
 };
 
-// 10. 通用几何图元数组（MarkerArray）渲染器专属配置（支持统一配色、透明度、填充/线框切换、Decay 与位姿同步）
+// 10. 通用几何图元数组（MarkerArray）渲染器专属配置（支持逐图元独立着色/统一覆盖、透明度、填充/线框切换、Decay 与位姿同步）
 struct MarkerArrayRendererConfig : public RendererConfig {
     std::string topic;
     int64_t decay_ms = DEFAULT_DECAY_MS;  // 独立过期时间窗口（毫秒；默认 100ms）
     std::string sync_pose_type;           // 为空表示不同步（世界坐标）
     std::string sync_pose_topic;          // 选中 sync_pose_type 后绑定的同步位姿 Topic
-    std::string color_name = "cyan";      // 当前 Topic 统一着色预设
-    float alpha = 0.85f;                  // 透明度（0.05 ~ 1.0）
+    std::string color_mode = "auto";      // 着色模式：auto（优先采用图元自带 color/alpha，缺省回退全局） / uniform（强制全局配色）
+    std::string color_name = "cyan";      // 默认或 uniform 模式下的着色预设
+    float alpha = 0.85f;                  // 默认或 uniform 模式下的透明度（0.05 ~ 1.0）
     std::string render_mode = "fill";     // 渲染方式：fill（填充） / wireframe（线框）
     float line_width = 0.03f;             // 线段与箭头粗细（米）
 
@@ -1038,6 +1070,7 @@ struct MarkerArrayRendererConfig : public RendererConfig {
         root.SetField("decay_ms", decay_ms);
         root.SetField("sync_pose_type", sync_pose_type);
         root.SetField("sync_pose_topic", sync_pose_topic);
+        root.SetField("color_mode", color_mode);
         root.SetField("color_name", color_name);
         root.SetField("alpha", static_cast<double>(alpha));
         root.SetField("render_mode", render_mode);
@@ -1056,6 +1089,14 @@ struct MarkerArrayRendererConfig : public RendererConfig {
                 args, DataType::MarkerArray, sync_pose_type, sync_pose_topic, out_error)) {
             return false;
         }
+        if (const auto* v = args.FindField("color_mode"); v && v->AsString()) {
+            const std::string mode = *v->AsString();
+            if (mode != "auto" && mode != "uniform") {
+                out_error = "Invalid marker_array color_mode: " + mode;
+                return false;
+            }
+            color_mode = mode;
+        }
         if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
             color_name = *v->AsString();
         }
@@ -1072,6 +1113,171 @@ struct MarkerArrayRendererConfig : public RendererConfig {
         }
         if (const auto* v = args.FindField("line_width"); v && v->AsDouble()) {
             line_width = static_cast<float>(ClampDouble(*v->AsDouble(), 0.002, 5.0));
+        }
+        return true;
+    }
+};
+
+// 11. 稀疏 3D 占据地图（OccupancyMap3D）专用渲染器配置（支持批量体素渲染、多种着色模式、填充/线框、透明度与位姿同步）
+struct OccupancyMap3DRendererConfig : public RendererConfig {
+    std::string topic;
+    int64_t decay_ms = DEFAULT_DECAY_MS;  // 独立过期时间窗口（毫秒；默认 100ms）
+    std::string sync_pose_type;           // 为空表示不同步（世界坐标）
+    std::string sync_pose_topic;          // 选中 sync_pose_type 后绑定的同步位姿 Topic
+    std::string color_mode = "height";    // 着色模式：auto（逐体素自带色优先） / solid（纯色） / height（按 Z 高度映射） / value（按占据值映射）
+    std::string color_name = "amber";     // solid 或 auto 缺省纯色
+    std::string colormap = "turbo";       // height / value 色彩映射方案：jet / turbo / viridis / plasma / rainbow / grayscale
+    float min_value = 0.0f;               // height/value 色彩映射下界
+    float max_value = 1.5f;               // height/value 色彩映射上界
+    float alpha = 0.85f;                  // 透明度（0.05 ~ 1.0）
+    std::string render_mode = "fill";     // 渲染方式：fill（填充体素块） / wireframe（线框体素）
+    float voxel_scale = 0.95f;            // 体素缩放系数（0.1 ~ 1.0，略小于 1.0 可呈现清晰体素间隙）
+
+    RendererKind Kind() const override { return RendererKind::OccupancyMap3D; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<OccupancyMap3DRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("topic", topic);
+        root.SetField("decay_ms", decay_ms);
+        root.SetField("sync_pose_type", sync_pose_type);
+        root.SetField("sync_pose_topic", sync_pose_topic);
+        root.SetField("color_mode", color_mode);
+        root.SetField("color_name", color_name);
+        root.SetField("colormap", colormap);
+        root.SetField("min_value", static_cast<double>(min_value));
+        root.SetField("max_value", static_cast<double>(max_value));
+        root.SetField("alpha", static_cast<double>(alpha));
+        root.SetField("render_mode", render_mode);
+        root.SetField("voxel_scale", static_cast<double>(voxel_scale));
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& out_error) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("topic"); v && v->AsString()) {
+            const std::string raw = *v->AsString();
+            topic = (raw == "None") ? "" : raw;
+        }
+        ApplyDecayMsField(args, decay_ms);
+        if (!ApplySyncPoseFields(
+                args, DataType::OccupancyMap3D, sync_pose_type, sync_pose_topic, out_error)) {
+            return false;
+        }
+        if (const auto* v = args.FindField("color_mode"); v && v->AsString()) {
+            const std::string mode = *v->AsString();
+            if (mode != "auto" && mode != "solid" && mode != "height" && mode != "value") {
+                out_error = "Invalid occupancy_map_3d color_mode: " + mode;
+                return false;
+            }
+            color_mode = mode;
+        }
+        if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
+            color_name = *v->AsString();
+        }
+        if (const auto* v = args.FindField("colormap"); v && v->AsString()) {
+            const std::string cm = *v->AsString();
+            if (cm != "jet" && cm != "turbo" && cm != "viridis" &&
+                cm != "plasma" && cm != "rainbow" && cm != "grayscale") {
+                out_error = "Invalid occupancy_map_3d colormap: " + cm;
+                return false;
+            }
+            colormap = cm;
+        }
+        if (const auto* v = args.FindField("min_value"); v && v->AsDouble()) {
+            min_value = static_cast<float>(ClampDouble(*v->AsDouble(), -1e6, 1e6));
+        }
+        if (const auto* v = args.FindField("max_value"); v && v->AsDouble()) {
+            max_value = static_cast<float>(ClampDouble(*v->AsDouble(), -1e6, 1e6));
+        }
+        if (const auto* v = args.FindField("alpha"); v && v->AsDouble()) {
+            alpha = static_cast<float>(ClampDouble(*v->AsDouble(), 0.05, 1.0));
+        }
+        if (const auto* v = args.FindField("render_mode"); v && v->AsString()) {
+            const std::string mode = *v->AsString();
+            if (mode != "fill" && mode != "wireframe") {
+                out_error = "Invalid occupancy_map_3d render_mode: " + mode;
+                return false;
+            }
+            render_mode = mode;
+        }
+        if (const auto* v = args.FindField("voxel_scale"); v && v->AsDouble()) {
+            voxel_scale = static_cast<float>(ClampDouble(*v->AsDouble(), 0.1, 1.0));
+        }
+        return true;
+    }
+};
+
+// 13. 静态 STL 三维参考模型渲染器专属配置
+struct StaticStlRendererConfig : public RendererConfig {
+    std::string model_path = "assets/models/world_stairs.stl";
+    std::string color_name = "cyan";
+    float alpha = 0.75f;
+    std::string render_mode = "fill";  // "fill" | "wireframe"
+    float scale = 1.0f;
+    float offset_x = 0.0f;
+    float offset_y = 0.0f;
+    float offset_z = 0.0f;
+    float yaw_deg = 0.0f;
+
+    RendererKind Kind() const override { return RendererKind::StaticStl; }
+
+    RendererConfigPtr Clone() const override {
+        return std::make_shared<StaticStlRendererConfig>(*this);
+    }
+
+    JsonValue ToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        FillBaseJson(root);
+        root.SetField("model_path", model_path);
+        root.SetField("color_name", color_name);
+        root.SetField("alpha", static_cast<double>(alpha));
+        root.SetField("render_mode", render_mode);
+        root.SetField("scale", static_cast<double>(scale));
+        root.SetField("offset_x", static_cast<double>(offset_x));
+        root.SetField("offset_y", static_cast<double>(offset_y));
+        root.SetField("offset_z", static_cast<double>(offset_z));
+        root.SetField("yaw_deg", static_cast<double>(yaw_deg));
+        return root;
+    }
+
+    bool ApplyPatch(const JsonValue& args, std::string& out_error) override {
+        ApplyBasePatch(args);
+        if (const auto* v = args.FindField("model_path"); v && v->AsString()) {
+            model_path = *v->AsString();
+        }
+        if (const auto* v = args.FindField("color_name"); v && v->AsString()) {
+            color_name = *v->AsString();
+        }
+        if (const auto* v = args.FindField("alpha"); v && v->AsDouble()) {
+            alpha = static_cast<float>(ClampDouble(*v->AsDouble(), 0.05, 1.0));
+        }
+        if (const auto* v = args.FindField("render_mode"); v && v->AsString()) {
+            const std::string mode = *v->AsString();
+            if (mode != "fill" && mode != "wireframe") {
+                out_error = "Invalid static_stl render_mode: " + mode;
+                return false;
+            }
+            render_mode = mode;
+        }
+        if (const auto* v = args.FindField("scale"); v && v->AsDouble()) {
+            scale = static_cast<float>(ClampDouble(*v->AsDouble(), 0.001, 1000.0));
+        }
+        if (const auto* v = args.FindField("offset_x"); v && v->AsDouble()) {
+            offset_x = static_cast<float>(ClampDouble(*v->AsDouble(), -1e4, 1e4));
+        }
+        if (const auto* v = args.FindField("offset_y"); v && v->AsDouble()) {
+            offset_y = static_cast<float>(ClampDouble(*v->AsDouble(), -1e4, 1e4));
+        }
+        if (const auto* v = args.FindField("offset_z"); v && v->AsDouble()) {
+            offset_z = static_cast<float>(ClampDouble(*v->AsDouble(), -1e4, 1e4));
+        }
+        if (const auto* v = args.FindField("yaw_deg"); v && v->AsDouble()) {
+            yaw_deg = static_cast<float>(ClampDouble(*v->AsDouble(), -360.0, 360.0));
         }
         return true;
     }
@@ -1098,6 +1304,10 @@ inline RendererConfigPtr CreateDefaultRendererConfig(RendererKind kind) {
             return std::make_shared<PathRendererConfig>();
         case RendererKind::MarkerArray:
             return std::make_shared<MarkerArrayRendererConfig>();
+        case RendererKind::OccupancyMap3D:
+            return std::make_shared<OccupancyMap3DRendererConfig>();
+        case RendererKind::StaticStl:
+            return std::make_shared<StaticStlRendererConfig>();
         case RendererKind::LogView:
             return std::make_shared<LogViewRendererConfig>();
         case RendererKind::Details:

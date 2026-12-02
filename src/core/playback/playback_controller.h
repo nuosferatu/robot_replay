@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -173,6 +174,7 @@ private:
     bool EmitThroughGateUpTo(int64_t target_ts_ms);
     void RefreshSnapshotAt(int64_t ts_ms);
     void TeardownWorkspaceSession();
+    void FlushPendingInitLogs(int64_t anchor_ts_ms);
     void UpdateActualSpeedMetrics(int64_t wall_dt_ms, int64_t advanced_data_ms);
     void UpdateActualSimSpeedMetrics(int64_t wall_dt_ms, int64_t advanced_sim_ms);
     static bool ParseSpeedLabel(const std::string& label, double& out_multiplier, bool& out_is_max);
@@ -189,7 +191,10 @@ private:
     // 会话级仿真实例（存活于 Play -> Stop 全程，支持异步算法线程任意时刻安全调用 Publish）
     std::atomic<bool> session_active_{false};
     std::atomic<uint64_t> async_publish_seq_{0};
+    std::atomic<int64_t> sim_cursor_atomic_ts_ms_{0};
     uint64_t last_seen_async_seq_ = 0;
+    std::mutex pending_init_logs_mutex_;
+    std::vector<DataRecord> pending_init_logs_;
     std::unique_ptr<SimulationContext> active_sim_ctx_;
     std::unique_ptr<ISimulationWorkspace> active_workspace_;
 

@@ -520,6 +520,28 @@ void AppendArrow3DGeom(HighlightGeometry& geom,
     }
 }
 
+PickVec3f RotatePickQuat(const PickVec3f& v, double qx, double qy, double qz, double qw) {
+    const double norm = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+    if (norm < 1e-8) {
+        return v;
+    }
+    const double x = qx / norm;
+    const double y = qy / norm;
+    const double z = qz / norm;
+    const double w = qw / norm;
+    const double vx = static_cast<double>(v.x);
+    const double vy = static_cast<double>(v.y);
+    const double vz = static_cast<double>(v.z);
+    const double tx = 2.0 * (y * vz - z * vy);
+    const double ty = 2.0 * (z * vx - x * vz);
+    const double tz = 2.0 * (x * vy - y * vx);
+    return {
+        static_cast<float>(vx + w * tx + (y * tz - z * ty)),
+        static_cast<float>(vy + w * ty + (z * tx - x * tz)),
+        static_cast<float>(vz + w * tz + (x * ty - y * tx))
+    };
+}
+
 void AppendBox3DGeom(HighlightGeometry& geom,
                      const PickTransform3D& tf,
                      const MarkerCube3D& cube,
@@ -542,7 +564,9 @@ void AppendBox3DGeom(HighlightGeometry& geom,
     };
     PickVec3f c[8];
     for (int i = 0; i < 8; ++i) {
-        c[i] = center + RotateRpy(local_corners[i], r, p, y);
+        c[i] = center + (cube.use_quaternion
+                             ? RotatePickQuat(local_corners[i], cube.qx, cube.qy, cube.qz, cube.qw)
+                             : RotateRpy(local_corners[i], r, p, y));
     }
 
     if (wireframe) {
@@ -2056,6 +2080,23 @@ void BuildMarkerArrayPickables(PickableScene& scene,
         std::visit(
             [&](const auto& m) {
                 using T = std::decay_t<decltype(m)>;
+                if (!m.ns.empty()) {
+                    extra_props.push_back({"Namespace", m.ns});
+                    details.SetField("ns", m.ns);
+                }
+                if (m.id != 0) {
+                    extra_props.push_back({"Marker ID", std::to_string(m.id)});
+                    details.SetField("marker_id", static_cast<int64_t>(m.id));
+                }
+                if (m.color.has_value()) {
+                    extra_props.push_back(
+                        {"Color RGBA",
+                         FormatVec3(m.color->r, m.color->g, m.color->b, 2) + ", a=" +
+                             FormatFixed(m.color->a, 2)});
+                }
+                if (m.alpha.has_value()) {
+                    details.SetField("alpha", static_cast<double>(*m.alpha));
+                }
 
                 // 1. 2D 矩形
                 if constexpr (std::is_same_v<T, MarkerRect2D>) {
@@ -3467,6 +3508,155 @@ PickableScene BuildPickableScene(const WorldSnapshot& snapshot,
             BuildMarkerArrayPickables(
                 scene, snapshot, *marker_cfg, coord_frame, camera, granularity, collect_occluders
             );
+            continue;
+        }
+
+        // 6. 稀疏 3D 占据地图渲染器（OccupancyMap3D：对象级为整图，元素级为单个体素块）
+        if (const auto* occ_cfg =
+                dynamic_cast<const OccupancyMap3DRendererConfig*>(renderer_ptr.get())) {
+            if (occ_cfg->topic.empty()) {
+                continue;
+            }
+            const TopicSlice* slice = snapshot.FindTopic(DataType::OccupancyMap3D, occ_cfg->topic);
+            if (slice == nullptr || slice->IsExpiredAt(snapshot.timestamp_ms, occ_cfg->decay_ms)) {
+                continue;
+            }
+            const DataRecord* latest = slice->LatestRecord();
+            if (latest == nullptr || !latest->payload ||
+                latest->data_type != DataType::OccupancyMap3D) {
+                continue;
+            }
+            const auto* occ_payload =
+                dynamic_cast<const OccupancyMap3DPayload*>(latest->payload.get());
+            if (occ_payload == nullptr || occ_payload->voxels.empty()) {
+                continue;
+            }
+
+            PickTransform3D sync_tf;
+            std::string sync_info;
+            ResolvePickSyncTransform(
+                snapshot,
+                coord_frame,
+                DataType::OccupancyMap3D,
+                occ_cfg->sync_pose_type,
+                occ_cfg->sync_pose_topic,
+                slice->matched_ts_ms,
+                sync_tf,
+                sync_info
+            );
+
+            const bool wireframe = (occ_cfg->render_mode == "wireframe");
+            const bool is_opaque_fill = (!wireframe && occ_cfg->alpha >= 0.999f);
+            const float scale = std::clamp(occ_cfg->voxel_scale, 0.1f, 1.0f);
+            const std::string frame_str = CoordFrameToString(coord_frame);
+
+            HighlightGeometry object_combined;
+            for (size_t idx = 0; idx < occ_payload->voxels.size(); ++idx) {
+                const auto& voxel = occ_payload->voxels[idx];
+                MarkerCube3D box;
+                box.x = voxel.x;
+                box.y = voxel.y;
+                box.z = voxel.z;
+                box.size_x = std::max(1e-4, static_cast<double>(occ_payload->voxel_size_x * scale));
+                box.size_y = std::max(1e-4, static_cast<double>(occ_payload->voxel_size_y * scale));
+                box.size_z = std::max(1e-4, static_cast<double>(occ_payload->voxel_size_z * scale));
+
+                HighlightGeometry v_geom;
+                AppendBox3DGeom(v_geom, sync_tf, box, wireframe);
+                if (collect_occluders && is_opaque_fill) {
+                    scene.occluder_triangles.insert(
+                        scene.occluder_triangles.end(),
+                        v_geom.triangles.begin(),
+                        v_geom.triangles.end()
+                    );
+                }
+
+                if (granularity == SelectionGranularity::Object) {
+                    AppendGeometryInto(object_combined, v_geom);
+                    continue;
+                }
+
+                const PickVec3f wc = sync_tf.ApplyPoint({voxel.x, voxel.y, voxel.z});
+                SelectedItem item;
+                item.id.pick_id = scene.next_pick_id++;
+                item.id.renderer_id = occ_cfg->id;
+                item.id.renderer_name = occ_cfg->name;
+                item.id.renderer_kind = RendererKind::OccupancyMap3D;
+                item.id.data_type = DataType::OccupancyMap3D;
+                item.id.topic = occ_cfg->topic;
+                item.id.data_ts_ms = latest->data_ts_ms;
+                item.id.snapshot_ts_ms = snapshot.timestamp_ms;
+                item.id.coord_frame = frame_str;
+                item.id.level = SelectionGranularity::Element;
+                item.id.entity_kind = PickableEntityKind::OccupancyCell;
+                item.id.element_index = static_cast<int64_t>(idx);
+                item.id.part_name = "voxel:" + std::to_string(idx);
+                item.id.key = occ_cfg->id + "|" + occ_cfg->topic + "|voxel:" + std::to_string(idx);
+
+                item.display_title = occ_cfg->name + " · Voxel #" + std::to_string(idx);
+                item.badge_text = "Occupancy Cell";
+
+                PopulateCommonProvenanceProperties(item.properties, item.id);
+                item.properties.push_back({"Voxel Index", "#" + std::to_string(idx)});
+                item.properties.push_back({"Center (X, Y, Z)", FormatVec3(wc.x, wc.y, wc.z, 3) + " m"});
+                item.properties.push_back({"Value", FormatFixed(voxel.value, 3)});
+                if (voxel.label != 0U) {
+                    item.properties.push_back({"Label", std::to_string(voxel.label)});
+                }
+                if (!sync_info.empty()) {
+                    item.properties.push_back({"Sync Pose", sync_info});
+                }
+
+                item.details = JsonValue::MakeObject();
+                item.details.SetField("voxel_index", static_cast<int64_t>(idx));
+                item.details.SetField("x", static_cast<double>(voxel.x));
+                item.details.SetField("y", static_cast<double>(voxel.y));
+                item.details.SetField("z", static_cast<double>(voxel.z));
+                item.details.SetField("value", static_cast<double>(voxel.value));
+                item.details.SetField("label", static_cast<int64_t>(voxel.label));
+                item.geometry = std::move(v_geom);
+                scene.entities.push_back(std::move(item));
+            }
+
+            if (granularity == SelectionGranularity::Object && !object_combined.Empty()) {
+                SelectedItem obj;
+                obj.id.pick_id = scene.next_pick_id++;
+                obj.id.renderer_id = occ_cfg->id;
+                obj.id.renderer_name = occ_cfg->name;
+                obj.id.renderer_kind = RendererKind::OccupancyMap3D;
+                obj.id.data_type = DataType::OccupancyMap3D;
+                obj.id.topic = occ_cfg->topic;
+                obj.id.data_ts_ms = latest->data_ts_ms;
+                obj.id.snapshot_ts_ms = snapshot.timestamp_ms;
+                obj.id.coord_frame = frame_str;
+                obj.id.level = SelectionGranularity::Object;
+                obj.id.entity_kind = PickableEntityKind::OccupancyGridObject;
+                obj.id.part_name = "occupancy_map_3d";
+                obj.id.key = occ_cfg->id + "|" + occ_cfg->topic + "|object";
+
+                obj.display_title = occ_cfg->name;
+                obj.badge_text = "Occupancy Map 3D";
+
+                PopulateCommonProvenanceProperties(obj.properties, obj.id);
+                obj.properties.push_back({"Voxel Count", std::to_string(occ_payload->voxels.size())});
+                obj.properties.push_back(
+                    {"Voxel Size",
+                     FormatVec3(occ_payload->voxel_size_x,
+                                occ_payload->voxel_size_y,
+                                occ_payload->voxel_size_z, 3) + " m"});
+                obj.properties.push_back({"Render Mode", occ_cfg->render_mode});
+                if (!sync_info.empty()) {
+                    obj.properties.push_back({"Sync Pose", sync_info});
+                }
+
+                obj.details = JsonValue::MakeObject();
+                obj.details.SetField("voxel_count", static_cast<int64_t>(occ_payload->voxels.size()));
+                obj.details.SetField("voxel_size_x", static_cast<double>(occ_payload->voxel_size_x));
+                obj.details.SetField("voxel_size_y", static_cast<double>(occ_payload->voxel_size_y));
+                obj.details.SetField("voxel_size_z", static_cast<double>(occ_payload->voxel_size_z));
+                obj.geometry = std::move(object_combined);
+                scene.entities.push_back(std::move(obj));
+            }
             continue;
         }
     }

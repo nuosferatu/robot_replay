@@ -113,6 +113,7 @@ bool PlaybackController::Play() {
         state_.approx_memory_bytes = 0;
 
         sim_cursor_ts_ms_ = 0;
+    sim_cursor_atomic_ts_ms_.store(0);
         fractional_sim_ms_ = 0.0;
         fractional_data_ms_ = 0.0;
         step_demand_ts_ms_ = 0;
@@ -152,11 +153,33 @@ bool PlaybackController::Play() {
         fixed_sim_is_max_ = parsed_sim_max;
 
         // 构造线程安全的会话级 SimulationContext，允许异步算法线程在 Play -> Stop 全程随时 Publish
+        {
+            std::lock_guard<std::mutex> lock(pending_init_logs_mutex_);
+            pending_init_logs_.clear();
+        }
+        sim_cursor_atomic_ts_ms_.store(0);
         active_sim_ctx_ = std::make_unique<SimulationContext>(
             session.workspace_config,
             [this](DataRecord published) {
                 if (!session_active_.load()) {
                     return;
+                }
+                if (published.data_type == DataType::TextLog && published.data_ts_ms <= 0) {
+                    const TimelineBounds bounds = store_.GetBounds();
+                    const auto queue_first = staging_queue_.FirstTsMs();
+                    if (bounds.has_data) {
+                        const int64_t anchor =
+                            std::max(bounds.start_ts_ms, sim_cursor_atomic_ts_ms_.load());
+                        published.data_ts_ms = anchor;
+                        published.arrival_ts_ms = anchor;
+                    } else if (queue_first.has_value()) {
+                        published.data_ts_ms = *queue_first;
+                        published.arrival_ts_ms = *queue_first;
+                    } else {
+                        std::lock_guard<std::mutex> lock(pending_init_logs_mutex_);
+                        pending_init_logs_.push_back(std::move(published));
+                        return;
+                    }
                 }
                 store_.AppendRecord(std::move(published));
                 async_publish_seq_.fetch_add(1);
@@ -230,6 +253,7 @@ void PlaybackController::Stop() {
     state_.status = PlaybackStatus::Stopped;
 
     sim_cursor_ts_ms_ = 0;
+    sim_cursor_atomic_ts_ms_.store(0);
     fractional_sim_ms_ = 0.0;
     fractional_data_ms_ = 0.0;
     step_demand_ts_ms_ = 0;
@@ -407,6 +431,10 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
                    (prev_mem_bytes != state_.approx_memory_bytes);
 
     if (!state_.has_data) {
+        if (state_.loading_finished) {
+            FlushPendingInitLogs(0);
+            SyncBoundsFromPipeline();
+        }
         if (changed && on_changed_) {
             on_changed_();
         }
@@ -416,11 +444,15 @@ void PlaybackController::Tick(int64_t wall_dt_ms) {
     // 首帧引导：一旦阶段一队列出现首条记录，立即放行起始毫秒数据进入快照与 Workspace
     if (!had_data_before) {
         sim_cursor_ts_ms_ = state_.start_ts_ms;
+        sim_cursor_atomic_ts_ms_.store(sim_cursor_ts_ms_);
+        FlushPendingInitLogs(state_.start_ts_ms);
         EmitThroughGateUpTo(sim_cursor_ts_ms_);
         state_.current_ts_ms = state_.start_ts_ms;
         state_.max_played_ts_ms = std::max(state_.max_played_ts_ms, sim_cursor_ts_ms_);
         RefreshSnapshotAt(state_.start_ts_ms);
         changed = true;
+    } else {
+        FlushPendingInitLogs(state_.start_ts_ms);
     }
 
     const int64_t loader_watermark = staging_queue_.ReadyUntilTsMs();
@@ -766,6 +798,7 @@ bool PlaybackController::EmitThroughGateUpTo(int64_t target_ts_ms) {
     }
 
     sim_cursor_ts_ms_ = std::max(sim_cursor_ts_ms_, batch_end_ts);
+    sim_cursor_atomic_ts_ms_.store(sim_cursor_ts_ms_);
     state_.sim_cursor_ts_ms = sim_cursor_ts_ms_;
     if (sim_cursor_ts_ms_ > state_.max_played_ts_ms) {
         state_.max_played_ts_ms = sim_cursor_ts_ms_;
@@ -780,6 +813,25 @@ void PlaybackController::TeardownWorkspaceSession() {
         active_workspace_.reset();
     }
     active_sim_ctx_.reset();
+    std::lock_guard<std::mutex> lock(pending_init_logs_mutex_);
+    pending_init_logs_.clear();
+}
+
+void PlaybackController::FlushPendingInitLogs(int64_t anchor_ts_ms) {
+    std::vector<DataRecord> pending;
+    {
+        std::lock_guard<std::mutex> lock(pending_init_logs_mutex_);
+        if (pending_init_logs_.empty()) {
+            return;
+        }
+        pending.swap(pending_init_logs_);
+    }
+    for (auto& rec : pending) {
+        rec.data_ts_ms = anchor_ts_ms;
+        rec.arrival_ts_ms = anchor_ts_ms;
+        store_.AppendRecord(std::move(rec));
+    }
+    async_publish_seq_.fetch_add(1);
 }
 
 void PlaybackController::RefreshSnapshotAt(int64_t ts_ms) {

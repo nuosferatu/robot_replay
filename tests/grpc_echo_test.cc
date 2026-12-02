@@ -1,6 +1,10 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
+#include <cstdlib>
+#include <deque>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -11,12 +15,15 @@
 
 #include "algo/echo_algo.h"
 #include "core/model/data_types.h"
+#include "core/parsers/text_log_stream_parser.h"
 #include "core/state/app_controller.h"
 #include "rpc/algo_message_codec.h"
 #include "rpc/algo_runner.h"
 #include "rpc/grpc_algo_bridge.h"
 #include "rpc/grpc_echo_workspace.h"
 #include "rpc/record_codec.h"
+#include "rpc/subprocess_manager.h"
+#include "rpc/tof_dynamic_obstacle_sim_workspace.h"
 
 namespace {
 
@@ -246,54 +253,203 @@ robot_replay::DataRecord MakeSampleImages(int64_t ts_ms) {
 
 robot_replay::DataRecord MakeSamplePath(int64_t ts_ms) {
     auto payload = std::make_shared<robot_replay::PathPayload>();
-    robot_replay::SinglePath sp;
-    sp.points.push_back(robot_replay::PathPoint{0.0, 0.0, 0.0, 1.0, 0.0, 0.0});
-    sp.points.push_back(robot_replay::PathPoint{1.0, 2.0, 0.5, 0.0, 1.0, 0.0});
-    payload->paths.push_back(std::move(sp));
+    robot_replay::SinglePath sp1;
+    sp1.track_id = 7;
+    sp1.label = "track_alpha";
+    sp1.color = robot_replay::ColorRGBA{0.9f, 0.2f, 0.3f, 0.8f};
+    sp1.points.push_back(robot_replay::PathPoint{0.0, 0.0, 0.0, 1.0, 0.0, 0.0});
+    sp1.points.push_back(robot_replay::PathPoint{1.0, 2.0, 0.5, 0.0, 1.0, 0.0});
+    payload->paths.push_back(std::move(sp1));
+
+    robot_replay::SinglePath sp2;
+    sp2.track_id = 12;
+    sp2.label = "track_beta";
+    sp2.points.push_back(robot_replay::PathPoint{2.0, 1.0, 0.0, 0.0, 1.0, 0.0});
+    sp2.points.push_back(robot_replay::PathPoint{3.0, 2.0, 0.2, 1.0, 0.0, 0.0});
+    payload->paths.push_back(std::move(sp2));
 
     robot_replay::DataRecord rec;
     rec.topic = "/input/path/global";
     rec.data_type = robot_replay::DataType::Path;
     rec.data_ts_ms = ts_ms;
     rec.arrival_ts_ms = ts_ms;
+    rec.frame_id = "map";
     rec.payload = std::move(payload);
     return rec;
 }
 
 robot_replay::DataRecord MakeSampleMarkerArray(int64_t ts_ms) {
     auto payload = std::make_shared<robot_replay::MarkerArrayPayload>();
-    payload->markers.push_back(robot_replay::MarkerRect2D{1.0, 2.0, 3.0, 4.0, 0.5});
-    payload->markers.push_back(robot_replay::MarkerCircle2D{0.5, -0.5, 1.2});
-    payload->markers.push_back(robot_replay::MarkerLine2D{0.0, 0.0, 1.0, 2.0});
-    payload->markers.push_back(robot_replay::MarkerArrow2D{1.0, 1.0, 2.0, 3.0});
-    payload->markers.push_back(robot_replay::MarkerText2D{0.0, 1.0, 0.3, 0.2, "hello2d"});
-    payload->markers.push_back(robot_replay::MarkerTriangle2D{0.0, 0.0, 1.0, 0.0, 0.0, 1.0});
-    payload->markers.push_back(
-        robot_replay::MarkerPolygon2D{{{0.0, 0.0}, {1.0, 0.0}, {1.0, 1.0}}}
-    );
-    payload->markers.push_back(robot_replay::MarkerSphere3D{1.0, 2.0, 3.0, 0.4});
-    payload->markers.push_back(
-        robot_replay::MarkerCube3D{1.0, 2.0, 3.0, 0.5, 0.6, 0.7, 0.1, 0.2, 0.3}
-    );
-    payload->markers.push_back(robot_replay::MarkerCone3D{0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.3});
-    payload->markers.push_back(robot_replay::MarkerCylinder3D{0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.2});
-    payload->markers.push_back(robot_replay::MarkerLine3D{0.0, 0.0, 0.0, 1.0, 2.0, 3.0});
-    payload->markers.push_back(robot_replay::MarkerArrow3D{0.0, 0.0, 0.0, 3.0, 2.0, 1.0});
-    payload->markers.push_back(robot_replay::MarkerText3D{1.0, 2.0, 3.0, 0.5, "hello3d"});
-    payload->markers.push_back(
-        robot_replay::MarkerPolygon3D{{{0.0, 0.0, 0.0}, {1.0, 0.0, 0.5}, {0.0, 1.0, 1.0}}}
-    );
+    robot_replay::MarkerRect2D rect;
+    rect.x = 1.0;
+    rect.y = 2.0;
+    rect.width = 3.0;
+    rect.height = 4.0;
+    rect.yaw_rad = 0.5;
+    rect.color = robot_replay::ColorRGBA{1.0f, 0.5f, 0.25f, 0.75f};
+    rect.alpha = 0.6f;
+    rect.ns = "obstacles";
+    rect.id = 101;
+    payload->markers.push_back(std::move(rect));
+
+    robot_replay::MarkerCircle2D circle;
+    circle.x = 0.5;
+    circle.y = -0.5;
+    circle.radius = 1.2;
+    payload->markers.push_back(std::move(circle));
+
+    robot_replay::MarkerLine2D line2d;
+    line2d.x0 = 0.0;
+    line2d.y0 = 0.0;
+    line2d.x1 = 1.0;
+    line2d.y1 = 2.0;
+    payload->markers.push_back(std::move(line2d));
+
+    robot_replay::MarkerArrow2D arrow2d;
+    arrow2d.x0 = 1.0;
+    arrow2d.y0 = 1.0;
+    arrow2d.x1 = 2.0;
+    arrow2d.y1 = 3.0;
+    payload->markers.push_back(std::move(arrow2d));
+
+    robot_replay::MarkerText2D text2d;
+    text2d.x = 0.0;
+    text2d.y = 1.0;
+    text2d.height = 0.3;
+    text2d.yaw_rad = 0.2;
+    text2d.text = "hello2d";
+    payload->markers.push_back(std::move(text2d));
+
+    robot_replay::MarkerTriangle2D tri2d;
+    tri2d.x0 = 0.0;
+    tri2d.y0 = 0.0;
+    tri2d.x1 = 1.0;
+    tri2d.y1 = 0.0;
+    tri2d.x2 = 0.0;
+    tri2d.y2 = 1.0;
+    payload->markers.push_back(std::move(tri2d));
+
+    robot_replay::MarkerPolygon2D poly2d;
+    poly2d.vertices = {{0.0, 0.0}, {1.0, 0.0}, {1.0, 1.0}};
+    payload->markers.push_back(std::move(poly2d));
+
+    robot_replay::MarkerSphere3D sphere;
+    sphere.x = 1.0;
+    sphere.y = 2.0;
+    sphere.z = 3.0;
+    sphere.radius = 0.4;
+    payload->markers.push_back(std::move(sphere));
+
+    robot_replay::MarkerCube3D cube;
+    cube.x = 1.0;
+    cube.y = 2.0;
+    cube.z = 3.0;
+    cube.size_x = 0.5;
+    cube.size_y = 0.6;
+    cube.size_z = 0.7;
+    cube.use_quaternion = true;
+    cube.qx = 0.0;
+    cube.qy = 0.0;
+    cube.qz = 0.70710678;
+    cube.qw = 0.70710678;
+    cube.color = robot_replay::ColorRGBA{0.1f, 0.8f, 0.9f, 0.5f};
+    cube.ns = "obb";
+    cube.id = 42;
+    payload->markers.push_back(std::move(cube));
+
+    robot_replay::MarkerCone3D cone;
+    cone.x0 = 0.0;
+    cone.y0 = 0.0;
+    cone.z0 = 0.0;
+    cone.x1 = 0.0;
+    cone.y1 = 0.0;
+    cone.z1 = 1.0;
+    cone.base_radius = 0.3;
+    payload->markers.push_back(std::move(cone));
+
+    robot_replay::MarkerCylinder3D cyl;
+    cyl.x0 = 0.0;
+    cyl.y0 = 0.0;
+    cyl.z0 = 0.0;
+    cyl.x1 = 1.0;
+    cyl.y1 = 0.0;
+    cyl.z1 = 0.0;
+    cyl.radius = 0.2;
+    payload->markers.push_back(std::move(cyl));
+
+    robot_replay::MarkerLine3D line3d;
+    line3d.x0 = 0.0;
+    line3d.y0 = 0.0;
+    line3d.z0 = 0.0;
+    line3d.x1 = 1.0;
+    line3d.y1 = 2.0;
+    line3d.z1 = 3.0;
+    payload->markers.push_back(std::move(line3d));
+
+    robot_replay::MarkerArrow3D arrow3d;
+    arrow3d.x0 = 0.0;
+    arrow3d.y0 = 0.0;
+    arrow3d.z0 = 0.0;
+    arrow3d.x1 = 3.0;
+    arrow3d.y1 = 2.0;
+    arrow3d.z1 = 1.0;
+    payload->markers.push_back(std::move(arrow3d));
+
+    robot_replay::MarkerText3D text3d;
+    text3d.x = 1.0;
+    text3d.y = 2.0;
+    text3d.z = 3.0;
+    text3d.height = 0.5;
+    text3d.text = "hello3d";
+    payload->markers.push_back(std::move(text3d));
+
+    robot_replay::MarkerPolygon3D poly3d;
+    poly3d.vertices = {{0.0, 0.0, 0.0}, {1.0, 0.0, 0.5}, {0.0, 1.0, 1.0}};
+    payload->markers.push_back(std::move(poly3d));
 
     robot_replay::DataRecord rec;
     rec.topic = "/input/markers/all";
     rec.data_type = robot_replay::DataType::MarkerArray;
     rec.data_ts_ms = ts_ms;
     rec.arrival_ts_ms = ts_ms;
+    rec.frame_id = "base_link";
     rec.payload = std::move(payload);
     return rec;
 }
 
-// 测试 1：验证全部 12 种平台数据类型（含 15 种 Marker 图元）的双向编解码与 Echo 静态库无损往返
+robot_replay::DataRecord MakeSampleOccupancyMap3D(int64_t ts_ms) {
+    auto payload = std::make_shared<robot_replay::OccupancyMap3DPayload>();
+    payload->voxel_size_x = 0.08f;
+    payload->voxel_size_y = 0.08f;
+    payload->voxel_size_z = 0.05f;
+    robot_replay::Voxel3D v0;
+    v0.x = 1.0f;
+    v0.y = 2.0f;
+    v0.z = 0.1f;
+    v0.value = 0.92f;
+    v0.label = 3;
+    v0.color = robot_replay::ColorRGBA{0.2f, 0.6f, 1.0f, 0.8f};
+    payload->voxels.push_back(v0);
+
+    robot_replay::Voxel3D v1;
+    v1.x = 1.08f;
+    v1.y = 2.0f;
+    v1.z = 0.15f;
+    v1.value = 0.55f;
+    v1.label = 1;
+    payload->voxels.push_back(v1);
+
+    robot_replay::DataRecord rec;
+    rec.topic = "/input/map/occupancy_3d";
+    rec.data_type = robot_replay::DataType::OccupancyMap3D;
+    rec.data_ts_ms = ts_ms;
+    rec.arrival_ts_ms = ts_ms;
+    rec.frame_id = "map";
+    rec.payload = std::move(payload);
+    return rec;
+}
+
+// 测试 1：验证全部 13 种平台数据类型（含 15 种 Marker 图元颜色/透明度/四元数、Path 逐轨迹颜色与 OccupancyMap3D）的无损往返
 void TestCodecAndEchoStaticLibRoundTrip() {
     robot_replay::algo::EchoAlgo echo_algo("/echo");
     std::vector<robot_replay::algo::AlgoMessage> outputs;
@@ -323,7 +479,8 @@ void TestCodecAndEchoStaticLibRoundTrip() {
         MakeSampleDetails(1080),
         MakeSampleImages(1090),
         MakeSamplePath(1100),
-        MakeSampleMarkerArray(1110)
+        MakeSampleMarkerArray(1110),
+        MakeSampleOccupancyMap3D(1120)
     };
 
     for (size_t i = 0; i < inputs.size(); ++i) {
@@ -344,7 +501,7 @@ void TestCodecAndEchoStaticLibRoundTrip() {
         echo_algo.OnInput(algo_in);
     }
 
-    ExpectTrue(outputs.size() == inputs.size(), "EchoAlgo should emit all 12 records");
+    ExpectTrue(outputs.size() == inputs.size(), "EchoAlgo should emit all 13 records");
 
     std::vector<robot_replay::DataRecord> decoded_all;
     decoded_all.reserve(outputs.size());
@@ -410,17 +567,61 @@ void TestCodecAndEchoStaticLibRoundTrip() {
                    images->items[0].second == "/tmp/cam_front/001.png",
                "Images payload should round-trip");
 
+    const auto* path = dynamic_cast<const robot_replay::PathPayload*>(decoded_all[10].payload.get());
+    ExpectTrue(path != nullptr && path->paths.size() == 2 && decoded_all[10].frame_id == "map",
+               "Path payload with 2 tracks & frame_id should round-trip");
+    if (path != nullptr && path->paths.size() == 2) {
+        ExpectTrue(path->paths[0].track_id == 7 && path->paths[0].label == "track_alpha" &&
+                       path->paths[0].color.has_value(),
+                   "Path[0] track_id, label and color should round-trip");
+        if (path->paths[0].color.has_value()) {
+            ExpectNear(path->paths[0].color->r, 0.9, 1e-5, "Path[0] color.r");
+            ExpectNear(path->paths[0].color->a, 0.8, 1e-5, "Path[0] color.a");
+        }
+        ExpectTrue(path->paths[1].track_id == 12 && !path->paths[1].color.has_value(),
+                   "Path[1] track_id without explicit color should round-trip");
+    }
+
     const auto* markers =
         dynamic_cast<const robot_replay::MarkerArrayPayload*>(decoded_all[11].payload.get());
-    ExpectTrue(markers != nullptr && markers->markers.size() == 15,
-               "MarkerArray payload with all 15 primitive variants should round-trip");
+    ExpectTrue(markers != nullptr && markers->markers.size() == 15 &&
+                   decoded_all[11].frame_id == "base_link",
+               "MarkerArray payload with all 15 primitive variants & frame_id should round-trip");
     if (markers != nullptr && markers->markers.size() == 15) {
+        const auto* rect = std::get_if<robot_replay::MarkerRect2D>(&markers->markers[0]);
+        ExpectTrue(rect != nullptr && rect->color.has_value() && rect->alpha.has_value() &&
+                       rect->ns == "obstacles" && rect->id == 101,
+                   "MarkerRect2D per-primitive color/alpha/ns/id should round-trip");
+        if (rect != nullptr && rect->color.has_value() && rect->alpha.has_value()) {
+            ExpectNear(rect->color->g, 0.5, 1e-5, "MarkerRect2D color.g");
+            ExpectNear(*rect->alpha, 0.6, 1e-5, "MarkerRect2D alpha");
+        }
+        const auto* cube = std::get_if<robot_replay::MarkerCube3D>(&markers->markers[8]);
+        ExpectTrue(cube != nullptr && cube->use_quaternion && cube->color.has_value() &&
+                       cube->ns == "obb" && cube->id == 42,
+                   "MarkerCube3D quaternion & per-primitive metadata should round-trip");
+        if (cube != nullptr) {
+            ExpectNear(cube->qz, 0.70710678, 1e-5, "MarkerCube3D qz");
+        }
         const auto* text3d = std::get_if<robot_replay::MarkerText3D>(&markers->markers[13]);
         ExpectTrue(text3d != nullptr && text3d->text == "hello3d",
                    "MarkerText3D variant should round-trip");
         const auto* poly3d = std::get_if<robot_replay::MarkerPolygon3D>(&markers->markers[14]);
         ExpectTrue(poly3d != nullptr && poly3d->vertices.size() == 3,
                    "MarkerPolygon3D variant should round-trip");
+    }
+
+    const auto* occ =
+        dynamic_cast<const robot_replay::OccupancyMap3DPayload*>(decoded_all[12].payload.get());
+    ExpectTrue(occ != nullptr && occ->voxels.size() == 2 && decoded_all[12].frame_id == "map",
+               "OccupancyMap3D payload should round-trip");
+    if (occ != nullptr && occ->voxels.size() == 2) {
+        ExpectNear(occ->voxel_size_x, 0.08, 1e-5, "OccupancyMap3D voxel_size_x");
+        ExpectNear(occ->voxels[0].value, 0.92, 1e-5, "OccupancyMap3D voxel[0].value");
+        ExpectTrue(occ->voxels[0].label == 3 && occ->voxels[0].color.has_value(),
+                   "OccupancyMap3D voxel[0] label & color should round-trip");
+        ExpectTrue(occ->voxels[1].label == 1 && !occ->voxels[1].color.has_value(),
+                   "OccupancyMap3D voxel[1] without color should round-trip");
     }
 
     echo_algo.Shutdown();
@@ -614,12 +815,415 @@ void TestManagedSubprocessWithPlaybackController() {
                "Playback status should be Stopped after Stop()");
 }
 
+// 异步测试算法：用于验证早期输出缓存、虚拟时钟推进、Flush 尾部排空、Block 零丢帧背压、以及 IAlgoLogger 动态文本解析
+class AsyncLifecycleTestAlgo final : public robot_replay::algo::IAlgoModule {
+public:
+    robot_replay::algo::AlgoCapabilities Capabilities() const override {
+        robot_replay::algo::AlgoCapabilities caps;
+        caps.name = "async_lifecycle_test_algo";
+        caps.version = "1.0.0";
+        caps.default_output_prefix = "/async_test";
+        caps.subscriptions.push_back({robot_replay::algo::DataType::Pose3D, "*"});
+        return caps;
+    }
+
+    bool Init(const robot_replay::algo::AlgoInitConfig& config,
+              OutputCallback on_output,
+              std::string& /*out_error*/) override {
+        prefix_ = config.output_prefix.empty() ? "/async_test" : config.output_prefix;
+        on_output_ = std::move(on_output);
+
+        // 1. 建流前立即发出早期输出与日志，验证 AlgoRunner 不会静默丢弃
+        robot_replay::algo::AlgoMessage early;
+        early.topic = prefix_ + "/lifecycle";
+        early.data_type = robot_replay::algo::DataType::Details;
+        early.data_ts_ms = 500;
+        early.arrival_ts_ms = 500;
+        robot_replay::algo::Details d;
+        d.entries.emplace_back("phase", "init_early");
+        early.payload = std::move(d);
+        on_output_(std::move(early));
+
+        EmitLog(500, "1, 500 100 AsyncTest:30 [INFO] early init log");
+
+        stop_worker_ = false;
+        worker_ = std::thread([this]() { WorkerLoop(); });
+        return true;
+    }
+
+    void OnInput(const robot_replay::algo::AlgoMessage& message) override {
+        {
+            std::lock_guard<std::mutex> lock(queue_mutex_);
+            queue_.push_back(message);
+        }
+        queue_cv_.notify_one();
+    }
+
+    void Flush() override {
+        {
+            std::unique_lock<std::mutex> lock(queue_mutex_);
+            flush_cv_.wait(lock, [this]() { return queue_.empty() && active_jobs_ == 0; });
+        }
+        // 在 Flush 末尾输出尾部事件，验证客户端不会提前关闭流导致尾部结果丢失
+        const int64_t ts = VirtualClock() ? VirtualClock()->NowMs() : 0;
+        robot_replay::algo::AlgoMessage tail;
+        tail.topic = prefix_ + "/lifecycle";
+        tail.data_type = robot_replay::algo::DataType::Details;
+        tail.data_ts_ms = ts;
+        tail.arrival_ts_ms = ts;
+        robot_replay::algo::Details d;
+        d.entries.emplace_back("phase", "flush_tail");
+        d.entries.emplace_back("virtual_clock_ms", std::to_string(ts));
+        tail.payload = std::move(d);
+        if (on_output_) {
+            on_output_(std::move(tail));
+        }
+    }
+
+    void Shutdown() override {
+        {
+            std::lock_guard<std::mutex> lock(queue_mutex_);
+            stop_worker_ = true;
+        }
+        queue_cv_.notify_all();
+        if (worker_.joinable()) {
+            worker_.join();
+        }
+        on_output_ = nullptr;
+    }
+
+private:
+    void WorkerLoop() {
+        while (true) {
+            robot_replay::algo::AlgoMessage msg;
+            {
+                std::unique_lock<std::mutex> lock(queue_mutex_);
+                queue_cv_.wait(lock, [this]() { return stop_worker_ || !queue_.empty(); });
+                if (stop_worker_ && queue_.empty()) {
+                    return;
+                }
+                msg = std::move(queue_.front());
+                queue_.pop_front();
+                ++active_jobs_;
+            }
+
+            // 模拟异步计算耗时
+            std::this_thread::sleep_for(std::chrono::milliseconds(4));
+
+            if (on_output_) {
+                robot_replay::algo::AlgoMessage out = msg;
+                out.topic = prefix_ + "/pose_out";
+                on_output_(std::move(out));
+            }
+            if (msg.data_ts_ms == 3005) {
+                // 通过注入 logger 完整回传多行原生 Perceptor 日志（含自定义 METRIC 行）
+                EmitLog(0,
+                        "10, 3005 77 TrackTask:88 [WARN] velocity spike detected\n"
+                        "11, 3005 77 Scheduler:99 Dispatching RockPerceptorMessageType message=4\n"
+                        "12, 3005 77 MetricTask:120 [ERROR] METRIC:score=98.5");
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(queue_mutex_);
+                --active_jobs_;
+            }
+            flush_cv_.notify_all();
+        }
+    }
+
+    std::string prefix_;
+    OutputCallback on_output_;
+    std::mutex queue_mutex_;
+    std::condition_variable queue_cv_;
+    std::condition_variable flush_cv_;
+    std::deque<robot_replay::algo::AlgoMessage> queue_;
+    int active_jobs_ = 0;
+    bool stop_worker_ = false;
+    std::thread worker_;
+};
+
+// 测试 4：P0 会话生命周期（早期输出不丢 + Flush 尾部排空 + Block 零丢帧背压 + 虚拟时钟 + IAlgoLogger 动态文本解析派生发布）
+void TestLifecycleEarlyOutputFlushBackpressureAndLogger() {
+    auto module = std::make_unique<AsyncLifecycleTestAlgo>();
+    robot_replay::rpc::AlgoRunner runner(std::move(module));
+
+    std::string err;
+    ExpectTrue(runner.Start("127.0.0.1:0", err), "Async runner start should succeed: " + err);
+    const std::string endpoint = "127.0.0.1:" + std::to_string(runner.BoundPort());
+
+    std::mutex pub_mutex;
+    std::vector<robot_replay::DataRecord> published;
+    robot_replay::SimulationContext ctx(
+        robot_replay::JsonValue::MakeObject(),
+        [&pub_mutex, &published](robot_replay::DataRecord rec) {
+            std::lock_guard<std::mutex> lock(pub_mutex);
+            published.push_back(std::move(rec));
+        }
+    );
+
+    auto log_parser = std::make_shared<robot_replay::PerceptorTextLogParser>(true);
+    log_parser->AddLineDeriver(
+        [](const robot_replay::DataRecord& parsed_log,
+           const robot_replay::PerceptorLogLineMeta* meta,
+           std::vector<robot_replay::DataRecord>& out_derived) {
+            const auto* lp = dynamic_cast<const robot_replay::TextLogPayload*>(parsed_log.payload.get());
+            if (lp == nullptr) {
+                return;
+            }
+            const size_t pos = lp->content.find("METRIC:");
+            if (pos == std::string::npos) {
+                return;
+            }
+            auto det = std::make_shared<robot_replay::DetailsPayload>();
+            det->entries.emplace_back("metric_raw", lp->content.substr(pos + 7));
+            if (meta != nullptr) {
+                det->entries.emplace_back("location", meta->location);
+            }
+            robot_replay::DataRecord derived;
+            derived.topic = "/async_test/derived_metric";
+            derived.data_type = robot_replay::DataType::Details;
+            derived.data_ts_ms = parsed_log.data_ts_ms;
+            derived.arrival_ts_ms = parsed_log.arrival_ts_ms;
+            derived.payload = std::move(det);
+            out_derived.push_back(std::move(derived));
+        }
+    );
+
+    robot_replay::rpc::GrpcAlgoBridge bridge;
+    robot_replay::rpc::GrpcAlgoBridgeOptions opts;
+    opts.mode = robot_replay::rpc::ALGO_MODE_ATTACH;
+    opts.endpoint = endpoint;
+    opts.output_prefix = "/async_test";
+    opts.log_topic = "/async_test/perceptor_log";
+    opts.max_send_queue_size = 4;
+    opts.overflow_policy = robot_replay::rpc::SendOverflowPolicy::Block;
+    opts.init_session_timeout_ms = 10000;
+    opts.stop_drain_timeout_ms = 5000;
+    opts.stop_session_timeout_ms = 5000;
+    opts.text_log_parser = log_parser;
+    opts.auto_subscribe = true;
+
+    ExpectTrue(bridge.Start(ctx, opts, err), "Async bridge Start should succeed: " + err);
+
+    constexpr int BURST_COUNT = 20;
+    for (int i = 0; i < BURST_COUNT; ++i) {
+        ctx.DispatchInput(MakeSamplePose3D(3000 + i));
+    }
+
+    // 立即 Stop，验证 Block 背压 + Flush() 排空确保全部 20 帧 + 早期输出 + 尾部输出零丢失
+    const auto stats_before_stop = bridge.GetStats();
+    bridge.Stop();
+    runner.Shutdown();
+
+    ExpectTrue(stats_before_stop.dropped_count == 0,
+               "Block backpressure mode must guarantee zero dropped frames");
+
+    bool saw_early_details = false;
+    bool saw_flush_tail = false;
+    bool saw_early_info_log = false;
+    bool saw_warn_log = false;
+    bool saw_dispatch_log = false;
+    bool saw_error_log = false;
+    bool saw_derived_metric = false;
+    int pose_out_count = 0;
+
+    std::lock_guard<std::mutex> lock(pub_mutex);
+    for (const auto& rec : published) {
+        if (rec.topic == "/async_test/pose_out" && rec.data_type == robot_replay::DataType::Pose3D) {
+            ++pose_out_count;
+        } else if (rec.topic == "/async_test/lifecycle" &&
+                   rec.data_type == robot_replay::DataType::Details) {
+            const auto* det = dynamic_cast<const robot_replay::DetailsPayload*>(rec.payload.get());
+            if (det != nullptr && !det->entries.empty()) {
+                if (det->entries[0].second == "init_early") {
+                    saw_early_details = true;
+                } else if (det->entries[0].second == "flush_tail") {
+                    saw_flush_tail = true;
+                    ExpectTrue(det->entries.size() >= 2 &&
+                                   det->entries[1].second == std::to_string(3000 + BURST_COUNT - 1),
+                               "VirtualClock in Flush() should match latest input timestamp");
+                }
+            }
+        } else if (rec.topic == "/async_test/perceptor_log" &&
+                   rec.data_type == robot_replay::DataType::TextLog) {
+            const auto* lp = dynamic_cast<const robot_replay::TextLogPayload*>(rec.payload.get());
+            if (lp != nullptr) {
+                if (lp->tag == "INFO" && lp->content.find("early init log") != std::string::npos) {
+                    saw_early_info_log = true;
+                } else if (lp->tag == "WARN" && rec.data_ts_ms == 3005) {
+                    saw_warn_log = true;
+                } else if (lp->tag == "DISPATCH" && rec.data_ts_ms == 3005) {
+                    saw_dispatch_log = true;
+                } else if (lp->tag == "ERROR" && lp->content.find("METRIC:score=98.5") != std::string::npos) {
+                    saw_error_log = true;
+                }
+            }
+        } else if (rec.topic == "/async_test/derived_metric" &&
+                   rec.data_type == robot_replay::DataType::Details) {
+            const auto* det = dynamic_cast<const robot_replay::DetailsPayload*>(rec.payload.get());
+            if (det != nullptr && det->entries.size() >= 2 &&
+                det->entries[0].second == "score=98.5" &&
+                det->entries[1].second == "MetricTask:120") {
+                saw_derived_metric = true;
+            }
+        }
+    }
+
+    ExpectTrue(saw_early_details, "Early Details emitted during Init() must be buffered & delivered");
+    ExpectTrue(saw_early_info_log, "Early IAlgoLogger log emitted during Init() must be delivered");
+    ExpectTrue(pose_out_count == BURST_COUNT,
+               "All 20 async frames must arrive after Flush() (got " +
+                   std::to_string(pose_out_count) + ")");
+    ExpectTrue(saw_flush_tail, "Tail Details emitted during Flush() must be delivered before close");
+    ExpectTrue(saw_warn_log, "Multi-line raw logger WARN line should be split & tagged");
+    ExpectTrue(saw_dispatch_log, "Multi-line raw logger DISPATCH line should be split & tagged");
+    ExpectTrue(saw_error_log, "Multi-line raw logger ERROR line should be split & tagged");
+    ExpectTrue(saw_derived_metric, "Custom PerceptorTextLogParser LineDeriver should emit Details");
+}
+
+// 测试 5：SubprocessManager 环境变量注入、工作目录、stdout/stderr 捕获与异常退出监听
+void TestSubprocessEnvCwdStderrAndCrashDetection() {
+#if !defined(_WIN32)
+    robot_replay::rpc::SubprocessManager proc;
+    std::mutex mu;
+    std::vector<std::string> stdout_lines;
+    std::vector<std::string> stderr_lines;
+    std::atomic<bool> exit_cb_called{false};
+    int observed_exit_code = 0;
+    int observed_sig = 0;
+
+    robot_replay::rpc::SubprocessOptions opts;
+    opts.executable_path = "/bin/sh";
+    opts.args = {"-c", "pwd; echo ENV=$RR_TEST_ENV; echo err_diagnostic >&2; exit 7"};
+    opts.working_directory = "/tmp";
+    opts.env_vars["RR_TEST_ENV"] = "nezha_ok";
+    opts.capture_output = true;
+    opts.on_output = [&](bool is_stderr, const std::string& line) {
+        std::lock_guard<std::mutex> lock(mu);
+        if (is_stderr) {
+            stderr_lines.push_back(line);
+        } else {
+            stdout_lines.push_back(line);
+        }
+    };
+    opts.on_exit = [&](int code, int sig) {
+        observed_exit_code = code;
+        observed_sig = sig;
+        exit_cb_called.store(true);
+    };
+
+    std::string err;
+    ExpectTrue(proc.Start(opts, err), "SubprocessManager::Start(/bin/sh) should succeed: " + err);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!exit_cb_called.load() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    }
+    proc.Stop();
+
+    ExpectTrue(exit_cb_called.load(), "Unexpected subprocess exit should invoke on_exit callback");
+    ExpectTrue(observed_exit_code == 7 && observed_sig == 0,
+               "Subprocess exit code should be 7 (got " + std::to_string(observed_exit_code) + ")");
+
+    std::lock_guard<std::mutex> lock(mu);
+    const bool has_tmp_cwd = std::any_of(stdout_lines.begin(), stdout_lines.end(), [](const std::string& s) {
+        return s == "/tmp" || s == "/private/tmp";
+    });
+    const bool has_env = std::any_of(stdout_lines.begin(), stdout_lines.end(), [](const std::string& s) {
+        return s == "ENV=nezha_ok";
+    });
+    ExpectTrue(has_tmp_cwd, "Subprocess working directory should be /tmp");
+    ExpectTrue(has_env, "Subprocess should receive injected RR_TEST_ENV=nezha_ok");
+    ExpectTrue(proc.RecentStderrSummary().find("err_diagnostic") != std::string::npos,
+               "Subprocess RecentStderrSummary should capture stderr line");
+#endif
+}
+
+// 测试 6（按需启用）：当环境变量 TOF_DYNAMIC_OBSTACLE_SIM_BIN 指向真实独立编译的 tof_dynamic_obstacle_sim 时，
+// 使用 SHARE_DIR 真实 Nezha 日志验证 libperceptor.a 独立进程 gRPC 全链路数据交换、虚拟时钟与 logger 回传。
+void TestRealNezhaTofDynamicObstacleSimIfConfigured() {
+    const char* sim_bin_env = std::getenv("TOF_DYNAMIC_OBSTACLE_SIM_BIN");
+    if (sim_bin_env == nullptr || std::string(sim_bin_env).empty()) {
+        return;
+    }
+    const std::string sim_bin(sim_bin_env);
+    if (!std::filesystem::exists(sim_bin)) {
+        std::cerr << "[FAIL] TOF_DYNAMIC_OBSTACLE_SIM_BIN does not exist: " << sim_bin << "\n";
+        ++g_failed_checks;
+        return;
+    }
+
+    const std::string log_dir =
+        std::string(ROBOT_REPLAY_SOURCE_DIR) +
+        "/SHARE_DIR/000218.20261123113518944_SIMU0123456789_2026112323PRI_Nezha_M_merged";
+    if (!std::filesystem::exists(log_dir)) {
+        return;
+    }
+
+    robot_replay::AppController app(robot_replay::DualBufferConfig{}, {});
+    app.RegisterWorkspace(
+        robot_replay::rpc::TofDynamicObstacleSimWorkspace::WORKSPACE_NAME,
+        [sim_bin]() {
+            return std::make_unique<robot_replay::rpc::TofDynamicObstacleSimWorkspace>(sim_bin);
+        }
+    );
+
+    robot_replay::JsonValue switch_args = robot_replay::JsonValue::MakeObject();
+    switch_args.SetField("name", robot_replay::rpc::TofDynamicObstacleSimWorkspace::WORKSPACE_NAME);
+    const auto switch_res = app.ExecuteCommand("workspace.select", switch_args);
+    ExpectTrue(switch_res.ok,
+               "Selecting tof_dynamic_obstacle_sim should succeed: " + switch_res.error_message);
+
+    ExpectTrue(app.Playback().SetDirectory(log_dir), "SetDirectory(Nezha log) should succeed");
+    ExpectTrue(app.Playback().SetTargetSpeed("MAX"), "SetTargetSpeed(MAX) should succeed");
+    ExpectTrue(app.Playback().Play(), "Play() should launch tof_dynamic_obstacle_sim and start");
+
+    auto has_topic = [](const std::vector<std::string>& topics, const std::string& wanted) {
+        return std::find(topics.begin(), topics.end(), wanted) != topics.end();
+    };
+
+    bool saw_algo_log = false;
+    bool saw_algo_pose = false;
+    bool saw_algo_occ = false;
+    bool saw_algo_filtered = false;
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline) {
+        app.TickPlayback(50);
+        const auto& store = app.Playback().Store();
+        saw_algo_log = has_topic(store.ListTopicsByType(robot_replay::DataType::TextLog), "/algo/log");
+        saw_algo_pose = has_topic(store.ListTopicsByType(robot_replay::DataType::Pose3D), "/algo/pose");
+        saw_algo_occ = has_topic(
+            store.ListTopicsByType(robot_replay::DataType::OccupancyMap3D),
+            "/algo/occupancy_map_3d_point_counts"
+        );
+        saw_algo_filtered = has_topic(
+            store.ListTopicsByType(robot_replay::DataType::PointCloud3D),
+            "/algo/filtered_tof_point_cloud"
+        );
+        if (saw_algo_log && saw_algo_pose && saw_algo_occ && saw_algo_filtered) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+
+    ExpectTrue(saw_algo_log, "Real Nezha sim should emit /algo/log via IAlgoLogger");
+    ExpectTrue(saw_algo_pose, "Real Nezha sim should emit /algo/pose");
+    ExpectTrue(saw_algo_occ, "Real Nezha sim should emit /algo/occupancy_map_3d_point_counts");
+    ExpectTrue(saw_algo_filtered, "Real Nezha sim should emit /algo/filtered_tof_point_cloud");
+
+    app.Playback().Stop();
+}
+
 }  // namespace
 
 int main() {
     TestCodecAndEchoStaticLibRoundTrip();
     TestAttachModeTcpBridge();
     TestManagedSubprocessWithPlaybackController();
+    TestLifecycleEarlyOutputFlushBackpressureAndLogger();
+    TestSubprocessEnvCwdStderrAndCrashDetection();
+    TestRealNezhaTofDynamicObstacleSimIfConfigured();
 
     if (g_failed_checks > 0) {
         std::cerr << "[grpc_echo_test] FAILED with " << g_failed_checks << " errors.\n";

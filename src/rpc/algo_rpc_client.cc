@@ -1,5 +1,6 @@
 #include "rpc/algo_rpc_client.h"
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -11,15 +12,41 @@ namespace robot_replay::rpc {
 namespace {
 
 constexpr int64_t HEALTH_CHECK_RPC_TIMEOUT_MS = 250;
-constexpr int64_t CONTROL_RPC_TIMEOUT_MS = 3000;
+
+GrpcAlgoClientOptions SanitizeOptions(GrpcAlgoClientOptions opts) {
+    if (opts.max_send_queue_size == 0) {
+        opts.max_send_queue_size = 1;
+    }
+    opts.control_rpc_timeout_ms = std::max<int64_t>(200, opts.control_rpc_timeout_ms);
+    opts.init_session_timeout_ms = std::max<int64_t>(500, opts.init_session_timeout_ms);
+    opts.stop_session_timeout_ms = std::max<int64_t>(200, opts.stop_session_timeout_ms);
+    opts.send_block_timeout_ms = std::max<int64_t>(0, opts.send_block_timeout_ms);
+    return opts;
+}
 
 }  // namespace
 
-GrpcAlgoClient::GrpcAlgoClient(size_t max_send_queue_size)
-    : max_send_queue_size_(max_send_queue_size == 0 ? 1 : max_send_queue_size) {}
+GrpcAlgoClient::GrpcAlgoClient(GrpcAlgoClientOptions options)
+    : options_(SanitizeOptions(options)) {}
+
+GrpcAlgoClient::GrpcAlgoClient(size_t max_send_queue_size) {
+    GrpcAlgoClientOptions opts;
+    opts.max_send_queue_size = max_send_queue_size;
+    options_ = SanitizeOptions(opts);
+}
 
 GrpcAlgoClient::~GrpcAlgoClient() {
     StopSession();
+}
+
+void GrpcAlgoClient::Configure(const GrpcAlgoClientOptions& options) {
+    std::lock_guard<std::mutex> lock(options_mutex_);
+    options_ = SanitizeOptions(options);
+}
+
+GrpcAlgoClientOptions GrpcAlgoClient::Options() const {
+    std::lock_guard<std::mutex> lock(options_mutex_);
+    return options_;
 }
 
 bool GrpcAlgoClient::Connect(const std::string& endpoint,
@@ -85,9 +112,10 @@ bool GrpcAlgoClient::GetCapabilities(RemoteAlgoCapabilities& out_caps, std::stri
         return false;
     }
 
+    const GrpcAlgoClientOptions opts = Options();
     grpc::ClientContext ctx;
     ctx.set_deadline(std::chrono::system_clock::now() +
-                     std::chrono::milliseconds(CONTROL_RPC_TIMEOUT_MS));
+                     std::chrono::milliseconds(opts.control_rpc_timeout_ms));
 
     CapabilitiesRequest req;
     CapabilitiesResponse resp;
@@ -116,7 +144,8 @@ bool GrpcAlgoClient::StartSession(const std::string& session_id,
                                   const std::string& output_prefix,
                                   ReceiveCallback on_receive,
                                   std::vector<CoreSubscriptionSpec>& out_active_subs,
-                                  std::string& out_error) {
+                                  std::string& out_error,
+                                  const std::string& log_topic) {
     if (!stub_) {
         out_error = "gRPC client is not connected";
         SetLastError(out_error);
@@ -125,15 +154,19 @@ bool GrpcAlgoClient::StartSession(const std::string& session_id,
 
     StopSession();
 
+    const GrpcAlgoClientOptions opts = Options();
     {
         grpc::ClientContext ctx;
         ctx.set_deadline(std::chrono::system_clock::now() +
-                         std::chrono::milliseconds(CONTROL_RPC_TIMEOUT_MS));
+                         std::chrono::milliseconds(opts.init_session_timeout_ms));
 
         InitSessionRequest req;
         req.set_session_id(session_id);
         req.set_config_json(config_json);
         req.set_output_prefix(output_prefix);
+        if (!log_topic.empty()) {
+            req.set_log_topic(log_topic);
+        }
 
         InitSessionResponse resp;
         const grpc::Status status = stub_->InitSession(&ctx, req, &resp);
@@ -164,6 +197,7 @@ bool GrpcAlgoClient::StartSession(const std::string& session_id,
     sent_count_.store(0);
     received_count_.store(0);
     dropped_count_.store(0);
+    blocked_send_count_.store(0);
     skipped_unsupported_count_.store(0);
 
     {
@@ -214,15 +248,38 @@ bool GrpcAlgoClient::Send(const robot_replay::DataRecord& record) {
         return false;
     }
 
+    const GrpcAlgoClientOptions opts = Options();
     {
-        std::lock_guard<std::mutex> lock(send_mutex_);
+        std::unique_lock<std::mutex> lock(send_mutex_);
         if (send_closing_ || send_aborted_) {
             return false;
         }
-        if (send_queue_.size() >= max_send_queue_size_) {
-            // 有界队列溢出保护：丢弃最旧未发送帧并记录统计，绝不阻塞主播放时钟
-            send_queue_.pop_front();
-            dropped_count_.fetch_add(1);
+        if (send_queue_.size() >= opts.max_send_queue_size) {
+            if (opts.overflow_policy == SendOverflowPolicy::Block) {
+                blocked_send_count_.fetch_add(1);
+                auto has_space_or_closed = [this, limit = opts.max_send_queue_size]() {
+                    return send_closing_ || send_aborted_ || send_queue_.size() < limit;
+                };
+                if (opts.send_block_timeout_ms > 0) {
+                    const bool ok = send_space_cv_.wait_for(
+                        lock,
+                        std::chrono::milliseconds(opts.send_block_timeout_ms),
+                        has_space_or_closed);
+                    if (!ok) {
+                        dropped_count_.fetch_add(1);
+                        return false;
+                    }
+                } else {
+                    send_space_cv_.wait(lock, has_space_or_closed);
+                }
+                if (send_closing_ || send_aborted_) {
+                    return false;
+                }
+            } else {
+                // DropOldest：有界队列溢出保护，丢弃最旧未发送帧并记录统计，绝不阻塞主播放时钟
+                send_queue_.pop_front();
+                dropped_count_.fetch_add(1);
+            }
         }
         send_queue_.push_back(std::move(envelope));
     }
@@ -242,18 +299,19 @@ void GrpcAlgoClient::StopSession(int64_t drain_timeout_ms) {
         return;
     }
 
-    // 1. 通知写线程排空队列并调用 WritesDone()
+    // 1. 通知写线程排空队列并调用 WritesDone()（同时唤醒可能处于 Block 背压中的发送方）
     {
         std::lock_guard<std::mutex> lock(send_mutex_);
         send_closing_ = true;
     }
     send_cv_.notify_all();
+    send_space_cv_.notify_all();
 
     if (writer_thread_.joinable()) {
         writer_thread_.join();
     }
 
-    // 2. 等待读线程把服务端排空的响应收完；超时则主动 Cancel 防挂死
+    // 2. 等待读线程把服务端 Flush 后的全部尾部响应收完；超时则主动 Cancel 防挂死
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds(std::max<int64_t>(100, drain_timeout_ms));
     while (!reader_finished_.load() && std::chrono::steady_clock::now() < deadline) {
@@ -274,10 +332,12 @@ void GrpcAlgoClient::StopSession(int64_t drain_timeout_ms) {
     }
     stream_context_.reset();
 
-    // 3. 发送控制面 StopSession，确保算法内部状态与线程释放
+    // 3. 发送控制面 StopSession，确保算法内部状态与线程按可配置超时优雅释放
     if (stub_ && !session_id_.empty()) {
+        const GrpcAlgoClientOptions opts = Options();
         grpc::ClientContext ctx;
-        ctx.set_deadline(std::chrono::system_clock::now() + std::chrono::milliseconds(500));
+        ctx.set_deadline(std::chrono::system_clock::now() +
+                         std::chrono::milliseconds(opts.stop_session_timeout_ms));
         StopSessionRequest req;
         req.set_session_id(session_id_);
         StopSessionResponse resp;
@@ -300,6 +360,7 @@ AlgoTransportStats GrpcAlgoClient::GetStats() const {
     stats.sent_count = sent_count_.load();
     stats.received_count = received_count_.load();
     stats.dropped_count = dropped_count_.load();
+    stats.blocked_send_count = blocked_send_count_.load();
     stats.skipped_unsupported_count = skipped_unsupported_count_.load();
     return stats;
 }
@@ -324,12 +385,16 @@ void GrpcAlgoClient::WriterLoop() {
             next = std::move(send_queue_.front());
             send_queue_.pop_front();
         }
+        send_space_cv_.notify_one();
 
         if (!stream_ || !stream_->Write(next)) {
             SetLastError("StreamData write failed");
-            std::lock_guard<std::mutex> lock(send_mutex_);
-            send_aborted_ = true;
-            send_queue_.clear();
+            {
+                std::lock_guard<std::mutex> lock(send_mutex_);
+                send_aborted_ = true;
+                send_queue_.clear();
+            }
+            send_space_cv_.notify_all();
             break;
         }
         sent_count_.fetch_add(1);

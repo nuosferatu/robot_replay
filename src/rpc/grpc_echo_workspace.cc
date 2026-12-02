@@ -93,6 +93,16 @@ WorkspaceConfigSchema GrpcEchoWorkspace::ConfigSchema() const {
     prefix_field.default_value = std::string("/echo");
     algo_group.fields.push_back(std::move(prefix_field));
 
+    ConfigFieldSpec bp_field;
+    bp_field.key = "backpressure_mode";
+    bp_field.label = "Send Backpressure";
+    bp_field.tooltip =
+        "Drop Oldest keeps UI non-blocking; Block applies backpressure to guarantee zero frame loss.";
+    bp_field.widget = ConfigFieldWidget::Radio;
+    bp_field.default_value = std::string(BACKPRESSURE_DROP_OLDEST);
+    bp_field.options = {BACKPRESSURE_DROP_OLDEST, BACKPRESSURE_BLOCK};
+    algo_group.fields.push_back(std::move(bp_field));
+
     schema.groups.push_back(std::move(algo_group));
     return schema;
 }
@@ -114,6 +124,10 @@ void GrpcEchoWorkspace::OnStart(SimulationContext& ctx) {
         }
     }
     options.output_prefix = ctx.GetStringParam("algorithm", "output_prefix", "/echo");
+    const std::string bp_mode =
+        ctx.GetStringParam("algorithm", "backpressure_mode", BACKPRESSURE_DROP_OLDEST);
+    options.overflow_policy = (bp_mode == BACKPRESSURE_BLOCK) ? SendOverflowPolicy::Block
+                                                              : SendOverflowPolicy::DropOldest;
     options.auto_subscribe = true;
 
     bridge_ = std::make_unique<GrpcAlgoBridge>();

@@ -1,5 +1,7 @@
 #include "core/parsers/nezha_parsers.h"
 
+#include "core/parsers/text_log_stream_parser.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -255,109 +257,6 @@ void EulerZyxToQuaternion(double yaw,
     out_qx = sr * cp * cy - cr * sp * sy;
     out_qy = cr * sp * cy + sr * cp * sy;
     out_qz = cr * cp * sy - sr * sp * cy;
-}
-
-// -------------------- PERCEPTOR_normal 日志解析与标签分类辅助 --------------------
-
-std::string_view TakeWhitespaceWord(std::string_view& text) {
-    const size_t start = text.find_first_not_of(" \t");
-    if (start == std::string_view::npos) {
-        text = {};
-        return {};
-    }
-    text.remove_prefix(start);
-    const size_t end = text.find_first_of(" \t");
-    const std::string_view word = (end == std::string_view::npos) ? text : text.substr(0, end);
-    text.remove_prefix(word.size());
-    return word;
-}
-
-bool ParseUnsignedInt64(std::string_view word, int64_t& out_value) {
-    if (word.empty()) {
-        return false;
-    }
-    uint64_t parsed = 0;
-    const char* begin = word.data();
-    const char* end = word.data() + word.size();
-    const auto res = std::from_chars(begin, end, parsed);
-    if (res.ec != std::errc{} || res.ptr != end ||
-        parsed > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
-        return false;
-    }
-    out_value = static_cast<int64_t>(parsed);
-    return true;
-}
-
-// 解析 PERCEPTOR_normal 日志行头："<log_id>, <timestamp_ms> <process_id> <func>:<line> <body>"
-bool ParsePerceptorLogHeader(std::string_view& inout_body, int64_t& out_timestamp_ms) {
-    const size_t comma = inout_body.find_first_not_of("0123456789");
-    if (comma == 0 || comma == std::string_view::npos || inout_body[comma] != ',') {
-        return false;
-    }
-    inout_body.remove_prefix(comma + 1);
-
-    const std::string_view time_word = TakeWhitespaceWord(inout_body);
-    const std::string_view process_word = TakeWhitespaceWord(inout_body);
-    const std::string_view location_word = TakeWhitespaceWord(inout_body);
-    if (process_word.empty()) {
-        return false;
-    }
-
-    const size_t colon = location_word.rfind(':');
-    if (colon == 0 || colon == std::string_view::npos) {
-        return false;
-    }
-
-    int64_t ts_ms = 0;
-    int64_t line_no = 0;
-    if (!ParseUnsignedInt64(time_word, ts_ms) ||
-        !ParseUnsignedInt64(location_word.substr(colon + 1), line_no)) {
-        return false;
-    }
-
-    out_timestamp_ms = ts_ms;
-    return true;
-}
-
-std::string ToLowerAsciiView(std::string_view text) {
-    std::string lower;
-    lower.resize(text.size());
-    std::transform(text.begin(), text.end(), lower.begin(), [](unsigned char ch) {
-        return static_cast<char>(std::tolower(ch));
-    });
-    return lower;
-}
-
-// 对齐 base_tools_2 PerceptorLogRules 分类优先级（先命中优先，忽略大小写）
-std::string ClassifyPerceptorLogTag(std::string_view body) {
-    const std::string lower = ToLowerAsciiView(body);
-
-    if (lower.find("dispatching rockperceptormessagetype message") != std::string::npos) {
-        return "DISPATCH";
-    }
-    if (lower.find("broadcasting message type") != std::string::npos) {
-        return "RESPONSE";
-    }
-    if (lower.find("[fatal]") != std::string::npos ||
-        lower.find("[critical]") != std::string::npos ||
-        lower.find("[crit]") != std::string::npos) {
-        return "FATAL";
-    }
-    if (lower.find("[err]") != std::string::npos ||
-        lower.find("[error]") != std::string::npos) {
-        return "ERROR";
-    }
-    if (lower.find("[warn]") != std::string::npos ||
-        lower.find("[warning]") != std::string::npos) {
-        return "WARN";
-    }
-    if (lower.find("[info]") != std::string::npos) {
-        return "INFO";
-    }
-    if (lower.find("[debug]") != std::string::npos) {
-        return "DEBUG";
-    }
-    return "";
 }
 
 }  // namespace
@@ -690,21 +589,20 @@ bool PerceptorLogParser::ReadNextBatch(size_t max_records, std::vector<DataRecor
             continue;
         }
 
-        std::string_view body(line);
-        int64_t ts_ms = 0;
-        if (!ParsePerceptorLogHeader(body, ts_ms)) {
+        PerceptorLogLineMeta meta;
+        if (!ParsePerceptorLogLineHeader(line, meta)) {
             continue;
         }
 
         auto payload = std::make_shared<TextLogPayload>();
-        payload->tag = ClassifyPerceptorLogTag(body);
+        payload->tag = ClassifyPerceptorLogLineTag(meta.body);
         payload->content = std::move(line);
 
         DataRecord rec;
         rec.topic = topic_;
         rec.data_type = DataType::TextLog;
-        rec.data_ts_ms = ts_ms;
-        rec.arrival_ts_ms = ts_ms;
+        rec.data_ts_ms = meta.timestamp_ms;
+        rec.arrival_ts_ms = meta.timestamp_ms;
         rec.payload = std::move(payload);
 
         out_records.push_back(std::move(rec));

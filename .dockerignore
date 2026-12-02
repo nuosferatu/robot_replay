@@ -2,7 +2,7 @@
 build/
 cmake-build-*/
 sample_data/
-COPY_LOG_HERE/
+SHARE_DIR/
 docker/*.tar.gz
 docker/*.tar
 docker/*.tmp.*

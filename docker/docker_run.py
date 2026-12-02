@@ -39,12 +39,12 @@ RED_BLINK_INTERVAL = 0.18
 RED_BLINK_STEPS = 6
 RIGHT_CONTENT_ROW = 4
 
-# 容器内为 COPY_LOG_HERE 共享日志目录补充 GTK 收藏书签，方便文件对话框一键定位
+# 容器内为 SHARE_DIR 共享目录补充 GTK 收藏书签，方便文件对话框一键定位
 CONTAINER_BOOKMARK_SETUP = textwrap.dedent("""\
     import os
     from pathlib import Path
 
-    log_dir = Path("/workspace/COPY_LOG_HERE")
+    log_dir = Path("/workspace/SHARE_DIR")
     if log_dir.is_dir():
         config_dir = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
         bookmarks = config_dir / "gtk-3.0" / "bookmarks"
@@ -56,7 +56,7 @@ CONTAINER_BOOKMARK_SETUP = textwrap.dedent("""\
             if not any(line.partition(" ")[0].rstrip("/") == uri for line in content.splitlines()):
                 if content and not content.endswith("\\n"):
                     bookmark_file.write("\\n")
-                bookmark_file.write(f"{uri} COPY_LOG_HERE\\n")
+                bookmark_file.write(f"{uri} SHARE_DIR\\n")
 """)
 
 # 进入容器时初始化非 root 用户 HOME / XDG_RUNTIME_DIR / .bashrc 与共享日志书签
@@ -660,7 +660,7 @@ def create_container(name: str, image_id: str) -> None:
     user = pwd.getpwuid(uid)
     container_home = f"/tmp/robot-replay-home-{uid}"
     runtime_dir = f"/tmp/robot-replay-runtime-{uid}"
-    log_dir = PROJECT_ROOT / "COPY_LOG_HERE"
+    log_dir = PROJECT_ROOT / "SHARE_DIR"
     try:
         log_dir.mkdir()
     except FileExistsError:
@@ -682,7 +682,7 @@ def create_container(name: str, image_id: str) -> None:
         "--env", f"XDG_CONFIG_HOME={container_home}/.config",
         "--env", f"XDG_CACHE_HOME={container_home}/.cache",
         "--env", f"XDG_RUNTIME_DIR={runtime_dir}",
-        "--env", "ROBOT_REPLAY_SHARED_LOG_DIR=/workspace/COPY_LOG_HERE",
+        "--env", "ROBOT_REPLAY_SHARED_LOG_DIR=/workspace/SHARE_DIR",
         # 静音与渲染稳定环境变量：关闭无关 GTK/AT-SPI/D-Bus 告警，避免 Qt X11 MIT-SHM 黑屏/花屏
         "--env", "QT_X11_NO_MITSHM=1",
         "--env", "GSETTINGS_BACKEND=memory",
@@ -693,7 +693,7 @@ def create_container(name: str, image_id: str) -> None:
         "--ipc", "host",
         "--mount", "type=bind,source=/etc/localtime,target=/etc/localtime,readonly",
         "--mount", f"type=bind,source={PROJECT_ROOT},target=/workspace/robot_replay",
-        "--mount", f"type=bind,source={log_dir},target=/workspace/COPY_LOG_HERE",
+        "--mount", f"type=bind,source={log_dir},target=/workspace/SHARE_DIR",
         "--workdir", "/workspace/robot_replay",
     ]
 

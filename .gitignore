@@ -1,4 +1,5 @@
 build/
+build_tof_sim/
 cmake-build-*/
 .DS_Store
 *.user
@@ -7,8 +8,9 @@ cmake-build-*/
 .idea/
 .cache/
 compile_commands.json
-COPY_LOG_HERE/*
-!COPY_LOG_HERE/.gitkeep
+SHARE_DIR/
 docker/*.tmp.*
 __pycache__/
 *.pyc
+scheduler_task_flows.mmd
+scheduler_task_flows.png

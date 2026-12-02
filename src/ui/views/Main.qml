@@ -2419,6 +2419,8 @@ Window {
                                         { id: "pose_3d", label: "Pose 3D", checked: false },
                                         { id: "path", label: "Path", checked: false },
                                         { id: "marker_array", label: "Marker Array", checked: false },
+                                        { id: "occupancy_map_3d", label: "Occupancy Map 3D", checked: false },
+                                        { id: "static_stl", label: "Static STL", checked: false },
                                         { id: "log_view", label: "Log View", checked: false },
                                         { id: "details", label: "Details", checked: false },
                                         { id: "images", label: "Images", checked: false }
@@ -3095,6 +3097,7 @@ Window {
                                                      modelData.kind === "pose_3d" ||
                                                      modelData.kind === "path" ||
                                                      modelData.kind === "marker_array" ||
+                                                     modelData.kind === "occupancy_map_3d" ||
                                                      modelData.kind === "log_view" ||
                                                      modelData.kind === "details" ||
                                                      modelData.kind === "images"
@@ -3161,7 +3164,8 @@ Window {
                                                      modelData.kind === "pose_2d" ||
                                                      modelData.kind === "pose_3d" ||
                                                      modelData.kind === "path" ||
-                                                     modelData.kind === "marker_array"
+                                                     modelData.kind === "marker_array" ||
+                                                     modelData.kind === "occupancy_map_3d"
                                             width: parent.propRowWidth
                                             height: parent.propRowHeight
 
@@ -3205,7 +3209,8 @@ Window {
                                                      modelData.kind === "multi_tof_points" ||
                                                      modelData.kind === "multi_laser" ||
                                                      modelData.kind === "path" ||
-                                                     modelData.kind === "marker_array"
+                                                     modelData.kind === "marker_array" ||
+                                                     modelData.kind === "occupancy_map_3d"
                                             width: parent.propRowWidth
                                             height: parent.propRowHeight
 
@@ -3347,8 +3352,11 @@ Window {
                                         }
 
                                         Item {
-                                            visible: modelData.kind === "point_cloud" &&
-                                                     modelData.colorMode === "colormap"
+                                            visible: (modelData.kind === "point_cloud" &&
+                                                      modelData.colorMode === "colormap") ||
+                                                     (modelData.kind === "occupancy_map_3d" &&
+                                                      (modelData.colorMode === "height" ||
+                                                       modelData.colorMode === "value"))
                                             width: parent.propRowWidth
                                             height: parent.propRowHeight
 
@@ -3391,8 +3399,11 @@ Window {
                                         }
 
                                         Item {
-                                            visible: modelData.kind === "point_cloud" &&
-                                                     modelData.colorMode === "colormap"
+                                            visible: (modelData.kind === "point_cloud" &&
+                                                      modelData.colorMode === "colormap") ||
+                                                     (modelData.kind === "occupancy_map_3d" &&
+                                                      (modelData.colorMode === "height" ||
+                                                       modelData.colorMode === "value"))
                                             width: parent.propRowWidth
                                             height: parent.propRowHeight
 
@@ -3427,8 +3438,11 @@ Window {
                                         }
 
                                         Item {
-                                            visible: modelData.kind === "point_cloud" &&
-                                                     modelData.colorMode === "colormap"
+                                            visible: (modelData.kind === "point_cloud" &&
+                                                      modelData.colorMode === "colormap") ||
+                                                     (modelData.kind === "occupancy_map_3d" &&
+                                                      (modelData.colorMode === "height" ||
+                                                       modelData.colorMode === "value"))
                                             width: parent.propRowWidth
                                             height: parent.propRowHeight
 
@@ -3701,7 +3715,129 @@ Window {
                                             }
                                         }
 
-                                        // ---------- 通用颜色下拉（Grid / Axes(solid) / PointCloud(solid) / MultiLaser(uniform) / Pose / Path / MarkerArray） ----------
+                                        // ---------- Path 逐轨迹着色模式（per_path / uniform） ----------
+                                        Item {
+                                            visible: modelData.kind === "path"
+                                            width: parent.propRowWidth
+                                            height: parent.propRowHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Math.max(0, parent.parent.labelColWidth - Theme.spacingXs - 4)
+                                                elide: Text.ElideRight
+                                                text: I18n.tr("displays.prop_color_mode")
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.path_color_mode_label")
+                                                }
+                                            }
+
+                                            AppRadioGroup {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                equalWidth: true
+                                                spacing: 3
+                                                fontSize: Theme.fontSizeXs
+                                                horizontalPadding: 4
+                                                currentValue: modelData.colorMode
+                                                options: [
+                                                    { value: "per_path", label: I18n.tr("displays.opt_per_path") },
+                                                    { value: "uniform", label: I18n.tr("displays.opt_uniform") }
+                                                ]
+                                                onSelected: function(val) {
+                                                    AppViewModel.setRendererColorMode(modelData.id, val)
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- MarkerArray 逐图元/统一着色模式（auto / uniform） ----------
+                                        Item {
+                                            visible: modelData.kind === "marker_array"
+                                            width: parent.propRowWidth
+                                            height: parent.propRowHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Math.max(0, parent.parent.labelColWidth - Theme.spacingXs - 4)
+                                                elide: Text.ElideRight
+                                                text: I18n.tr("displays.prop_color_mode")
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.marker_color_mode_label")
+                                                }
+                                            }
+
+                                            AppRadioGroup {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                equalWidth: true
+                                                spacing: 3
+                                                fontSize: Theme.fontSizeXs
+                                                horizontalPadding: 4
+                                                currentValue: modelData.colorMode
+                                                options: [
+                                                    { value: "auto", label: I18n.tr("displays.opt_auto") },
+                                                    { value: "uniform", label: I18n.tr("displays.opt_uniform") }
+                                                ]
+                                                onSelected: function(val) {
+                                                    AppViewModel.setRendererColorMode(modelData.id, val)
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- OccupancyMap3D 着色模式（auto / solid / height / value） ----------
+                                        Item {
+                                            visible: modelData.kind === "occupancy_map_3d"
+                                            width: parent.propRowWidth
+                                            height: parent.propRowHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Math.max(0, parent.parent.labelColWidth - Theme.spacingXs - 4)
+                                                elide: Text.ElideRight
+                                                text: I18n.tr("displays.prop_color_mode")
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.occ_color_mode_label")
+                                                }
+                                            }
+
+                                            AppRadioGroup {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                equalWidth: true
+                                                spacing: 3
+                                                fontSize: Theme.fontSizeXs
+                                                horizontalPadding: 3
+                                                currentValue: modelData.colorMode
+                                                options: [
+                                                    { value: "auto", label: I18n.tr("displays.opt_auto") },
+                                                    { value: "solid", label: I18n.tr("displays.opt_solid") },
+                                                    { value: "height", label: I18n.tr("displays.opt_height") },
+                                                    { value: "value", label: I18n.tr("displays.opt_value") }
+                                                ]
+                                                onSelected: function(val) {
+                                                    AppViewModel.setRendererColorMode(modelData.id, val)
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- 通用颜色下拉（Grid / Axes(solid) / PointCloud(solid) / MultiLaser(uniform) / Pose / Path / MarkerArray / OccupancyMap3D(solid|auto)） ----------
                                         Item {
                                             visible: modelData.kind === "grid" ||
                                                      (modelData.kind === "axes" && modelData.axesStyle === "solid") ||
@@ -3710,7 +3846,11 @@ Window {
                                                      modelData.kind === "pose_2d" ||
                                                      modelData.kind === "pose_3d" ||
                                                      modelData.kind === "path" ||
-                                                     modelData.kind === "marker_array"
+                                                     modelData.kind === "marker_array" ||
+                                                     modelData.kind === "static_stl" ||
+                                                     (modelData.kind === "occupancy_map_3d" &&
+                                                      (modelData.colorMode === "solid" ||
+                                                       modelData.colorMode === "auto"))
                                             width: parent.propRowWidth
                                             height: parent.propRowHeight
 
@@ -4128,9 +4268,11 @@ Window {
                                             }
                                         }
 
-                                        // ---------- MarkerArray 渲染方式（fill / wireframe）与透明度 Alpha ----------
+                                        // ---------- MarkerArray / OccupancyMap3D / StaticStl 渲染方式（fill / wireframe）、透明度 Alpha 与体素/模型缩放 ----------
                                         Item {
-                                            visible: modelData.kind === "marker_array"
+                                            visible: modelData.kind === "marker_array" ||
+                                                     modelData.kind === "occupancy_map_3d" ||
+                                                     modelData.kind === "static_stl"
                                             width: parent.propRowWidth
                                             height: parent.propRowHeight
 
@@ -4169,7 +4311,9 @@ Window {
                                         }
 
                                         Item {
-                                            visible: modelData.kind === "marker_array"
+                                            visible: modelData.kind === "marker_array" ||
+                                                     modelData.kind === "occupancy_map_3d" ||
+                                                     modelData.kind === "static_stl"
                                             width: parent.propRowWidth
                                             height: parent.propRowHeight
 
@@ -4199,6 +4343,145 @@ Window {
                                                 decimals: 2
                                                 onValueCommitted: function(val) {
                                                     AppViewModel.setRendererAlpha(modelData.id, val)
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "occupancy_map_3d"
+                                            width: parent.propRowWidth
+                                            height: parent.propRowHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Math.max(0, parent.parent.labelColWidth - Theme.spacingXs - 4)
+                                                elide: Text.ElideRight
+                                                text: I18n.tr("displays.prop_voxel_scale")
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+
+                                                AppTooltipArea {
+                                                    tooltipText: TooltipBus.text("layers.occ_voxel_scale_label")
+                                                }
+                                            }
+
+                                            AppSliderInput {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                value: modelData.voxelScale
+                                                minValue: 0.1
+                                                maxValue: 1.0
+                                                step: 0.05
+                                                decimals: 2
+                                                onValueCommitted: function(val) {
+                                                    AppViewModel.setRendererVoxelScale(modelData.id, val)
+                                                }
+                                            }
+                                        }
+
+                                        // ---------- Static STL 模型路径与缩放 ----------
+                                        Item {
+                                            visible: modelData.kind === "static_stl"
+                                            width: parent.propRowWidth
+                                            height: parent.propRowHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Math.max(0, parent.parent.labelColWidth - Theme.spacingXs - 4)
+                                                elide: Text.ElideRight
+                                                text: "Model"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+                                            }
+
+                                            AppDropdown {
+                                                id: stlModelDrop
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                currentValue: modelData.modelPath || "assets/models/world_stairs.stl"
+                                                externalPopup: true
+                                                expanded: mainWindow.isPopupActive("stl_" + modelData.id)
+                                                onToggleRequested: {
+                                                    const rid = modelData.id
+                                                    const cur = modelData.modelPath || "assets/models/world_stairs.stl"
+                                                    mainWindow.openPopup(
+                                                        "stl_" + rid,
+                                                        stlModelDrop,
+                                                        [
+                                                            { id: "assets/models/world_stairs.stl", label: "world_stairs.stl", checked: cur === "assets/models/world_stairs.stl" },
+                                                            { id: "assets/models/staircase.stl", label: "staircase.stl", checked: cur === "assets/models/staircase.stl" },
+                                                            { id: "assets/models/walls.stl", label: "walls.stl", checked: cur === "assets/models/walls.stl" },
+                                                            { id: "assets/models/plane.stl", label: "plane.stl", checked: cur === "assets/models/plane.stl" }
+                                                        ],
+                                                        function(val) { AppViewModel.setRendererModelPath(rid, val) },
+                                                        false,
+                                                        stlModelDrop.width
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "static_stl"
+                                            width: parent.propRowWidth
+                                            height: parent.propRowHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Math.max(0, parent.parent.labelColWidth - Theme.spacingXs - 4)
+                                                elide: Text.ElideRight
+                                                text: "STL Path"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+                                            }
+
+                                            AppTextField {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                fontSize: Theme.fontSizeXs
+                                                text: modelData.modelPath || ""
+                                                onEditingCommitted: function(val) {
+                                                    AppViewModel.setRendererModelPath(modelData.id, val)
+                                                }
+                                            }
+                                        }
+
+                                        Item {
+                                            visible: modelData.kind === "static_stl"
+                                            width: parent.propRowWidth
+                                            height: parent.propRowHeight
+
+                                            Text {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: Math.max(0, parent.parent.labelColWidth - Theme.spacingXs - 4)
+                                                elide: Text.ElideRight
+                                                text: "Scale"
+                                                font.family: Theme.fontFamily
+                                                font.pixelSize: Theme.fontSizeXs
+                                                color: Theme.textSecondary
+                                            }
+
+                                            AppSliderInput {
+                                                anchors.right: parent.right
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                width: parent.width - parent.parent.labelColWidth
+                                                value: modelData.scale || 1.0
+                                                minValue: 0.01
+                                                maxValue: 10.0
+                                                step: 0.05
+                                                decimals: 2
+                                                onValueCommitted: function(val) {
+                                                    AppViewModel.setRendererScale(modelData.id, val)
                                                 }
                                             }
                                         }

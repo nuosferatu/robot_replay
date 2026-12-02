@@ -14,6 +14,8 @@ add_library(robot_replay_core STATIC
     parsers/builtin_parsers.cc
     parsers/nezha_parsers.h
     parsers/nezha_parsers.cc
+    parsers/text_log_stream_parser.h
+    parsers/text_log_stream_parser.cc
     storage/timeline_store.h
     storage/timeline_store.cc
     storage/staging_queue.h

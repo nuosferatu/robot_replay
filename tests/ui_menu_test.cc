@@ -3134,7 +3134,7 @@ int main(int argc, char* argv[]) {
 
     // 验证全平台自建 QML 模态日志目录选择器：
     // 前进/后退、路径输入 + Go 跳转、Name/Type/Modified 升降序排序、Show Files / Show Hidden 切换刷新、
-    // 窗口与列宽调整、Workdir 与 COPY_LOG_HERE 固定快捷按钮以及最终确认选定目录
+    // 窗口与列宽调整、Workdir 与 SHARE_DIR 固定快捷按钮以及最终确认选定目录
     {
         std::error_code ec;
         const std::filesystem::path picker_root =
@@ -3319,7 +3319,7 @@ int main(int argc, char* argv[]) {
         click_picker(shared_btn);
         if (picker_win->property("currentPath").toString() != view_model.sharedLogDirectoryPath() ||
             shared_btn->property("active").toBool()) {
-            std::cerr << "[FAIL] COPY_LOG_HERE shortcut button did not jump cleanly as a plain button\n";
+            std::cerr << "[FAIL] SHARE_DIR shortcut button did not jump cleanly as a plain button\n";
             return 1;
         }
         click_picker(workdir_btn);
@@ -3330,7 +3330,7 @@ int main(int argc, char* argv[]) {
         }
         click_picker(back_btn);
         if (picker_win->property("currentPath").toString() != view_model.sharedLogDirectoryPath()) {
-            std::cerr << "[FAIL] Back button did not return to COPY_LOG_HERE\n";
+            std::cerr << "[FAIL] Back button did not return to SHARE_DIR\n";
             return 1;
         }
         click_picker(back_btn);
@@ -3340,7 +3340,7 @@ int main(int argc, char* argv[]) {
         }
         click_picker(fwd_btn);
         if (picker_win->property("currentPath").toString() != view_model.sharedLogDirectoryPath()) {
-            std::cerr << "[FAIL] Forward button did not advance back to COPY_LOG_HERE\n";
+            std::cerr << "[FAIL] Forward button did not advance back to SHARE_DIR\n";
             return 1;
         }
         click_picker(back_btn);

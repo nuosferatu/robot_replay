@@ -67,6 +67,48 @@ WorkspaceConfigSchema BuildDefaultWorkspaceSchema() {
     sim_group.fields.push_back(std::move(sim_speed));
 
     schema.groups.push_back(std::move(sim_group));
+
+    // 3. 静态 STL 参考模型加载分组（工作区参数配置窗口可直接勾选基础模型或指定自定义 STL 路径）
+    ConfigGroupSpec static_models_group;
+    static_models_group.group_name = "static_models";
+    static_models_group.title = "Static STL Models";
+
+    auto add_stl_checkbox = [&](const std::string& key, const std::string& label,
+                                const std::string& tooltip) {
+        ConfigFieldSpec f;
+        f.key = key;
+        f.label = label;
+        f.tooltip = tooltip;
+        f.widget = ConfigFieldWidget::Checkbox;
+        f.default_value = false;
+        static_models_group.fields.push_back(std::move(f));
+    };
+    add_stl_checkbox("world_stairs", "world_stairs.stl",
+                     "Load assets/models/world_stairs.stl in 3D viewport.");
+    add_stl_checkbox("staircase", "staircase.stl",
+                     "Load assets/models/staircase.stl in 3D viewport.");
+    add_stl_checkbox("walls", "walls.stl",
+                     "Load assets/models/walls.stl in 3D viewport.");
+    add_stl_checkbox("plane", "plane.stl",
+                     "Load assets/models/plane.stl in 3D viewport.");
+
+    ConfigFieldSpec custom_stl;
+    custom_stl.key = "custom_stl_path";
+    custom_stl.label = "Custom STL Path";
+    custom_stl.tooltip = "Optional custom .stl file path to load in 3D viewport.";
+    custom_stl.widget = ConfigFieldWidget::TextInput;
+    custom_stl.default_value = std::string("");
+    static_models_group.fields.push_back(std::move(custom_stl));
+
+    ConfigFieldSpec stl_alpha;
+    stl_alpha.key = "model_alpha";
+    stl_alpha.label = "Model Alpha";
+    stl_alpha.tooltip = "Opacity [0.05, 1.0] for workspace static STL models.";
+    stl_alpha.widget = ConfigFieldWidget::TextInput;
+    stl_alpha.default_value = std::string("0.75");
+    static_models_group.fields.push_back(std::move(stl_alpha));
+
+    schema.groups.push_back(std::move(static_models_group));
     return schema;
 }
 

@@ -2,6 +2,7 @@
 #define ROBOT_REPLAY_RENDER_GL_VIEWPORT_ITEM_H_
 
 #include <functional>
+#include <string>
 #include <vector>
 
 #include <QPointF>
@@ -14,12 +15,26 @@
 
 namespace robot_replay {
 
+// 工作区静态 STL 模型渲染规格（由 Workspace 参数配置窗口勾选或指定路径加载）
+struct StaticModelRenderSpec {
+    std::string model_path;
+    std::string color_name = "cyan";
+    float alpha = 0.75f;
+    std::string render_mode = "fill";
+    float scale = 1.0f;
+    float offset_x = 0.0f;
+    float offset_y = 0.0f;
+    float offset_z = 0.0f;
+    float yaw_deg = 0.0f;
+};
+
 // 供渲染线程只读消费的场景数据快照（在 synchronize 同步点一次性采集）
 struct ViewportSceneData {
     WorldSnapshot snapshot;
     std::vector<RendererConfigPtr> renderers;
     CoordFrame coord_frame = CoordFrame::Map;
     SelectionHighlightSnapshot selection_highlight;
+    std::vector<StaticModelRenderSpec> workspace_static_models;
 };
 
 // 嵌入在 QML 中的独立 OpenGL 3.3 Core 渲染视口。

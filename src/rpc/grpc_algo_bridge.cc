@@ -2,7 +2,9 @@
 
 #include <atomic>
 #include <cstdio>
+#include <memory>
 #include <utility>
+#include <vector>
 
 #if !defined(_WIN32)
 #include <unistd.h>
@@ -47,24 +49,80 @@ bool GrpcAlgoBridge::Start(SimulationContext& ctx,
                            std::string& out_error) {
     Stop();
 
+    alive_flag_ = std::make_shared<std::atomic<bool>>(true);
     stop_drain_timeout_ms_ = options.stop_drain_timeout_ms;
     managed_process_ = (options.mode != ALGO_MODE_ATTACH);
+
+    GrpcAlgoClientOptions client_opts;
+    client_opts.max_send_queue_size = options.max_send_queue_size;
+    client_opts.overflow_policy = options.overflow_policy;
+    client_opts.send_block_timeout_ms = options.send_block_timeout_ms;
+    client_opts.control_rpc_timeout_ms = options.control_rpc_timeout_ms;
+    client_opts.init_session_timeout_ms = options.init_session_timeout_ms;
+    client_opts.stop_session_timeout_ms = options.stop_session_timeout_ms;
+    client_->Configure(client_opts);
 
     if (managed_process_) {
         active_endpoint_ =
             options.endpoint.empty() ? GenerateTempUnixEndpoint() : options.endpoint;
         managed_unix_socket_path_ = ExtractUnixPathIfAny(active_endpoint_);
 
-        std::vector<std::string> args = {"--listen", active_endpoint_};
+        SubprocessOptions proc_opts;
+        proc_opts.executable_path = options.server_binary;
+        proc_opts.working_directory = options.working_directory;
+        proc_opts.env_vars = options.env_vars;
+        proc_opts.capture_output = options.capture_subprocess_output;
+        proc_opts.args = {"--listen", active_endpoint_};
         if (!options.output_prefix.empty()) {
-            args.push_back("--output-prefix");
-            args.push_back(options.output_prefix);
+            proc_opts.args.push_back("--output-prefix");
+            proc_opts.args.push_back(options.output_prefix);
         }
         for (const auto& extra : options.extra_args) {
-            args.push_back(extra);
+            proc_opts.args.push_back(extra);
         }
 
-        if (!subprocess_.Start(options.server_binary, args, out_error)) {
+        const auto alive = alive_flag_;
+        const bool pub_stderr = options.publish_subprocess_stderr_log;
+        const std::string stderr_topic =
+            options.subprocess_stderr_topic.empty() ? "/algo/process_stderr"
+                                                    : options.subprocess_stderr_topic;
+        auto user_on_output = options.on_process_output;
+        proc_opts.on_output =
+            [&ctx, alive, pub_stderr, stderr_topic, user_on_output](
+                bool is_stderr, const std::string& line) {
+                if (!alive->load()) {
+                    return;
+                }
+                if (user_on_output) {
+                    user_on_output(is_stderr, line);
+                }
+                if (is_stderr && pub_stderr) {
+                    auto payload = std::make_shared<robot_replay::TextLogPayload>();
+                    payload->tag = "STDERR";
+                    payload->content = line;
+                    ctx.Publish(robot_replay::DataType::TextLog, stderr_topic, 0, std::move(payload), 0);
+                }
+            };
+
+        auto user_on_exit = options.on_process_exit;
+        proc_opts.on_exit = [&ctx, alive, stderr_topic, user_on_exit](int exit_code, int term_sig) {
+            if (!alive->load()) {
+                return;
+            }
+            auto payload = std::make_shared<robot_replay::TextLogPayload>();
+            payload->tag = "ERROR";
+            payload->content = (term_sig > 0)
+                                   ? ("Algorithm subprocess crashed with signal " +
+                                      std::to_string(term_sig))
+                                   : ("Algorithm subprocess exited unexpectedly (code=" +
+                                      std::to_string(exit_code) + ")");
+            ctx.Publish(robot_replay::DataType::TextLog, stderr_topic, 0, std::move(payload), 0);
+            if (user_on_exit) {
+                user_on_exit(exit_code, term_sig);
+            }
+        };
+
+        if (!subprocess_.Start(proc_opts, out_error)) {
             Stop();
             return false;
         }
@@ -74,6 +132,12 @@ bool GrpcAlgoBridge::Start(SimulationContext& ctx,
     }
 
     if (!client_->Connect(active_endpoint_, options.connect_timeout_ms, out_error)) {
+        if (managed_process_) {
+            const std::string stderr_summary = subprocess_.RecentStderrSummary();
+            if (!stderr_summary.empty()) {
+                out_error += " | stderr: " + stderr_summary;
+            }
+        }
         Stop();
         return false;
     }
@@ -87,13 +151,34 @@ bool GrpcAlgoBridge::Start(SimulationContext& ctx,
     const std::string session_id = "session_" + std::to_string(sid);
     const std::string config_json = ctx.Config().ToJsonString(false);
 
+    std::shared_ptr<robot_replay::ITextLogParser> active_log_parser = options.text_log_parser;
+    if (!active_log_parser && options.enable_default_text_log_parser) {
+        active_log_parser = std::make_shared<robot_replay::PerceptorTextLogParser>(true);
+    }
+    if (active_log_parser) {
+        active_log_parser->Reset();
+    }
+
     auto output_hook = options.output_hook;
     std::vector<CoreSubscriptionSpec> active_subs;
     const bool started = client_->StartSession(
         session_id,
         config_json,
         options.output_prefix,
-        [&ctx, output_hook](robot_replay::DataRecord record) mutable {
+        [&ctx, output_hook, active_log_parser](robot_replay::DataRecord record) mutable {
+            // 对算法完整回传的原始 TextLog，先经专用动态文本解析器解析（拆分行、提标签/时间戳与派生记录）
+            if (record.data_type == robot_replay::DataType::TextLog && active_log_parser) {
+                std::vector<robot_replay::DataRecord> parsed_records;
+                active_log_parser->ParseRecord(record, parsed_records);
+                for (auto& out_rec : parsed_records) {
+                    if (output_hook && !output_hook(out_rec)) {
+                        continue;
+                    }
+                    ctx.Publish(std::move(out_rec));
+                }
+                return;
+            }
+
             if (output_hook && !output_hook(record)) {
                 return;
             }
@@ -101,9 +186,16 @@ bool GrpcAlgoBridge::Start(SimulationContext& ctx,
             ctx.Publish(std::move(record));
         },
         active_subs,
-        out_error
+        out_error,
+        options.log_topic
     );
     if (!started) {
+        if (managed_process_) {
+            const std::string stderr_summary = subprocess_.RecentStderrSummary();
+            if (!stderr_summary.empty()) {
+                out_error += " | stderr: " + stderr_summary;
+            }
+        }
         Stop();
         return false;
     }
@@ -125,6 +217,9 @@ bool GrpcAlgoBridge::Send(const robot_replay::DataRecord& record) {
 }
 
 void GrpcAlgoBridge::Stop() {
+    if (alive_flag_) {
+        alive_flag_->store(false);
+    }
     if (client_) {
         client_->StopSession(stop_drain_timeout_ms_);
     }
@@ -144,6 +239,10 @@ AlgoTransportStats GrpcAlgoBridge::GetStats() const {
         return AlgoTransportStats{};
     }
     return client_->GetStats();
+}
+
+std::string GrpcAlgoBridge::RecentProcessStderr(size_t max_lines) const {
+    return subprocess_.RecentStderrSummary(max_lines);
 }
 
 void GrpcAlgoBridge::RegisterSubscriptions(SimulationContext& ctx,

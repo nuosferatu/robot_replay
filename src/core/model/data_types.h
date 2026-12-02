@@ -29,7 +29,8 @@ enum class DataType {
     Details,
     Images,
     Path,
-    MarkerArray
+    MarkerArray,
+    OccupancyMap3D
 };
 
 inline std::string DataTypeToString(DataType type) {
@@ -58,6 +59,8 @@ inline std::string DataTypeToString(DataType type) {
             return "path";
         case DataType::MarkerArray:
             return "marker_array";
+        case DataType::OccupancyMap3D:
+            return "occupancy_map_3d";
         case DataType::Unknown:
             return "unknown";
     }
@@ -113,6 +116,10 @@ inline bool TryParseDataType(const std::string& text, DataType& out_type) {
         out_type = DataType::MarkerArray;
         return true;
     }
+    if (text == "occupancy_map_3d") {
+        out_type = DataType::OccupancyMap3D;
+        return true;
+    }
     return false;
 }
 
@@ -122,13 +129,14 @@ inline bool IsPoseLikeDataType(DataType type) {
 }
 
 // 显式定义数据类型之间的位姿同步兼容关系：
-// - 3D 点云、多层激光（MultiLaser）、路径与几何图元数组均允许与 Pose2D、Pose3D、GyroOdo 同步；
+// - 3D 点云、多层激光（MultiLaser）、路径、几何图元数组与 3D 占据地图均允许与 Pose2D、Pose3D、GyroOdo 同步；
 // - MultiTofPoints 与 StereoPoints 双目点云仅允许与 3D 位姿（Pose3D）同步。
 inline std::vector<DataType> ListSupportedSyncPoseTypes(DataType source_type) {
     if (source_type == DataType::PointCloud3D ||
         source_type == DataType::MultiLaser ||
         source_type == DataType::Path ||
-        source_type == DataType::MarkerArray) {
+        source_type == DataType::MarkerArray ||
+        source_type == DataType::OccupancyMap3D) {
         return {DataType::Pose2D, DataType::Pose3D, DataType::GyroOdo};
     }
     if (source_type == DataType::MultiTofPoints ||
@@ -154,6 +162,32 @@ struct Point3f {
     float y = 0.0f;
     float z = 0.0f;
     float intensity = 1.0f;
+};
+
+// 通用 RGBA 浮点颜色（各分量范围 [0.0, 1.0]，供 Path / MarkerArray / OccupancyMap3D 逐元素着色）
+struct ColorRGBA {
+    float r = 1.0f;
+    float g = 1.0f;
+    float b = 1.0f;
+    float a = 1.0f;
+
+    uint32_t PackRgba32() const noexcept {
+        auto to_u8 = [](float v) -> uint32_t {
+            if (v <= 0.0f) return 0U;
+            if (v >= 1.0f) return 255U;
+            return static_cast<uint32_t>(std::lround(v * 255.0f));
+        };
+        return (to_u8(r) << 24) | (to_u8(g) << 16) | (to_u8(b) << 8) | to_u8(a);
+    }
+
+    static ColorRGBA UnpackRgba32(uint32_t packed) noexcept {
+        return ColorRGBA{
+            static_cast<float>((packed >> 24) & 0xFFU) / 255.0f,
+            static_cast<float>((packed >> 16) & 0xFFU) / 255.0f,
+            static_cast<float>((packed >> 8) & 0xFFU) / 255.0f,
+            static_cast<float>(packed & 0xFFU) / 255.0f
+        };
+    }
 };
 
 // 所有不可变数据载荷的基类（真实大块数据全局只存一份，通过智能指针共享）
@@ -736,9 +770,12 @@ struct PathPoint {
     double dir_z = 0.0;
 };
 
-// 单条完整路径
+// 单条完整路径（支持可选逐轨迹独立颜色、track_id 与标签）
 struct SinglePath {
     std::vector<PathPoint> points;
+    std::optional<ColorRGBA> color;
+    int32_t track_id = -1;
+    std::string label;
 };
 
 // 多路径载荷（非增量式：每一帧均完整保存当前时刻的一条或多条路径）
@@ -783,19 +820,27 @@ struct MarkerPoint3d {
     double z = 0.0;
 };
 
-// 2D 基础图元（均绘制在 z = 0 平面上）
+// 2D 基础图元（均绘制在 z = 0 平面上；均支持可选逐图元颜色/透明度/命名空间/ID）
 struct MarkerRect2D {
     double x = 0.0;
     double y = 0.0;
     double width = 1.0;
     double height = 1.0;
     double yaw_rad = 0.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerCircle2D {
     double x = 0.0;
     double y = 0.0;
     double radius = 0.5;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerLine2D {
@@ -803,6 +848,10 @@ struct MarkerLine2D {
     double y0 = 0.0;
     double x1 = 1.0;
     double y1 = 0.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerArrow2D {
@@ -810,6 +859,10 @@ struct MarkerArrow2D {
     double y0 = 0.0;
     double x1 = 1.0;
     double y1 = 0.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 // 2D 地面文本（固定写在 z = 0 地面；基准点 (x, y) 为单行首行/多行最后一行左下角）
@@ -819,6 +872,10 @@ struct MarkerText2D {
     double height = 0.4;   // 单行文字高度（米）
     double yaw_rad = 0.0;  // 地面平面内文字基线旋转角（弧度）
     std::string text;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerTriangle2D {
@@ -828,10 +885,18 @@ struct MarkerTriangle2D {
     double y1 = 0.0;
     double x2 = 0.0;
     double y2 = 1.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerPolygon2D {
     std::vector<MarkerPoint2d> vertices;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 // 3D 基础图元
@@ -840,6 +905,10 @@ struct MarkerSphere3D {
     double y = 0.0;
     double z = 0.0;
     double radius = 0.5;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerCube3D {
@@ -852,6 +921,15 @@ struct MarkerCube3D {
     double roll_rad = 0.0;
     double pitch_rad = 0.0;
     double yaw_rad = 0.0;
+    bool use_quaternion = false;
+    double qx = 0.0;
+    double qy = 0.0;
+    double qz = 0.0;
+    double qw = 1.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerCone3D {
@@ -862,6 +940,10 @@ struct MarkerCone3D {
     double y1 = 0.0;
     double z1 = 1.0;       // 锥尖顶点
     double base_radius = 0.5;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerCylinder3D {
@@ -872,6 +954,10 @@ struct MarkerCylinder3D {
     double y1 = 0.0;
     double z1 = 1.0;       // 终点端面圆心
     double radius = 0.5;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerLine3D {
@@ -881,6 +967,10 @@ struct MarkerLine3D {
     double x1 = 1.0;
     double y1 = 0.0;
     double z1 = 0.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerArrow3D {
@@ -890,6 +980,10 @@ struct MarkerArrow3D {
     double x1 = 1.0;
     double y1 = 0.0;
     double z1 = 0.0;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 // 3D 空间文本（始终朝向相机；基准点 (x, y, z) 为单行首行/多行最后一行左下角）
@@ -899,10 +993,18 @@ struct MarkerText3D {
     double z = 0.0;
     double height = 0.4;   // 单行文字高度（米）
     std::string text;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 struct MarkerPolygon3D {
     std::vector<MarkerPoint3d> vertices;
+    std::optional<ColorRGBA> color;
+    std::optional<float> alpha;
+    std::string ns;
+    int32_t id = 0;
 };
 
 using MarkerPrimitive = std::variant<
@@ -994,6 +1096,42 @@ struct MarkerArrayPayload : public DataPayload {
     }
 };
 
+// -------------------- OccupancyMap3D 稀疏 3D 体素占据地图载荷 --------------------
+
+struct Voxel3D {
+    float x = 0.0f;                 // 体素中心 X（米）
+    float y = 0.0f;                 // 体素中心 Y（米）
+    float z = 0.0f;                 // 体素中心 Z（米）
+    float value = 1.0f;             // 占据概率 / 高度 / 代价值
+    uint32_t label = 0;             // 可选语义分类标签
+    std::optional<ColorRGBA> color; // 可选逐体素独立颜色（未指定时回退渲染器配色模式）
+};
+
+struct OccupancyMap3DPayload : public DataPayload {
+    float voxel_size_x = 0.05f;
+    float voxel_size_y = 0.05f;
+    float voxel_size_z = 0.05f;
+    std::vector<Voxel3D> voxels;
+
+    DataType Type() const override {
+        return DataType::OccupancyMap3D;
+    }
+
+    size_t EstimateMemoryBytes() const override {
+        return sizeof(OccupancyMap3DPayload) + voxels.size() * sizeof(Voxel3D);
+    }
+
+    JsonValue SummaryToJson() const override {
+        JsonValue root = JsonValue::MakeObject();
+        root.SetField("type", DataTypeToString(Type()));
+        root.SetField("voxel_count", static_cast<int64_t>(voxels.size()));
+        root.SetField("voxel_size_x", static_cast<double>(voxel_size_x));
+        root.SetField("voxel_size_y", static_cast<double>(voxel_size_y));
+        root.SetField("voxel_size_z", static_cast<double>(voxel_size_z));
+        return root;
+    }
+};
+
 // 统一轻量数据记录（毫秒精度，同时保存数据自身时间戳与到达时间戳）
 struct DataRecord {
     std::string topic;            // 分组 Topic 名称（例如 /input/lidar/front_ground）
@@ -1001,6 +1139,7 @@ struct DataRecord {
     int64_t data_ts_ms = 0;       // 数据自身时间戳（毫秒）
     int64_t arrival_ts_ms = 0;    // 数据到达/就绪播放时间戳（毫秒）
     std::shared_ptr<const DataPayload> payload;
+    std::string frame_id;         // 可选坐标系标识（如 "base_link" / "map"）
 
     JsonValue MetaToJson() const {
         JsonValue root = JsonValue::MakeObject();
@@ -1008,6 +1147,9 @@ struct DataRecord {
         root.SetField("data_type", DataTypeToString(data_type));
         root.SetField("data_ts_ms", data_ts_ms);
         root.SetField("arrival_ts_ms", arrival_ts_ms);
+        if (!frame_id.empty()) {
+            root.SetField("frame_id", frame_id);
+        }
         if (payload) {
             root.SetField("payload", payload->SummaryToJson());
         }

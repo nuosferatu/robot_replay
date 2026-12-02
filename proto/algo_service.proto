@@ -17,6 +17,7 @@ enum DataType {
     DATA_TYPE_IMAGES = 10;
     DATA_TYPE_PATH = 11;
     DATA_TYPE_MARKER_ARRAY = 12;
+    DATA_TYPE_OCCUPANCY_MAP_3D = 13;
 }
 
 // 算法声明的输入订阅规则：
@@ -48,6 +49,7 @@ message InitSessionRequest {
     string session_id = 1;
     string config_json = 2;
     string output_prefix = 3;
+    string log_topic = 4;  // 可选：算法注入 logger 回传 TextLog 使用的默认 Topic（留空则由服务端取 <output_prefix>/log）
 }
 
 message InitSessionResponse {
@@ -83,6 +85,14 @@ message Vec3d {
 message KeyValueEntry {
     string key = 1;
     string value = 2;
+}
+
+// 通用 RGBA 浮点颜色（各分量范围 [0.0, 1.0]）
+message ColorRGBA {
+    float r = 1;
+    float g = 2;
+    float b = 3;
+    float a = 4;
 }
 
 // -------------------- 1. PointCloud3D --------------------
@@ -285,6 +295,9 @@ message PathPoint {
 
 message SinglePath {
     repeated PathPoint points = 1;
+    ColorRGBA color = 2;  // 可选逐轨迹颜色（通过 has_color() 判断是否设置）
+    int32 track_id = 3;   // 可选轨迹 ID（< 0 表示未指定；用于逐轨迹稳定着色与调试标识）
+    string label = 4;     // 可选轨迹标签
 }
 
 message PathPayload {
@@ -370,6 +383,11 @@ message MarkerCube3D {
     double roll_rad = 7;
     double pitch_rad = 8;
     double yaw_rad = 9;
+    bool use_quaternion = 10;
+    double qx = 11;
+    double qy = 12;
+    double qz = 13;
+    double qw = 14;
 }
 
 message MarkerCone3D {
@@ -440,13 +458,35 @@ message MarkerPrimitive {
         MarkerText3D text_3d = 14;
         MarkerPolygon3D polygon_3d = 15;
     }
+
+    // 可选逐图元外观与标识（未设置时渲染器回退到全局 color_name / alpha）
+    ColorRGBA color = 20;      // 通过 has_color() 判断是否指定逐图元颜色
+    bool override_alpha = 21;  // true 时采用下方的 alpha 覆盖渲染器透明度
+    float alpha = 22;
+    string ns = 23;
+    int32 id = 24;
 }
 
 message MarkerArrayPayload {
     repeated MarkerPrimitive markers = 1;
 }
 
-// 统一消息信封（覆盖平台全部 12 种数据类型）
+// -------------------- 13. OccupancyMap3D（稀疏 3D 体素占据地图） --------------------
+
+// 采用紧凑 packed 数组传输数千~数万体素中心坐标与可选属性，避免逐体素 submessage 膨胀
+message OccupancyMap3DPayload {
+    float voxel_size_x = 1;
+    float voxel_size_y = 2;
+    float voxel_size_z = 3;
+    repeated float xs = 4 [packed = true];
+    repeated float ys = 5 [packed = true];
+    repeated float zs = 6 [packed = true];
+    repeated float values = 7 [packed = true];       // 可选：占据概率/高度/代价值（长度 0 表示全部默认 1.0）
+    repeated uint32 rgba_packed = 8 [packed = true]; // 可选：逐体素颜色 0xRRGGBBAA（0 表示未指定，回退渲染器配色）
+    repeated uint32 labels = 9 [packed = true];      // 可选：逐体素语义分类标签
+}
+
+// 统一消息信封（覆盖平台全部 13 种数据类型）
 message DataEnvelope {
     string session_id = 1;
     uint64 seq = 2;
@@ -454,6 +494,7 @@ message DataEnvelope {
     DataType data_type = 4;
     int64 data_ts_ms = 5;
     int64 arrival_ts_ms = 6;
+    string frame_id = 7;  // 可选坐标系标识（如 "base_link" / "map"）
 
     oneof payload {
         PointCloud3DPayload point_cloud_3d = 10;
@@ -468,6 +509,7 @@ message DataEnvelope {
         DetailsPayload details = 19;
         ImagesPayload images = 20;
         MarkerArrayPayload marker_array = 21;
+        OccupancyMap3DPayload occupancy_map_3d = 22;
     }
 }
 

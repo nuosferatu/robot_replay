@@ -611,7 +611,7 @@ void TestRealNezhaMergedLogDirectory() {
 
     const std::filesystem::path log_dir =
         std::filesystem::path(ROBOT_REPLAY_SOURCE_DIR) /
-        "COPY_LOG_HERE/000218.20261123113518944_SIMU0123456789_2026112323PRI_Nezha_M_merged";
+        "SHARE_DIR/000218.20261123113518944_SIMU0123456789_2026112323PRI_Nezha_M_merged";
     if (!std::filesystem::exists(log_dir)) {
         std::cout << "[SKIP] Real log directory not found: " << log_dir << "\n";
         return;

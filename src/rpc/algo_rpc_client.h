@@ -19,6 +19,24 @@
 
 namespace robot_replay::rpc {
 
+// 发送队列满时的背压策略：
+// - DropOldest：丢弃最旧未发送帧，绝不阻塞 UI / 播放主线程（适合实时预览）；
+// - Block：阻塞等待队列腾出空间，保证强时序/卡尔曼跟踪类算法在高倍速与 MAX 模式下零丢帧。
+enum class SendOverflowPolicy {
+    DropOldest = 0,
+    Block = 1
+};
+
+// gRPC 客户端可配置传输与控制面超时参数
+struct GrpcAlgoClientOptions {
+    size_t max_send_queue_size = 4096;
+    SendOverflowPolicy overflow_policy = SendOverflowPolicy::DropOldest;
+    int64_t send_block_timeout_ms = 0;       // Block 模式下单次等待上限（0 表示一直等到有空位或会话结束）
+    int64_t control_rpc_timeout_ms = 5000;   // GetCapabilities 等控制面 RPC 超时
+    int64_t init_session_timeout_ms = 30000; // InitSession 超时（兼容大体积模型冷启动加载）
+    int64_t stop_session_timeout_ms = 5000;  // StopSession RPC 超时（兼容多线程 SDK 回收）
+};
+
 // 算法声明的订阅条目（已映射至核心 DataType）
 struct CoreSubscriptionSpec {
     robot_replay::DataType data_type = robot_replay::DataType::Unknown;
@@ -33,13 +51,14 @@ struct RemoteAlgoCapabilities {
     std::vector<CoreSubscriptionSpec> subscriptions;
 };
 
-// 传输层运行观测统计（便于日志与调试探针排查收发帧数、丢帧与错误）
+// 传输层运行观测统计（便于日志与调试探针排查收发帧数、丢帧、背压阻塞与错误）
 struct AlgoTransportStats {
     bool connected = false;
     bool session_active = false;
     uint64_t sent_count = 0;
     uint64_t received_count = 0;
     uint64_t dropped_count = 0;
+    uint64_t blocked_send_count = 0;
     uint64_t skipped_unsupported_count = 0;
     std::string endpoint;
     std::string last_error;
@@ -64,13 +83,14 @@ public:
                               const std::string& output_prefix,
                               ReceiveCallback on_receive,
                               std::vector<CoreSubscriptionSpec>& out_active_subs,
-                              std::string& out_error) = 0;
+                              std::string& out_error,
+                              const std::string& log_topic = "") = 0;
 
-    // 非阻塞入队发送（绝不阻塞 PlaybackController::Tick）
+    // 入队发送（依据 SendOverflowPolicy 支持 DropOldest 非阻塞或 Block 零丢帧背压）
     virtual bool Send(const robot_replay::DataRecord& record) = 0;
 
-    // 优雅结束会话：排空发送队列、等待接收尾部回包并关闭流
-    virtual void StopSession(int64_t drain_timeout_ms = 2000) = 0;
+    // 优雅结束会话：排空发送队列、等待服务端 Flush 尾部回包并关闭流，再触发 StopSession RPC
+    virtual void StopSession(int64_t drain_timeout_ms = 5000) = 0;
 
     virtual AlgoTransportStats GetStats() const = 0;
 };
@@ -78,11 +98,15 @@ public:
 // 基于 gRPC 双向流（StreamData）的传输实现
 class GrpcAlgoClient : public IAlgoTransport {
 public:
-    explicit GrpcAlgoClient(size_t max_send_queue_size = 4096);
+    explicit GrpcAlgoClient(GrpcAlgoClientOptions options = GrpcAlgoClientOptions{});
+    explicit GrpcAlgoClient(size_t max_send_queue_size);
     ~GrpcAlgoClient() override;
 
     GrpcAlgoClient(const GrpcAlgoClient&) = delete;
     GrpcAlgoClient& operator=(const GrpcAlgoClient&) = delete;
+
+    void Configure(const GrpcAlgoClientOptions& options);
+    GrpcAlgoClientOptions Options() const;
 
     bool Connect(const std::string& endpoint,
                  int64_t wait_ready_timeout_ms,
@@ -95,11 +119,12 @@ public:
                       const std::string& output_prefix,
                       ReceiveCallback on_receive,
                       std::vector<CoreSubscriptionSpec>& out_active_subs,
-                      std::string& out_error) override;
+                      std::string& out_error,
+                      const std::string& log_topic = "") override;
 
     bool Send(const robot_replay::DataRecord& record) override;
 
-    void StopSession(int64_t drain_timeout_ms = 2000) override;
+    void StopSession(int64_t drain_timeout_ms = 5000) override;
 
     AlgoTransportStats GetStats() const override;
 
@@ -108,7 +133,8 @@ private:
     void ReaderLoop();
     void SetLastError(const std::string& error);
 
-    size_t max_send_queue_size_ = 4096;
+    mutable std::mutex options_mutex_;
+    GrpcAlgoClientOptions options_;
 
     std::shared_ptr<grpc::Channel> channel_;
     std::unique_ptr<AlgoService::Stub> stub_;
@@ -127,6 +153,7 @@ private:
 
     std::mutex send_mutex_;
     std::condition_variable send_cv_;
+    std::condition_variable send_space_cv_;
     std::deque<DataEnvelope> send_queue_;
     bool send_closing_ = false;
     bool send_aborted_ = false;
@@ -139,6 +166,7 @@ private:
     std::atomic<uint64_t> sent_count_{0};
     std::atomic<uint64_t> received_count_{0};
     std::atomic<uint64_t> dropped_count_{0};
+    std::atomic<uint64_t> blocked_send_count_{0};
     std::atomic<uint64_t> skipped_unsupported_count_{0};
 };
 

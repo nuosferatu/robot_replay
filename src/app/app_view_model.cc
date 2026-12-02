@@ -189,6 +189,9 @@ std::string ExtractRendererTopic(const RendererConfig& r) {
     if (const auto* ma = dynamic_cast<const MarkerArrayRendererConfig*>(&r)) {
         return ma->topic;
     }
+    if (const auto* occ = dynamic_cast<const OccupancyMap3DRendererConfig*>(&r)) {
+        return occ->topic;
+    }
     if (const auto* log = dynamic_cast<const LogViewRendererConfig*>(&r)) {
         return log->topic;
     }
@@ -546,17 +549,18 @@ bool AppViewModel::TracksWindowOpen() const {
 
 std::vector<TrackRowDescriptor> AppViewModel::BuildTrackRows() const {
     static constexpr RendererKind RENDERER_GROUP_ORDER[] = {
-        RendererKind::PointCloud,  RendererKind::MultiTofPoints, RendererKind::MultiLaser,
-        RendererKind::Pose2D,      RendererKind::Pose3D,         RendererKind::Path,
-        RendererKind::MarkerArray, RendererKind::LogView,        RendererKind::Details,
-        RendererKind::Images,
+        RendererKind::PointCloud,    RendererKind::MultiTofPoints, RendererKind::MultiLaser,
+        RendererKind::Pose2D,        RendererKind::Pose3D,         RendererKind::Path,
+        RendererKind::MarkerArray,   RendererKind::OccupancyMap3D, RendererKind::LogView,
+        RendererKind::Details,       RendererKind::Images,
     };
 
     static constexpr DataType DATA_TYPE_GROUP_ORDER[] = {
-        DataType::PointCloud3D, DataType::MultiTofPoints, DataType::StereoPoints,
-        DataType::MultiLaser,   DataType::Pose2D,         DataType::Pose3D,
-        DataType::GyroOdo,      DataType::Path,           DataType::MarkerArray,
-        DataType::TextLog,      DataType::Details,        DataType::Images,
+        DataType::PointCloud3D,   DataType::MultiTofPoints, DataType::StereoPoints,
+        DataType::MultiLaser,     DataType::Pose2D,         DataType::Pose3D,
+        DataType::GyroOdo,        DataType::Path,           DataType::MarkerArray,
+        DataType::OccupancyMap3D, DataType::TextLog,        DataType::Details,
+        DataType::Images,
     };
 
     auto data_type_display_label = [](DataType dt) -> std::string {
@@ -579,6 +583,8 @@ std::vector<TrackRowDescriptor> AppViewModel::BuildTrackRows() const {
                 return "Path";
             case DataType::MarkerArray:
                 return "MarkerArray";
+            case DataType::OccupancyMap3D:
+                return "OccupancyMap3D";
             case DataType::TextLog:
                 return "TextLog";
             case DataType::Details:
@@ -1231,6 +1237,28 @@ QVariantMap AppViewModel::queryTrackItemDetail(const QString& data_type_str, con
                     }
                     break;
                 }
+                case DataType::OccupancyMap3D: {
+                    const auto* p = static_cast<const OccupancyMap3DPayload*>(rec.payload.get());
+                    fields.append(
+                        make_field(QStringLiteral("voxel_count"),
+                                   QString::number(static_cast<qulonglong>(p->voxels.size()))));
+                    fields.append(make_field(
+                        QStringLiteral("voxel_size"),
+                        QStringLiteral("%1 x %2 x %3 m")
+                            .arg(fmt_num(p->voxel_size_x, 3),
+                                 fmt_num(p->voxel_size_y, 3),
+                                 fmt_num(p->voxel_size_z, 3))));
+                    const size_t sample_n = std::min<size_t>(6, p->voxels.size());
+                    for (size_t i = 0; i < sample_n; ++i) {
+                        const auto& v = p->voxels[i];
+                        sample_lines.append(
+                            QStringLiteral("[%1] (%2, %3, %4) val=%5")
+                                .arg(i)
+                                .arg(fmt_num(v.x, 3), fmt_num(v.y, 3), fmt_num(v.z, 3),
+                                     fmt_num(v.value, 2)));
+                    }
+                    break;
+                }
                 case DataType::Unknown:
                     break;
             }
@@ -1603,6 +1631,8 @@ QString DataTypeDisplayBadge(DataType dt) {
             return QStringLiteral("Path");
         case DataType::MarkerArray:
             return QStringLiteral("MarkerArray");
+        case DataType::OccupancyMap3D:
+            return QStringLiteral("OccupancyMap3D");
         default:
             return QString::fromStdString(DataTypeToString(dt));
     }
@@ -2062,6 +2092,7 @@ QVariantList AppViewModel::RenderersModel() const {
                         path_cfg->sync_pose_topic.empty()
                             ? QStringLiteral("None")
                             : QString::fromStdString(path_cfg->sync_pose_topic));
+            item.insert(QStringLiteral("colorMode"), QString::fromStdString(path_cfg->color_mode));
             item.insert(QStringLiteral("colorName"), QString::fromStdString(path_cfg->color_name));
             item.insert(QStringLiteral("lineWidth"), static_cast<double>(path_cfg->line_width));
             item.insert(QStringLiteral("showOrientation"), path_cfg->show_orientation);
@@ -2116,6 +2147,8 @@ QVariantList AppViewModel::RenderersModel() const {
                         marker_cfg->sync_pose_topic.empty()
                             ? QStringLiteral("None")
                             : QString::fromStdString(marker_cfg->sync_pose_topic));
+            item.insert(QStringLiteral("colorMode"),
+                        QString::fromStdString(marker_cfg->color_mode));
             item.insert(QStringLiteral("colorName"),
                         QString::fromStdString(marker_cfg->color_name));
             item.insert(QStringLiteral("alpha"), static_cast<double>(marker_cfg->alpha));
@@ -2152,6 +2185,68 @@ QVariantList AppViewModel::RenderersModel() const {
                         sync_pose_badge_from_str(marker_cfg->sync_pose_type));
             unified_sync_pose_options = build_unified_sync_pose_options(
                 DataType::MarkerArray, marker_cfg->sync_pose_type, marker_cfg->sync_pose_topic);
+        } else if (const auto* occ_cfg =
+                       dynamic_cast<const OccupancyMap3DRendererConfig*>(r.get())) {
+            item.insert(QStringLiteral("topic"), occ_cfg->topic.empty()
+                                                     ? QStringLiteral("None")
+                                                     : QString::fromStdString(occ_cfg->topic));
+            item.insert(QStringLiteral("decayMs"), static_cast<qlonglong>(occ_cfg->decay_ms));
+            item.insert(QStringLiteral("syncPoseType"),
+                        occ_cfg->sync_pose_type.empty()
+                            ? QStringLiteral("None")
+                            : QString::fromStdString(occ_cfg->sync_pose_type));
+            item.insert(QStringLiteral("syncPoseTopic"),
+                        occ_cfg->sync_pose_topic.empty()
+                            ? QStringLiteral("None")
+                            : QString::fromStdString(occ_cfg->sync_pose_topic));
+            item.insert(QStringLiteral("colorMode"), QString::fromStdString(occ_cfg->color_mode));
+            item.insert(QStringLiteral("colorName"), QString::fromStdString(occ_cfg->color_name));
+            item.insert(QStringLiteral("colormap"), QString::fromStdString(occ_cfg->colormap));
+            item.insert(QStringLiteral("minValue"), static_cast<double>(occ_cfg->min_value));
+            item.insert(QStringLiteral("maxValue"), static_cast<double>(occ_cfg->max_value));
+            item.insert(QStringLiteral("alpha"), static_cast<double>(occ_cfg->alpha));
+            item.insert(QStringLiteral("renderMode"), QString::fromStdString(occ_cfg->render_mode));
+            item.insert(QStringLiteral("voxelScale"), static_cast<double>(occ_cfg->voxel_scale));
+
+            avail_topics.append(QStringLiteral("None"));
+            for (const auto& t : store.ListTopicsByType(DataType::OccupancyMap3D)) {
+                avail_topics.append(QString::fromStdString(t));
+            }
+            if (!occ_cfg->topic.empty()) {
+                avail_topics = MergeUnique(avail_topics, QString::fromStdString(occ_cfg->topic));
+            }
+
+            supported_pose_types.append(QStringLiteral("None"));
+            for (DataType dt : ListSupportedSyncPoseTypes(DataType::OccupancyMap3D)) {
+                supported_pose_types.append(QString::fromStdString(DataTypeToString(dt)));
+            }
+
+            sync_topics.append(QStringLiteral("None"));
+            DataType selected_pose_type = DataType::Unknown;
+            if (!occ_cfg->sync_pose_type.empty() &&
+                TryParseDataType(occ_cfg->sync_pose_type, selected_pose_type)) {
+                for (const auto& t : store.ListTopicsByType(selected_pose_type)) {
+                    sync_topics.append(QString::fromStdString(t));
+                }
+            }
+            if (!occ_cfg->sync_pose_topic.empty()) {
+                sync_topics =
+                    MergeUnique(sync_topics, QString::fromStdString(occ_cfg->sync_pose_topic));
+            }
+            item.insert(QStringLiteral("syncPoseBadge"),
+                        sync_pose_badge_from_str(occ_cfg->sync_pose_type));
+            unified_sync_pose_options = build_unified_sync_pose_options(
+                DataType::OccupancyMap3D, occ_cfg->sync_pose_type, occ_cfg->sync_pose_topic);
+        } else if (const auto* stl_cfg = dynamic_cast<const StaticStlRendererConfig*>(r.get())) {
+            item.insert(QStringLiteral("modelPath"), QString::fromStdString(stl_cfg->model_path));
+            item.insert(QStringLiteral("colorName"), QString::fromStdString(stl_cfg->color_name));
+            item.insert(QStringLiteral("alpha"), static_cast<double>(stl_cfg->alpha));
+            item.insert(QStringLiteral("renderMode"), QString::fromStdString(stl_cfg->render_mode));
+            item.insert(QStringLiteral("scale"), static_cast<double>(stl_cfg->scale));
+            item.insert(QStringLiteral("offsetX"), static_cast<double>(stl_cfg->offset_x));
+            item.insert(QStringLiteral("offsetY"), static_cast<double>(stl_cfg->offset_y));
+            item.insert(QStringLiteral("offsetZ"), static_cast<double>(stl_cfg->offset_z));
+            item.insert(QStringLiteral("yawDeg"), static_cast<double>(stl_cfg->yaw_deg));
         } else if (const auto* log_cfg = dynamic_cast<const LogViewRendererConfig*>(r.get())) {
             item.insert(QStringLiteral("topic"), log_cfg->topic.empty()
                                                      ? QStringLiteral("None")
@@ -3400,10 +3495,38 @@ void AppViewModel::setRendererAlpha(const QString& id, double alpha) {
     controller_.ExecuteCommand("renderer.update", args);
 }
 
+void AppViewModel::setRendererModelPath(const QString& id, const QString& model_path) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("model_path", model_path.toStdString());
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererScale(const QString& id, double scale) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("scale", scale);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererYawDeg(const QString& id, double yaw_deg) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("yaw_deg", yaw_deg);
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
 void AppViewModel::setRendererRenderMode(const QString& id, const QString& render_mode) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("id", id.toStdString());
     args.SetField("render_mode", render_mode.toStdString());
+    controller_.ExecuteCommand("renderer.update", args);
+}
+
+void AppViewModel::setRendererVoxelScale(const QString& id, double voxel_scale) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("id", id.toStdString());
+    args.SetField("voxel_scale", voxel_scale);
     controller_.ExecuteCommand("renderer.update", args);
 }
 
@@ -3640,13 +3763,13 @@ QString AppViewModel::sharedLogDirectoryPath() const {
         }
     }
 
-    auto find_copy_log_here = [](const QString& start_dir) -> QString {
+    auto find_share_dir = [](const QString& start_dir) -> QString {
         if (start_dir.isEmpty()) {
             return QString();
         }
         QDir cursor(start_dir);
         for (int depth = 0; depth < 6; ++depth) {
-            const QString candidate = cursor.filePath(QStringLiteral("COPY_LOG_HERE"));
+            const QString candidate = cursor.filePath(QStringLiteral("SHARE_DIR"));
             const QFileInfo info(candidate);
             if (info.exists() && info.isDir()) {
                 return QDir::cleanPath(info.absoluteFilePath());
@@ -3658,12 +3781,12 @@ QString AppViewModel::sharedLogDirectoryPath() const {
         return QString();
     };
 
-    const QString from_cwd = find_copy_log_here(QDir::currentPath());
+    const QString from_cwd = find_share_dir(QDir::currentPath());
     if (!from_cwd.isEmpty()) {
         return from_cwd;
     }
 
-    const QString from_app = find_copy_log_here(QCoreApplication::applicationDirPath());
+    const QString from_app = find_share_dir(QCoreApplication::applicationDirPath());
     if (!from_app.isEmpty()) {
         return from_app;
     }
@@ -3671,7 +3794,7 @@ QString AppViewModel::sharedLogDirectoryPath() const {
     if (!env_path.isEmpty()) {
         return QDir::cleanPath(env_path);
     }
-    return QDir::cleanPath(QDir::currentPath() + QStringLiteral("/COPY_LOG_HERE"));
+    return QDir::cleanPath(QDir::currentPath() + QStringLiteral("/SHARE_DIR"));
 }
 
 QVariantMap AppViewModel::browseDirectory(const QString& path, bool show_files, bool show_hidden,
