@@ -65,6 +65,7 @@ QtObject {
         "pref.layout_density": "Layout Density",
         "pref.layout_compact": "Compact",
         "pref.layout_comfortable": "Comfortable",
+        "pref.ui_scale": "UI Scale",
         "pref.app_icon": "App Icon",
         "pref.icon_rounded": "Rounded",
         "pref.icon_borderless": "Borderless",
@@ -190,8 +191,6 @@ QtObject {
         "selection.visible": "Visible",
         "selection.selected_count": "SELECTED ({0})",
         "selection.selected_partial": "SELECTED ({0} / {1})",
-        "selection.empty_active": "Drag a dashed rectangle in the 3D viewport to inspect objects or elements. Click anywhere in the viewport to clear.",
-        "selection.empty_inactive": "Switch to Select mode in the bottom-right of the 3D viewport to box-select objects or elements.",
 
         // 详情面板
         "details.default_hint": "Hover over details controls or cards for information.",
@@ -296,6 +295,7 @@ QtObject {
         "pref.layout_density": "布局密度",
         "pref.layout_compact": "紧凑",
         "pref.layout_comfortable": "舒适",
+        "pref.ui_scale": "界面缩放",
         "pref.app_icon": "应用图标",
         "pref.icon_rounded": "圆角底板",
         "pref.icon_borderless": "无边框",
@@ -421,8 +421,6 @@ QtObject {
         "selection.visible": "仅可见",
         "selection.selected_count": "已选中 ({0})",
         "selection.selected_partial": "已选中 ({0} / {1})",
-        "selection.empty_active": "在 3D 视口中拖拽虚线框以检视对象或元素；点击视口任意空白处可清空选区。",
-        "selection.empty_inactive": "在 3D 视口右下角切换到“选择”模式以框选对象或元素。",
 
         // 详情面板
         "details.default_hint": "悬停在详情控件或卡片上以查看说明。",

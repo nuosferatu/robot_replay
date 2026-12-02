@@ -5,7 +5,7 @@ set -euo pipefail
 readonly PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly DOCKERFILE="${PROJECT_ROOT}/docker/Dockerfile"
 
-IMAGE_VERSION="${ROBOT_REPLAY_DOCKER_VERSION:-v1}"
+IMAGE_VERSION="${ROBOT_REPLAY_DOCKER_VERSION:-v3}"
 IMAGE_NAME="${ROBOT_REPLAY_DOCKER_IMAGE:-}"
 ARCHIVE_PATH="${ROBOT_REPLAY_DOCKER_ARCHIVE:-}"
 CONTAINER_NAME="${ROBOT_REPLAY_DOCKER_CONTAINER:-robot-replay-dev}"
@@ -30,7 +30,7 @@ Usage: ./docker/build.sh [options]
 （例如 docker/docker-v1.tar.gz），随后可通过 ./docker/run.sh 启动交互式容器管理界面。
 
 Options:
-  --version <vN>          镜像版本号（默认: v1，自动推导镜像标签与 docker-vN.tar.gz）
+  --version <vN>          镜像版本号（默认: v3，自动推导镜像标签与 docker-vN.tar.gz）
   --image <name>          覆盖镜像标签（默认: robot-replay:ubuntu22.04-<version>）
   --output <path>         覆盖导出的镜像归档路径（默认: docker/docker-<version>.tar.gz）
   --no-export             仅构建镜像，不导出归档文件

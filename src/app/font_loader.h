@@ -20,8 +20,8 @@ struct LoadedFontFamilies {
 // 从应用资源目录加载随软件绑定的全部开源非等宽 UI 字体与等宽字体
 LoadedFontFamilies LoadBundledFonts();
 
-// 同步更新 Qt 应用级默认字体（用于运行期热切换非等宽 UI 字体）
-void ApplyDefaultApplicationFont(const QString& family);
+// 同步更新 Qt 应用级默认字体（用于运行期热切换非等宽 UI 字体与字号）
+void ApplyDefaultApplicationFont(const QString& family, int pixel_size = 12);
 
 }  // namespace robot_replay
 

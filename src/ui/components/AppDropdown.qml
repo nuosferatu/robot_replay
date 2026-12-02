@@ -19,6 +19,8 @@ Item {
     property bool boldText: false
     property bool monospace: false
     property bool enabledState: true
+    property bool openUpward: false
+    property int maxPopupHeight: 0
     // 若置于窄高度顶栏中，设为 true 并由顶层覆盖层托管弹出面板，避免越界被拦截
     property bool externalPopup: false
     property string tooltipText: ""
@@ -158,7 +160,7 @@ Item {
             elide: Text.ElideRight
             text: root.displayText()
             font.family: root.monospace ? Theme.monoFontFamily : Theme.fontFamily
-            font.pixelSize: Theme.fontSizeSm
+            font.pixelSize: root.monospace ? Theme.monoFontSizeSm : Theme.fontSizeSm
             font.weight: root.boldText ? Font.Bold : Font.Normal
             color: root.enabledState ? Theme.textPrimary : Theme.textMuted
         }
@@ -248,21 +250,25 @@ Item {
         TooltipBus.clearStatusHintFor(root)
     }
 
-    // 非托管模式下直接在触发框正下方左对齐渲染弹出列表
+    // 非托管模式下直接在触发框正下方（或上方）左对齐渲染弹出列表
     Rectangle {
         id: popupMenu
         visible: root.enabledState && !root.externalPopup && root.expanded
-        anchors.top: triggerBox.bottom
-        anchors.topMargin: 1
+        anchors.top: root.openUpward ? undefined : triggerBox.bottom
+        anchors.topMargin: root.openUpward ? 0 : 1
+        anchors.bottom: root.openUpward ? triggerBox.top : undefined
+        anchors.bottomMargin: root.openUpward ? 1 : 0
         anchors.left: triggerBox.left
         width: triggerBox.width
-        height: optionColumn.implicitHeight + 4
+        height: (root.maxPopupHeight > 0)
+                    ? Math.min(optionColumn.implicitHeight + 4, root.maxPopupHeight)
+                    : (optionColumn.implicitHeight + 4)
         radius: Theme.radiusSm
         color: Theme.bgElevated
         border.width: 1
         border.color: Theme.borderStrong
 
-        // 拦截下拉列表区域内的鼠标滚轮，防止穿透到下方视口或列表
+        // 当选项较少未触发滚动时，拦截下拉列表区域内的鼠标滚轮，防止穿透到下方视口或列表
         MouseArea {
             anchors.fill: parent
             acceptedButtons: Qt.NoButton
@@ -271,13 +277,20 @@ Item {
             }
         }
 
-        Column {
-            id: optionColumn
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
+        Flickable {
+            id: optionScrollView
+            anchors.fill: parent
             anchors.margins: 2
-            spacing: 0
+            clip: true
+            contentWidth: width
+            contentHeight: optionColumn.implicitHeight
+            interactive: contentHeight > height
+            boundsBehavior: Flickable.StopAtBounds
+
+            Column {
+                id: optionColumn
+                width: optionScrollView.width
+                spacing: 0
 
             Repeater {
                 model: root.options
@@ -314,8 +327,8 @@ Item {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData
-                            font.family: Theme.fontFamily
-                            font.pixelSize: Theme.fontSizeSm
+                            font.family: root.monospace ? Theme.monoFontFamily : Theme.fontFamily
+                            font.pixelSize: root.monospace ? Theme.monoFontSizeSm : Theme.fontSizeSm
                             font.weight: isChecked ? Font.DemiBold : Font.Normal
                             color: Theme.textPrimary
                         }
@@ -341,6 +354,7 @@ Item {
                         }
                     }
                 }
+            }
             }
         }
     }

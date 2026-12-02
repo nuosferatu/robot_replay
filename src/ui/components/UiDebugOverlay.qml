@@ -254,7 +254,7 @@ Item {
                     anchors.centerIn: parent
                     text: modelData.label + " " + modelData.w + "×" + modelData.h
                     font.family: Theme.monoFontFamily
-                    font.pixelSize: 9
+                    font.pixelSize: Theme.monoFontSizeMicro
                     font.weight: Font.DemiBold
                     color: "#111317"
                 }

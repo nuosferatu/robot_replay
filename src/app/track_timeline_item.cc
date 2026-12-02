@@ -1084,6 +1084,16 @@ void TrackRulerItem::SetMonoFontFamily(const QString& family) {
     update();
 }
 
+void TrackRulerItem::SetMonoFontPixelSize(int px) {
+    const int clamped = std::max(6, px);
+    if (mono_font_pixel_size_ == clamped) {
+        return;
+    }
+    mono_font_pixel_size_ = clamped;
+    emit layoutChanged();
+    update();
+}
+
 double TrackRulerItem::CellStepMs() const {
     if (!view_model_) {
         return 0.0;
@@ -1152,7 +1162,7 @@ void TrackRulerItem::paint(QPainter* painter) {
     QFont font;
     font.setFamily(mono_font_family_.isEmpty() ? QStringLiteral("Maple Mono CN")
                                                : mono_font_family_);
-    font.setPixelSize(10);
+    font.setPixelSize(std::max(6, mono_font_pixel_size_));
     painter->setFont(font);
     const QFontMetricsF fm(font);
 

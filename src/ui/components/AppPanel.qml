@@ -105,7 +105,8 @@ Rectangle {
                 anchors.leftMargin: Theme.spacingXs
                 anchors.verticalCenter: parent.verticalCenter
                 iconSource: ":/ui_icons/outside.png"
-                iconSize: 12
+                iconSize: Theme.iconSizeXs
+                borderless: true
                 tooltipText: TooltipBus.text("panel.float")
                 onClicked: root.floatToWindow()
             }
@@ -136,7 +137,8 @@ Rectangle {
                 anchors.rightMargin: Theme.spacingXs
                 anchors.verticalCenter: parent.verticalCenter
                 iconSource: ":/ui_icons/close.png"
-                iconSize: 11
+                iconSize: Theme.dp(11)
+                borderless: true
                 tooltipText: I18n.tr("common.close")
                 onClicked: root.closeRequested()
             }
@@ -277,7 +279,8 @@ Rectangle {
                     anchors.leftMargin: Theme.spacingXs
                     anchors.verticalCenter: parent.verticalCenter
                     iconSource: ":/ui_icons/inside.png"
-                    iconSize: 12
+                    iconSize: Theme.iconSizeXs
+                    borderless: true
                     tooltipText: TooltipBus.text("panel.dock")
                     onClicked: root.dockToSidebar()
                 }

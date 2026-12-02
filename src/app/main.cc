@@ -105,6 +105,14 @@ int main(int argc, char* argv[]) {
 
     ConfigureOpenGlGraphicsApi();
 
+#if defined(Q_OS_LINUX) && defined(ROBOT_REPLAY_HAS_GTK3)
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") &&
+        !qEnvironmentVariableIsEmpty("DISPLAY") &&
+        qEnvironmentVariable("XDG_SESSION_TYPE").compare(QStringLiteral("wayland"), Qt::CaseInsensitive) == 0) {
+        qputenv("QT_QPA_PLATFORM", "xcb");
+    }
+#endif
+
     QGuiApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("Robot Replay"));
     app.setApplicationDisplayName(QStringLiteral("Robot Replay"));
@@ -181,9 +189,12 @@ int main(int argc, char* argv[]) {
         return -1;
     }
 
-    // 应用退出前停止后台加载线程与模拟会话，并清理原生菜单栏
+    robot_replay::AttachNativeMainWindow(qobject_cast<QWindow*>(engine.rootObjects().first()));
+
+    // 应用退出前停止后台加载线程与模拟会话，并清理原生宿主窗口与菜单栏
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &app, [&controller]() {
         controller.Playback().Stop();
+        robot_replay::DetachNativeMainWindow();
         robot_replay::ClearNativeMenuBar();
     });
 

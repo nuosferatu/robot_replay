@@ -81,7 +81,7 @@ Item {
     TextMetrics {
         id: logCharMetrics
         font.family: Theme.monoFontFamily
-        font.pixelSize: 10
+        font.pixelSize: Theme.monoFontSizeTiny
         text: " "
     }
 
@@ -629,7 +629,7 @@ Item {
                         elide: Text.ElideRight
                         text: logRowRect.tag
                         font.family: Theme.monoFontFamily
-                        font.pixelSize: 9
+                        font.pixelSize: Theme.monoFontSizeMicro
                         font.weight: Font.DemiBold
                         color: logRowRect.effectiveAccentColor
                     }
@@ -649,7 +649,7 @@ Item {
                     maximumLineCount: 10
                     elide: Text.ElideRight
                     font.family: Theme.monoFontFamily
-                    font.pixelSize: 10
+                    font.pixelSize: Theme.monoFontSizeTiny
                     color: logRowRect.useRainbowColors
                                ? logRowRect.effectiveAccentColor
                                : logRowRect.neutralTextColor

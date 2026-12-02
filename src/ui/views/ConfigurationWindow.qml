@@ -32,9 +32,10 @@ Window {
     readonly property int contentPadding: Theme.spacingMd
     readonly property int rowWidth: Theme.configRowWidth
     readonly property int controlColWidth: Theme.configControlWidth
+    property real customLabelRatio: -1
     readonly property int statusBarHeight: Theme.settingsStatusBarHeight
     readonly property int targetWidth: rowWidth + contentPadding * 2
-    readonly property int maxWindowHeight: 600
+    readonly property int maxWindowHeight: Theme.dp(600)
     readonly property int targetHeight: Math.min(
         maxWindowHeight,
         Math.max(180, contentColumn.implicitHeight + contentPadding * 2 + statusBarHeight)
@@ -47,7 +48,7 @@ Window {
     property real popupY: 0
     property real popupAnchorTopY: 0
     property bool popupOpenUpward: false
-    property int popupWidth: 188
+    property int popupWidth: Theme.configControlWidth
     property var popupItems: []
     property var popupSelectCallback: null
 
@@ -147,6 +148,16 @@ Window {
                     required property var modelData
                     readonly property string groupName: String(groupBlock.modelData.groupName || "")
                     readonly property bool groupExpanded: configWindow.isGroupExpanded(groupName)
+                    readonly property bool hasAdjustableControl: {
+                        const list = groupBlock.modelData.items || []
+                        for (let i = 0; i < list.length; ++i) {
+                            const entry = list[i]
+                            if (entry && entry.visible !== false && (entry.widget || "checkbox") !== "checkbox") {
+                                return true
+                            }
+                        }
+                        return false
+                    }
                     width: parent.width
                     spacing: Theme.spacingXs
 
@@ -201,9 +212,25 @@ Window {
 
                     // 第二层参数条目：相对分组标题向右缩进并辅以 1px 竖向层级引导线，按 C++ Schema 动态渲染控件
                     Item {
+                        id: groupItemsContainer
                         visible: groupBlock.groupExpanded
                         width: parent.width
                         height: groupItemsCol.implicitHeight
+
+                        readonly property int innerWidth: Math.max(1, groupItemsCol.width)
+                        readonly property int minLabelColWidth: Theme.dp(72)
+                        readonly property int minControlColWidth: Theme.dp(120)
+                        readonly property int maxLabelColWidth: Math.max(minLabelColWidth, innerWidth - minControlColWidth)
+                        readonly property int labelColWidth: Math.max(
+                            minLabelColWidth,
+                            Math.min(
+                                maxLabelColWidth,
+                                configWindow.customLabelRatio >= 0
+                                    ? Math.round(innerWidth * configWindow.customLabelRatio)
+                                    : (innerWidth - configWindow.controlColWidth)
+                            )
+                        )
+                        readonly property int controlColWidth: Math.max(minControlColWidth, innerWidth - labelColWidth)
 
                         Rectangle {
                             x: 5
@@ -336,7 +363,7 @@ Window {
                                         objectName: "configDropdown_" + groupBlock.modelData.groupName + "_" + paramRow.modelData.key
                                         anchors.right: parent.right
                                         anchors.verticalCenter: parent.verticalCenter
-                                        width: configWindow.controlColWidth
+                                        width: groupItemsContainer.controlColWidth
                                         currentValue: paramRow.modelData.value !== undefined
                                                           ? paramRow.modelData.value.toString()
                                                           : ""
@@ -387,7 +414,7 @@ Window {
                                         id: radioRow
                                         anchors.right: parent.right
                                         anchors.verticalCenter: parent.verticalCenter
-                                        width: configWindow.controlColWidth
+                                        width: groupItemsContainer.controlColWidth
                                         equalWidth: true
                                         horizontalPadding: 6
                                         statusHint: paramRow.resolvedHint
@@ -436,7 +463,7 @@ Window {
                                         id: fieldInput
                                         anchors.right: parent.right
                                         anchors.verticalCenter: parent.verticalCenter
-                                        width: configWindow.controlColWidth
+                                        width: groupItemsContainer.controlColWidth
                                         statusHint: paramRow.resolvedHint
                                         text: paramRow.modelData.value !== undefined
                                                   ? paramRow.modelData.value.toString()
@@ -453,6 +480,64 @@ Window {
                             }
                         }
                     }
+
+                        // 贯穿该分组所有配置项的可调整隐藏分割线（仅对含下拉/单选/输入框的分组启用）
+                        Item {
+                            id: groupLabelDivider
+                            objectName: "configGroupLabelDivider_" + groupBlock.groupName
+                            visible: groupBlock.hasAdjustableControl
+                            x: groupItemsCol.x + groupItemsContainer.labelColWidth - Math.max(3, Math.floor(Theme.spacingSm / 2))
+                            anchors.top: parent.top
+                            anchors.bottom: parent.bottom
+                            width: 1
+                            z: 10
+
+                            Rectangle {
+                                objectName: "configGroupLabelDividerHighlight"
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: (groupLabelDividerMouse.containsMouse || groupLabelDividerMouse.pressed) ? 3 : 1
+                                color: (groupLabelDividerMouse.containsMouse || groupLabelDividerMouse.pressed)
+                                           ? Theme.borderAccent
+                                           : "transparent"
+                            }
+
+                            MouseArea {
+                                id: groupLabelDividerMouse
+                                objectName: "configGroupLabelDividerMouse_" + groupBlock.groupName
+                                anchors.top: parent.top
+                                anchors.bottom: parent.bottom
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: 6
+                                acceptedButtons: Qt.LeftButton
+                                hoverEnabled: true
+                                preventStealing: true
+                                cursorShape: Qt.SplitHCursor
+
+                                property real pressLocalX: 0
+                                property int startLabelWidth: 0
+
+                                onPressed: function(mouse) {
+                                    configWindow.closePopup()
+                                    TooltipBus.hideAll()
+                                    pressLocalX = mapToItem(groupItemsCol, mouse.x, 0).x
+                                    startLabelWidth = groupItemsContainer.labelColWidth
+                                }
+
+                                onPositionChanged: function(mouse) {
+                                    if (!pressed) {
+                                        return
+                                    }
+                                    const curX = mapToItem(groupItemsCol, mouse.x, 0).x
+                                    const nextWidth = Math.max(
+                                        groupItemsContainer.minLabelColWidth,
+                                        Math.min(groupItemsContainer.maxLabelColWidth, Math.round(startLabelWidth + (curX - pressLocalX)))
+                                    )
+                                    configWindow.customLabelRatio = nextWidth / Math.max(1, groupItemsContainer.innerWidth)
+                                }
+                            }
+                        }
                     }
                 }
             }

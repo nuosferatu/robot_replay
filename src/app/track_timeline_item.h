@@ -227,6 +227,7 @@ class TrackRulerItem : public QQuickPaintedItem {
     Q_PROPERTY(bool hoverActive READ HoverActive WRITE SetHoverActive NOTIFY hoverChanged)
     Q_PROPERTY(qreal hoverX READ HoverX WRITE SetHoverX NOTIFY hoverChanged)
     Q_PROPERTY(QString monoFontFamily READ MonoFontFamily WRITE SetMonoFontFamily NOTIFY layoutChanged)
+    Q_PROPERTY(int monoFontPixelSize READ MonoFontPixelSize WRITE SetMonoFontPixelSize NOTIFY layoutChanged)
     Q_PROPERTY(double cellStepMs READ CellStepMs NOTIFY cellStepMsChanged)
 
 public:
@@ -259,6 +260,9 @@ public:
     QString MonoFontFamily() const { return mono_font_family_; }
     void SetMonoFontFamily(const QString& family);
 
+    int MonoFontPixelSize() const { return mono_font_pixel_size_; }
+    void SetMonoFontPixelSize(int px);
+
     // 返回当前标尺每个最小刻度单元格所代表的时间跨度（毫秒）；无数据时返回 0
     double CellStepMs() const;
 
@@ -286,6 +290,7 @@ private:
     bool hover_active_ = false;
     qreal hover_x_ = 0.0;
     QString mono_font_family_ = QStringLiteral("Maple Mono CN");
+    int mono_font_pixel_size_ = 10;
 };
 
 }  // namespace robot_replay

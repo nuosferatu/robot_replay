@@ -14,8 +14,8 @@ Window {
 
     width: 1360
     height: 840
-    minimumWidth: Theme.isComfortable ? 1120 : 980
-    minimumHeight: 620
+    minimumWidth: Math.min(Theme.dp(Theme.isComfortable ? 1120 : 980), 1400)
+    minimumHeight: Math.min(Theme.dp(620), 820)
     visible: true
     color: Theme.bgBase
     title: "Robot Replay"
@@ -1257,6 +1257,12 @@ Window {
 
     Binding {
         target: Theme
+        property: "uiScale"
+        value: AppViewModel.uiScaleFactor
+    }
+
+    Binding {
+        target: Theme
         property: "bundledUiFont"
         value: AppViewModel.uiFontFamily
     }
@@ -1265,6 +1271,18 @@ Window {
         target: Theme
         property: "bundledMonoFont"
         value: AppViewModel.monoFontFamily
+    }
+
+    Binding {
+        target: Theme
+        property: "uiFontSize"
+        value: AppViewModel.uiFontSize
+    }
+
+    Binding {
+        target: Theme
+        property: "monoFontSize"
+        value: AppViewModel.monoFontSize
     }
 
     // 将外部配置文件（tooltips.json）加载的提示词典注入全局 TooltipBus 单例
@@ -1347,8 +1365,9 @@ Window {
             }
             const w = win.width > 0 ? win.width : 400
             const h = win.height > 0 ? win.height : 300
-            win.x = Math.round(mainWindow.x + (mainWindow.width - w) / 2)
-            win.y = Math.round(mainWindow.y + (mainWindow.height - h) / 2)
+            const origin = AppViewModel.windowGlobalOrigin(mainWindow)
+            win.x = Math.round(origin.x + (mainWindow.width - w) / 2)
+            win.y = Math.round(origin.y + (mainWindow.height - h) / 2)
         }
         applyCenter()
         Qt.callLater(applyCenter)
@@ -1526,7 +1545,7 @@ Window {
                         anchors.centerIn: parent
                         text: modelData.label + " " + modelData.w + "×" + modelData.h
                         font.family: Theme.monoFontFamily
-                        font.pixelSize: 9
+                        font.pixelSize: Theme.monoFontSizeMicro
                         font.weight: Font.DemiBold
                         color: "#111317"
                     }
@@ -1643,7 +1662,7 @@ Window {
                         verticalAlignment: TextInput.AlignVCenter
                         text: mainWindow.customTopicValue
                         font.family: Theme.monoFontFamily
-                        font.pixelSize: Theme.fontSizeSm
+                        font.pixelSize: Theme.monoFontSizeSm
                         color: Theme.textPrimary
                         selectByMouse: true
                         Keys.onReturnPressed: mainWindow.confirmCustomTopic()
@@ -2333,7 +2352,7 @@ Window {
                                     anchors.verticalCenter: parent.verticalCenter
                                     anchors.margins: Theme.spacingSm
                                     font.family: Theme.monoFontFamily
-                                    font.pixelSize: Theme.fontSizeXs
+                                    font.pixelSize: Theme.monoFontSizeXs
                                     color: Theme.textSecondary
                                     lineHeight: 1.45
                                     text: I18n.tr("displays.camera_mode") + (AppViewModel.cameraViewMode === "top_ortho"
@@ -4637,7 +4656,10 @@ Window {
                     }
                     const curX = mapToItem(workspaceArea, mouse.x, 0).x
                     const nextW = Math.round(startWidth + (curX - pressGlobalX))
-                    mainWindow.leftPanelWidth = Math.max(Theme.minLeftPanelWidth, Math.min(480, nextW))
+                    mainWindow.leftPanelWidth = Math.max(
+                        Theme.minLeftPanelWidth,
+                        Math.min(Math.max(Theme.minLeftPanelWidth, Theme.dp(480)), nextW)
+                    )
                 }
 
                 onReleased: {
@@ -4740,7 +4762,7 @@ Window {
                 anchors.margins: Theme.spacingMd
                 text: AppViewModel.currentTimestampHudText
                 font.family: Theme.monoFontFamily
-                font.pixelSize: Theme.fontSizeLg
+                font.pixelSize: Theme.monoFontSizeLg
                 font.weight: Font.Bold
                 color: Theme.isLight ? "#0E8F4B" : "#39E58C"
             }
@@ -4882,7 +4904,10 @@ Window {
                     }
                     const curX = mapToItem(workspaceArea, mouse.x, 0).x
                     const nextW = Math.round(startWidth - (curX - pressGlobalX))
-                    mainWindow.rightPanelWidth = Math.max(Theme.minRightPanelWidth, Math.min(640, nextW))
+                    mainWindow.rightPanelWidth = Math.max(
+                        Theme.minRightPanelWidth,
+                        Math.min(Math.max(Theme.minRightPanelWidth, Theme.dp(640)), nextW)
+                    )
                 }
 
                 onReleased: {
@@ -5392,7 +5417,7 @@ Window {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: mainWindow.uiDebugFrames.length + " / " + uiDebugListModel.count
                                 font.family: Theme.monoFontFamily
-                                font.pixelSize: Theme.fontSizeXs
+                                font.pixelSize: Theme.monoFontSizeXs
                                 color: Theme.textMuted
                             }
                         }
@@ -5467,7 +5492,7 @@ Window {
                                     anchors.verticalCenter: parent.verticalCenter
                                     text: uiRowItem.dimText
                                     font.family: Theme.monoFontFamily
-                                    font.pixelSize: 10
+                                    font.pixelSize: Theme.monoFontSizeTiny
                                     color: Theme.textMuted
                                 }
 
@@ -5549,7 +5574,7 @@ Window {
                                               "  (Payloads: " + memoryDebugView.memStats.dedupPayloadText +
                                               ", Meta: " + memoryDebugView.memStats.overheadText + ")"
                                         font.family: Theme.monoFontFamily
-                                        font.pixelSize: 10
+                                        font.pixelSize: Theme.monoFontSizeTiny
                                         color: Theme.accent
                                     }
 
@@ -5558,7 +5583,7 @@ Window {
                                               " unique  /  " + memoryDebugView.memStats.totalRefs +
                                               " refs  (shared: " + memoryDebugView.memStats.sharedRefs + ")"
                                         font.family: Theme.monoFontFamily
-                                        font.pixelSize: 10
+                                        font.pixelSize: Theme.monoFontSizeTiny
                                         color: Theme.textSecondary
                                     }
 
@@ -5568,7 +5593,7 @@ Window {
                                                    ? (" (" + memoryDebugView.memStats.simSpeed + ")")
                                                    : "")
                                         font.family: Theme.monoFontFamily
-                                        font.pixelSize: 10
+                                        font.pixelSize: Theme.monoFontSizeTiny
                                         color: Theme.textSecondary
                                     }
                                 }
@@ -5611,7 +5636,7 @@ Window {
                                             text: memoryDebugView.memStats.stagingTotalRecords +
                                                   " msgs  ·  " + memoryDebugView.memStats.stagingBytesText
                                             font.family: Theme.monoFontFamily
-                                            font.pixelSize: 10
+                                            font.pixelSize: Theme.monoFontSizeTiny
                                             color: Theme.textSecondary
                                         }
                                     }
@@ -5632,7 +5657,7 @@ Window {
                                                 elide: Text.ElideMiddle
                                                 text: modelData.dataType + "  " + modelData.topic
                                                 font.family: Theme.monoFontFamily
-                                                font.pixelSize: 10
+                                                font.pixelSize: Theme.monoFontSizeTiny
                                                 color: Theme.textSecondary
                                             }
 
@@ -5642,7 +5667,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 text: modelData.recordCount + " (" + modelData.bytesText + ")"
                                                 font.family: Theme.monoFontFamily
-                                                font.pixelSize: 10
+                                                font.pixelSize: Theme.monoFontSizeTiny
                                                 color: Theme.textMuted
                                             }
                                         }
@@ -5653,7 +5678,7 @@ Window {
                                                  memoryDebugView.memStats.stagingTracks.length === 0
                                         text: "(empty)"
                                         font.family: Theme.monoFontFamily
-                                        font.pixelSize: 10
+                                        font.pixelSize: Theme.monoFontSizeTiny
                                         color: Theme.textMuted
                                     }
                                 }
@@ -5696,7 +5721,7 @@ Window {
                                             text: memoryDebugView.memStats.snapshotTotalRecords +
                                                   " msgs  ·  " + memoryDebugView.memStats.snapshotBytesText
                                             font.family: Theme.monoFontFamily
-                                            font.pixelSize: 10
+                                            font.pixelSize: Theme.monoFontSizeTiny
                                             color: Theme.textSecondary
                                         }
                                     }
@@ -5717,7 +5742,7 @@ Window {
                                                 elide: Text.ElideMiddle
                                                 text: modelData.dataType + "  " + modelData.topic
                                                 font.family: Theme.monoFontFamily
-                                                font.pixelSize: 10
+                                                font.pixelSize: Theme.monoFontSizeTiny
                                                 color: Theme.textSecondary
                                             }
 
@@ -5727,7 +5752,7 @@ Window {
                                                 anchors.verticalCenter: parent.verticalCenter
                                                 text: modelData.recordCount + " (" + modelData.bytesText + ")"
                                                 font.family: Theme.monoFontFamily
-                                                font.pixelSize: 10
+                                                font.pixelSize: Theme.monoFontSizeTiny
                                                 color: Theme.textMuted
                                             }
                                         }
@@ -5738,7 +5763,7 @@ Window {
                                                  memoryDebugView.memStats.snapshotTracks.length === 0
                                         text: "(empty)"
                                         font.family: Theme.monoFontFamily
-                                        font.pixelSize: 10
+                                        font.pixelSize: Theme.monoFontSizeTiny
                                         color: Theme.textMuted
                                     }
                                 }
@@ -5791,7 +5816,7 @@ Window {
                                 width: parent.width
                                 wrapMode: Text.WrapAnywhere
                                 font.family: Theme.monoFontFamily
-                                font.pixelSize: Theme.fontSizeXs
+                                font.pixelSize: Theme.monoFontSizeXs
                                 color: Theme.textSecondary
                                 text: {
                                     if (!AppViewModel.debugPanelVisible ||
@@ -5983,6 +6008,7 @@ Window {
                                         : ":/ui_icons/play.png"
                         iconSize: Theme.playIconSize
                         borderless: true
+                        showBorderlessBackground: false
                         enabledState: AppViewModel.logDirectory.length > 0
                         tooltipText: AppViewModel.isPlaying
                                          ? TooltipBus.text("playback.pause_button")
@@ -6000,6 +6026,7 @@ Window {
                         iconSource: ":/ui_icons/stop.png"
                         iconSize: Theme.playbackIconSize
                         borderless: true
+                        showBorderlessBackground: false
                         enabledState: AppViewModel.playbackStatus !== "stopped"
                         tooltipText: TooltipBus.text("playback.stop_button")
                         statusHint: TooltipBus.text("status.stop_button")
@@ -6020,6 +6047,7 @@ Window {
                         iconSource: ":/ui_icons/previous.png"
                         iconSize: Theme.playbackIconSize
                         borderless: true
+                        showBorderlessBackground: false
                         enabledState: AppViewModel.hasPlaybackData
                         tooltipText: TooltipBus.text("playback.step_prev_button")
                         statusHint: TooltipBus.text("status.step_prev_button")
@@ -6033,6 +6061,7 @@ Window {
                         iconSource: ":/ui_icons/next.png"
                         iconSize: Theme.playbackIconSize
                         borderless: true
+                        showBorderlessBackground: false
                         enabledState: AppViewModel.hasPlaybackData
                         tooltipText: TooltipBus.text("playback.step_next_button")
                         statusHint: TooltipBus.text("status.step_next_button")
@@ -6072,16 +6101,11 @@ Window {
                         iconSource: ":/ui_icons/tracks.png"
                         iconSize: 24
                         borderless: true
+                        showBorderlessBackground: false
                         active: AppViewModel.tracksWindowOpen
                         tooltipText: TooltipBus.text("playback.tracks_button")
                         statusHint: TooltipBus.text("status.tracks_button")
-                        onClicked: {
-                            if (AppViewModel.tracksWindowOpen) {
-                                AppViewModel.activateWindow(tracksWindow)
-                            } else {
-                                AppViewModel.setTracksWindowOpen(true)
-                            }
-                        }
+                        onClicked: AppViewModel.setTracksWindowOpen(!AppViewModel.tracksWindowOpen)
                     }
                 }
 

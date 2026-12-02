@@ -140,7 +140,7 @@ Item {
             visible: false
             text: TooltipBus.activeText
             font.family: TooltipBus.activeMonospace ? Theme.monoFontFamily : Theme.fontFamily
-            font.pixelSize: Theme.fontSizeXs
+            font.pixelSize: TooltipBus.activeMonospace ? Theme.monoFontSizeXs : Theme.fontSizeXs
         }
 
         // 瞬时反馈内容行（左侧图标 + 文字，如 "Copied"）
@@ -197,7 +197,7 @@ Item {
                 lineHeight: tipBox.isSingleLine ? 1.0 : 1.25
                 text: TooltipBus.activeText
                 font.family: TooltipBus.activeMonospace ? Theme.monoFontFamily : Theme.fontFamily
-                font.pixelSize: Theme.fontSizeXs
+                font.pixelSize: TooltipBus.activeMonospace ? Theme.monoFontSizeXs : Theme.fontSizeXs
                 color: Theme.textPrimary
             }
         }

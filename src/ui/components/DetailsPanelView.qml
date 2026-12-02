@@ -162,7 +162,7 @@ Item {
                         anchors.rightMargin: 6
                         verticalAlignment: TextInput.AlignVCenter
                         font.family: Theme.monoFontFamily
-                        font.pixelSize: Theme.fontSizeXs
+                        font.pixelSize: Theme.monoFontSizeXs
                         color: Theme.textPrimary
                         selectByMouse: true
                         validator: IntValidator { bottom: 0; top: 86400000 }
@@ -268,7 +268,7 @@ Item {
                                     text: groupDelegate.topicName
                                     elide: Text.ElideRight
                                     font.family: Theme.monoFontFamily
-                                    font.pixelSize: Theme.fontSizeXs
+                                    font.pixelSize: Theme.monoFontSizeXs
                                     font.weight: Font.DemiBold
                                     color: Theme.accent
                                 }
@@ -419,7 +419,7 @@ Item {
                                                         text: kvCard.valueText
                                                         wrapMode: Text.WrapAnywhere
                                                         font.family: Theme.monoFontFamily
-                                                        font.pixelSize: Theme.fontSizeXs
+                                                        font.pixelSize: Theme.monoFontSizeXs
                                                         color: Theme.textPrimary
                                                     }
                                                 }

@@ -3,6 +3,7 @@
 
 #include <QElapsedTimer>
 #include <QObject>
+#include <QPointF>
 #include <QPointer>
 #include <QString>
 #include <QStringList>
@@ -44,10 +45,14 @@ class AppViewModel : public QObject {
     Q_PROPERTY(bool isLightTheme READ IsLightTheme NOTIFY stateChanged)
     Q_PROPERTY(QString iconStyle READ IconStyleString NOTIFY stateChanged)
     Q_PROPERTY(QString layoutDensity READ LayoutDensityString NOTIFY stateChanged)
+    Q_PROPERTY(QString uiScale READ UiScaleString NOTIFY stateChanged)
+    Q_PROPERTY(double uiScaleFactor READ UiScaleFactor NOTIFY stateChanged)
     Q_PROPERTY(QString language READ LanguageString NOTIFY stateChanged)
     Q_PROPERTY(QString asyncLoadMode READ AsyncLoadModeString NOTIFY stateChanged)
     Q_PROPERTY(QString uiFont READ UiFontId NOTIFY stateChanged)
     Q_PROPERTY(QString monoFont READ MonoFontId NOTIFY stateChanged)
+    Q_PROPERTY(int uiFontSize READ UiFontSize NOTIFY stateChanged)
+    Q_PROPERTY(int monoFontSize READ MonoFontSize NOTIFY stateChanged)
     Q_PROPERTY(QString uiFontFamily READ UiFontFamily NOTIFY stateChanged)
     Q_PROPERTY(QString monoFontFamily READ MonoFontFamily NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap tooltipsCatalog READ TooltipsCatalog NOTIFY stateChanged)
@@ -176,10 +181,14 @@ public:
     bool IsLightTheme() const;
     QString IconStyleString() const;
     QString LayoutDensityString() const;
+    QString UiScaleString() const;
+    double UiScaleFactor() const;
     QString LanguageString() const;
     QString AsyncLoadModeString() const;
     QString UiFontId() const;
     QString MonoFontId() const;
+    int UiFontSize() const;
+    int MonoFontSize() const;
     QString UiFontFamily() const { return ui_font_family_; }
     QString MonoFontFamily() const { return mono_font_family_; }
     QVariantMap TooltipsCatalog() const { return tooltips_catalog_; }
@@ -312,10 +321,13 @@ public:
     Q_INVOKABLE void setTheme(const QString& theme);
     Q_INVOKABLE void setIconStyle(const QString& style);
     Q_INVOKABLE void setLayoutDensity(const QString& density);
+    Q_INVOKABLE void setUiScale(const QString& scale);
     Q_INVOKABLE void setLanguage(const QString& language);
     Q_INVOKABLE void setAsyncLoadMode(const QString& mode);
     Q_INVOKABLE void setUiFont(const QString& font_id);
     Q_INVOKABLE void setMonoFont(const QString& font_id);
+    Q_INVOKABLE void setUiFontSize(int size);
+    Q_INVOKABLE void setMonoFontSize(int size);
     Q_INVOKABLE void setGridVisible(bool visible);
     Q_INVOKABLE void setAxesVisible(bool visible);
     Q_INVOKABLE void setCoordFrame(const QString& frame);
@@ -366,6 +378,7 @@ public:
     Q_INVOKABLE bool triggerNativeMenuItem(const QString& item_id);
     Q_INVOKABLE void bringAllWindowsToFront(QWindow* main_window);
     Q_INVOKABLE void activateWindow(QWindow* window);
+    Q_INVOKABLE QPointF windowGlobalOrigin(QWindow* window) const;
     Q_INVOKABLE void scheduleRepaintAllWindows();
     Q_INVOKABLE void copyToClipboard(const QString& text);
 
@@ -493,6 +506,8 @@ private:
     UiLanguage applied_language_ = UiLanguage::En;
     std::string applied_ui_font_ = "sarasa_ui_sc";
     std::string applied_mono_font_ = "maple_mono_cn";
+    int applied_ui_font_size_ = DEFAULT_UI_FONT_SIZE;
+    int applied_mono_font_size_ = DEFAULT_MONO_FONT_SIZE;
     bool applied_settings_open_ = false;
     bool applied_config_open_ = false;
     int scene_revision_ = 0;

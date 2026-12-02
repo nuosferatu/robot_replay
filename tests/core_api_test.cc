@@ -332,6 +332,50 @@ void TestLayoutDensityCommandAndPersistence() {
     std::filesystem::remove_all(temp_root, ec);
 }
 
+void TestUiScaleCommandAndPersistence() {
+    const std::filesystem::path temp_root =
+        std::filesystem::temp_directory_path() / "robot_replay_ui_scale_test";
+    std::error_code ec;
+    std::filesystem::remove_all(temp_root, ec);
+
+    {
+        robot_replay::AppController controller(robot_replay::DualBufferConfig{}, temp_root);
+        ExpectTrue(controller.GetState().ui_scale == robot_replay::UiScale::Scale100,
+                   "default ui_scale should be Scale100");
+        ExpectTrue(!controller.GetState().workspace_modified,
+                   "clean controller must not be workspace_modified");
+
+        robot_replay::JsonValue bad_args = robot_replay::JsonValue::MakeObject();
+        bad_args.SetField("scale", "200%");
+        ExpectTrue(!controller.ExecuteCommand("ui.set_ui_scale", bad_args).ok,
+                   "invalid ui_scale must be rejected");
+
+        robot_replay::JsonValue scale_125 = robot_replay::JsonValue::MakeObject();
+        scale_125.SetField("scale", "125%");
+        const auto res_125 = controller.ExecuteCommand("ui.set_ui_scale", scale_125);
+        ExpectTrue(res_125.ok, "ui.set_ui_scale(125%) should succeed");
+        ExpectTrue(controller.GetState().ui_scale == robot_replay::UiScale::Scale125,
+                   "ui_scale should switch to Scale125");
+        ExpectTrue(!controller.GetState().workspace_modified,
+                   "changing global ui_scale must NOT mark workspace layout dirty");
+
+        robot_replay::JsonValue scale_150 = robot_replay::JsonValue::MakeObject();
+        scale_150.SetField("scale", "150%");
+        const auto res_150 = controller.ExecuteCommand("ui.set_ui_scale", scale_150);
+        ExpectTrue(res_150.ok, "ui.set_ui_scale(150%) should succeed");
+        ExpectTrue(controller.GetState().ui_scale == robot_replay::UiScale::Scale150,
+                   "ui_scale should switch to Scale150");
+    }
+
+    {
+        robot_replay::AppController reloaded(robot_replay::DualBufferConfig{}, temp_root);
+        ExpectTrue(reloaded.GetState().ui_scale == robot_replay::UiScale::Scale150,
+                   "ui_scale=150% must persist across restart via preferences.json");
+    }
+
+    std::filesystem::remove_all(temp_root, ec);
+}
+
 void TestLanguageCommandAndPersistence() {
     const std::filesystem::path temp_root =
         std::filesystem::temp_directory_path() / "robot_replay_language_test";
@@ -379,6 +423,7 @@ int main() {
     TestThemeAndUiLayoutCommands();
     TestUtf8PathAndChineseWorkspacePersistence();
     TestLayoutDensityCommandAndPersistence();
+    TestUiScaleCommandAndPersistence();
     TestLanguageCommandAndPersistence();
 
     if (g_failed_checks > 0) {

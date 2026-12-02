@@ -61,10 +61,13 @@ void AppController::InitializeFromConfigStore() {
     state_.viewport.theme = prefs.theme;
     state_.icon_style = prefs.icon_style;
     state_.layout_density = prefs.layout_density;
+    state_.ui_scale = prefs.ui_scale;
     state_.language = prefs.language;
     state_.async_load_mode = prefs.async_load_mode;
     state_.ui_font = prefs.ui_font;
     state_.mono_font = prefs.mono_font;
+    state_.ui_font_size = prefs.ui_font_size;
+    state_.mono_font_size = prefs.mono_font_size;
     playback_.SetAsyncLoadMode(prefs.async_load_mode);
     state_.active_workspace = prefs.last_workspace.empty() ? "default" : prefs.last_workspace;
     state_.recent_log_directories = prefs.recent_log_directories;
@@ -235,10 +238,13 @@ AppPreferences AppController::CapturePreferences() const {
     prefs.theme = state_.theme;
     prefs.icon_style = state_.icon_style;
     prefs.layout_density = state_.layout_density;
+    prefs.ui_scale = state_.ui_scale;
     prefs.language = state_.language;
     prefs.async_load_mode = state_.async_load_mode;
     prefs.ui_font = state_.ui_font;
     prefs.mono_font = state_.mono_font;
+    prefs.ui_font_size = state_.ui_font_size;
+    prefs.mono_font_size = state_.mono_font_size;
     prefs.normal_speed = playback_.GetState().last_normal_speed;
     prefs.max_speed_mode = (playback_.GetState().target_speed == "MAX");
     prefs.recent_log_directories = state_.recent_log_directories;
@@ -330,10 +336,13 @@ CommandResult AppController::ExecuteCommand(const std::string& name, const JsonV
         // 全局偏好记忆项实时落盘至 preferences.json
         if (name == "ui.set_theme" || name == "ui.set_icon_style" ||
             name == "ui.set_layout_density" ||
+            name == "ui.set_ui_scale" ||
             name == "ui.set_language" ||
             name == "ui.set_async_load_mode" ||
             name == "ui.set_ui_font" ||
             name == "ui.set_mono_font" ||
+            name == "ui.set_ui_font_size" ||
+            name == "ui.set_mono_font_size" ||
             name == "ui.set_confirm_unsaved_workspace" ||
             name == "playback.set_speed" || name == "data.set_directory" ||
             name == "data.remove_recent_directory" || name == "workspace.select") {
@@ -757,6 +766,33 @@ void AppController::RegisterBuiltinCommands() {
         }
     );
 
+    // 切换全局界面缩放比（100% / 125% / 150%）
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_ui_scale",
+            "Switch UI scale factor between '100%', '125%', and '150%'.",
+            {{"scale", "string", "Target UI scale: '100%', '125%', or '150%'.", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("scale");
+            if (field == nullptr || !field->AsString().has_value()) {
+                return CommandResult::Failure("Missing string parameter: scale");
+            }
+
+            UiScale parsed = UiScale::Scale100;
+            if (!TryParseUiScale(*field->AsString(), parsed)) {
+                return CommandResult::Failure("Invalid ui scale: " + *field->AsString());
+            }
+
+            state_.ui_scale = parsed;
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("ui_scale", UiScaleToString(parsed));
+            payload.SetField("factor", UiScaleToFactor(parsed));
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
     // 切换全局界面语言（en 英文 / zh_CN 简体中文）
     commands_.RegisterCommand(
         CommandDescriptor{
@@ -829,6 +865,58 @@ void AppController::RegisterBuiltinCommands() {
 
             JsonValue payload = JsonValue::MakeObject();
             payload.SetField("mono_font", parsed);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_ui_font_size",
+            "Set non-monospace UI font size in pixels.",
+            {{"size", "int", "Target UI font pixel size (8..24).", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("size");
+            if (field == nullptr || !field->AsInt().has_value()) {
+                return CommandResult::Failure("Missing integer parameter: size");
+            }
+
+            int parsed = DEFAULT_UI_FONT_SIZE;
+            if (!TryParseFontSize(static_cast<int>(*field->AsInt()), parsed)) {
+                return CommandResult::Failure("Invalid ui_font_size: " +
+                                              std::to_string(*field->AsInt()));
+            }
+
+            state_.ui_font_size = parsed;
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("ui_font_size", parsed);
+            return CommandResult::Success(std::move(payload));
+        }
+    );
+
+    commands_.RegisterCommand(
+        CommandDescriptor{
+            "ui.set_mono_font_size",
+            "Set monospace font size in pixels.",
+            {{"size", "int", "Target monospace font pixel size (8..24).", true}}
+        },
+        [this](const JsonValue& args) -> CommandResult {
+            const JsonValue* field = args.FindField("size");
+            if (field == nullptr || !field->AsInt().has_value()) {
+                return CommandResult::Failure("Missing integer parameter: size");
+            }
+
+            int parsed = DEFAULT_MONO_FONT_SIZE;
+            if (!TryParseFontSize(static_cast<int>(*field->AsInt()), parsed)) {
+                return CommandResult::Failure("Invalid mono_font_size: " +
+                                              std::to_string(*field->AsInt()));
+            }
+
+            state_.mono_font_size = parsed;
+
+            JsonValue payload = JsonValue::MakeObject();
+            payload.SetField("mono_font_size", parsed);
             return CommandResult::Success(std::move(payload));
         }
     );

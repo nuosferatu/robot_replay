@@ -8,6 +8,7 @@ Item {
     property string iconSource: ""
     property int iconSize: Theme.iconSizeSm
     property bool borderless: false
+    property bool showBorderlessBackground: true
     property color activeForegroundColor: Theme.accent
     property bool active: false
     property bool primary: false
@@ -55,10 +56,37 @@ Item {
         if (mouseArea.pressed) {
             return Theme.iconPressedOverlay
         }
-        if (mouseArea.containsMouse) {
+        if ((!root.borderless || !root.showBorderlessBackground) && mouseArea.containsMouse) {
             return Theme.iconHoverOverlay
         }
         return "transparent"
+    }
+
+    // 无形状按钮交互背景（常态透明，悬浮呈灰色高亮，按下呈加深按压态；showBorderlessBackground=false 时始终无形状）
+    Rectangle {
+        visible: root.borderless && root.showBorderlessBackground
+        anchors.fill: parent
+        radius: Theme.radiusSm + 1
+        color: {
+            if (!root.enabledState) {
+                return "transparent"
+            }
+            if (mouseArea.pressed) {
+                return Theme.isLight
+                           ? Qt.rgba(0.10, 0.14, 0.20, 0.18)
+                           : Qt.rgba(0.0, 0.0, 0.0, 0.28)
+            }
+            if (mouseArea.containsMouse) {
+                return Theme.isLight
+                           ? Qt.rgba(0.10, 0.14, 0.20, 0.09)
+                           : Qt.rgba(0.85, 0.88, 0.94, 0.12)
+            }
+            return "transparent"
+        }
+        border.width: (root.enabledState && mouseArea.pressed) ? 1 : 0
+        border.color: Theme.isLight
+                          ? Qt.rgba(0.0, 0.0, 0.0, 0.10)
+                          : Qt.rgba(1.0, 1.0, 1.0, 0.08)
     }
 
     Rectangle {
@@ -95,6 +123,7 @@ Item {
         id: contentRow
         anchors.centerIn: parent
         spacing: (root.iconSource.length > 0 && root.text.length > 0) ? Theme.spacingXs : 0
+        scale: (root.borderless && root.enabledState && mouseArea.pressed) ? 0.92 : 1.0
 
         AppIcon {
             visible: root.iconSource.length > 0

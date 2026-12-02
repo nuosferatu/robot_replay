@@ -513,7 +513,7 @@ Window {
                             visible: pickerWindow.sortField === "name"
                             text: pickerWindow.sortAscending ? "▲" : "▼"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 9
+                            font.pixelSize: Theme.fontSizeMicro
                             anchors.verticalCenter: parent.verticalCenter
                             color: Theme.accent
                         }
@@ -563,7 +563,7 @@ Window {
                             visible: pickerWindow.sortField === "type"
                             text: pickerWindow.sortAscending ? "▲" : "▼"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 9
+                            font.pixelSize: Theme.fontSizeMicro
                             anchors.verticalCenter: parent.verticalCenter
                             color: Theme.accent
                         }
@@ -614,7 +614,7 @@ Window {
                             visible: pickerWindow.sortField === "modified"
                             text: pickerWindow.sortAscending ? "▲" : "▼"
                             font.family: Theme.fontFamily
-                            font.pixelSize: 9
+                            font.pixelSize: Theme.fontSizeMicro
                             anchors.verticalCenter: parent.verticalCenter
                             color: Theme.accent
                         }

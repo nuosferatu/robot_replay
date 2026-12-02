@@ -337,7 +337,7 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         text: "@ " + AppViewModel.selectionCapturedTsText
                         font.family: Theme.monoFontFamily
-                        font.pixelSize: 10
+                        font.pixelSize: Theme.monoFontSizeTiny
                         color: Theme.textMuted
                     }
                 }
@@ -433,7 +433,7 @@ Item {
                                     anchors.centerIn: parent
                                     text: modelData.badgeText
                                     font.family: Theme.monoFontFamily
-                                    font.pixelSize: 9
+                                    font.pixelSize: Theme.monoFontSizeMicro
                                     color: Theme.textSecondary
                                 }
                             }
@@ -489,7 +489,7 @@ Item {
                                         text: I18n.selectionPropValue(modelData.value)
                                         wrapMode: Text.WrapAnywhere
                                         font.family: Theme.monoFontFamily
-                                        font.pixelSize: Theme.fontSizeXs
+                                        font.pixelSize: Theme.monoFontSizeXs
                                         color: Theme.textPrimary
                                     }
                                 }
@@ -497,22 +497,6 @@ Item {
                         }
                     }
                 }
-            }
-
-            // 空选区提示占位文本
-            Text {
-                visible: !AppViewModel.hasSelection
-                anchors.centerIn: selectionListView
-                width: Math.max(120, selectionListView.width - Theme.spacingLg)
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.WordWrap
-                lineHeight: 1.4
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontSizeXs
-                color: Theme.textMuted
-                text: AppViewModel.selectionToolActive
-                          ? I18n.tr("selection.empty_active")
-                          : I18n.tr("selection.empty_inactive")
             }
         }
     }

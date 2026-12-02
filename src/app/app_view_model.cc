@@ -245,8 +245,10 @@ AppViewModel::AppViewModel(AppController& controller, LoadedFontFamilies loaded_
       applied_theme_mode_(controller.GetState().theme),
       applied_language_(controller.GetState().language),
       applied_ui_font_(controller.GetState().ui_font),
-      applied_mono_font_(controller.GetState().mono_font) {
-    ApplyDefaultApplicationFont(ui_font_family_);
+      applied_mono_font_(controller.GetState().mono_font),
+      applied_ui_font_size_(controller.GetState().ui_font_size),
+      applied_mono_font_size_(controller.GetState().mono_font_size) {
+    ApplyDefaultApplicationFont(ui_font_family_, applied_ui_font_size_);
     // 启动时同步平台原生窗口外观（仅手动 Dark / Light）
     ApplyPlatformThemeMode(applied_theme_mode_);
 
@@ -282,17 +284,23 @@ AppViewModel::AppViewModel(AppController& controller, LoadedFontFamilies loaded_
             applied_language_ = state.language;
             tooltips_catalog_ = LoadTooltipsCatalog(controller_.ConfigDir(), applied_language_);
         }
-        if (state.ui_font != applied_ui_font_) {
+        if (state.ui_font != applied_ui_font_ ||
+            state.ui_font_size != applied_ui_font_size_) {
             applied_ui_font_ = state.ui_font;
+            applied_ui_font_size_ = state.ui_font_size;
             ui_font_family_ = loaded_fonts_.ResolveUiFamily(
                 QString::fromStdString(applied_ui_font_));
-            ApplyDefaultApplicationFont(ui_font_family_);
+            ApplyDefaultApplicationFont(ui_font_family_, applied_ui_font_size_);
             need_window_repaint = true;
         }
         if (state.mono_font != applied_mono_font_) {
             applied_mono_font_ = state.mono_font;
             mono_font_family_ = loaded_fonts_.ResolveMonoFamily(
                 QString::fromStdString(applied_mono_font_));
+            need_window_repaint = true;
+        }
+        if (state.mono_font_size != applied_mono_font_size_) {
+            applied_mono_font_size_ = state.mono_font_size;
             need_window_repaint = true;
         }
         if (state.settings_window_open != applied_settings_open_) {
@@ -396,6 +404,14 @@ QString AppViewModel::LayoutDensityString() const {
     return QString::fromStdString(LayoutDensityToString(controller_.GetState().layout_density));
 }
 
+QString AppViewModel::UiScaleString() const {
+    return QString::fromStdString(UiScaleToString(controller_.GetState().ui_scale));
+}
+
+double AppViewModel::UiScaleFactor() const {
+    return UiScaleToFactor(controller_.GetState().ui_scale);
+}
+
 QString AppViewModel::LanguageString() const {
     return QString::fromStdString(UiLanguageToString(controller_.GetState().language));
 }
@@ -410,6 +426,14 @@ QString AppViewModel::UiFontId() const {
 
 QString AppViewModel::MonoFontId() const {
     return QString::fromStdString(controller_.GetState().mono_font);
+}
+
+int AppViewModel::UiFontSize() const {
+    return controller_.GetState().ui_font_size;
+}
+
+int AppViewModel::MonoFontSize() const {
+    return controller_.GetState().mono_font_size;
 }
 
 bool AppViewModel::ShowGrid() const {
@@ -2670,6 +2694,12 @@ void AppViewModel::setLayoutDensity(const QString& density) {
     controller_.ExecuteCommand("ui.set_layout_density", args);
 }
 
+void AppViewModel::setUiScale(const QString& scale) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("scale", scale.toStdString());
+    controller_.ExecuteCommand("ui.set_ui_scale", args);
+}
+
 void AppViewModel::setLanguage(const QString& language) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("language", language.toStdString());
@@ -2692,6 +2722,18 @@ void AppViewModel::setMonoFont(const QString& font_id) {
     JsonValue args = JsonValue::MakeObject();
     args.SetField("font", font_id.toStdString());
     controller_.ExecuteCommand("ui.set_mono_font", args);
+}
+
+void AppViewModel::setUiFontSize(int size) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("size", size);
+    controller_.ExecuteCommand("ui.set_ui_font_size", args);
+}
+
+void AppViewModel::setMonoFontSize(int size) {
+    JsonValue args = JsonValue::MakeObject();
+    args.SetField("size", size);
+    controller_.ExecuteCommand("ui.set_mono_font_size", args);
 }
 
 void AppViewModel::setGridVisible(bool visible) {
@@ -2860,6 +2902,10 @@ void AppViewModel::activateWindow(QWindow* window) {
     ActivateNativeWindow(window);
     last_active_window_ = window;
     emit activeAppWindowChanged();
+}
+
+QPointF AppViewModel::windowGlobalOrigin(QWindow* window) const {
+    return GetNativeWindowGlobalOrigin(window);
 }
 
 void AppViewModel::scheduleRepaintAllWindows() {

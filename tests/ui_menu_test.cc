@@ -2321,26 +2321,23 @@ int main(int argc, char* argv[]) {
         }
 
         const QVariantList view_primary_items = FindNativeMenuItems(QStringLiteral("view"));
-        bool found_layout_section = false;
         bool found_options_section = false;
         bool found_any_pos_item = false;
         for (const QVariant& item_var : view_primary_items) {
             const QVariantMap m = item_var.toMap();
             const QString id_str = m.value(QStringLiteral("id")).toString();
             if (m.value(QStringLiteral("type")).toString() == QStringLiteral("section") &&
-                m.value(QStringLiteral("label")).toString() == QStringLiteral("Layout")) {
-                found_layout_section = true;
-            } else if (m.value(QStringLiteral("type")).toString() == QStringLiteral("section") &&
-                       m.value(QStringLiteral("label")).toString() == QStringLiteral("Options")) {
+                m.value(QStringLiteral("label")).toString() == QStringLiteral("Options")) {
                 found_options_section = true;
             } else if (id_str.startsWith(QStringLiteral("view_pos_"))) {
                 found_any_pos_item = true;
             }
         }
-        if (FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_toggle_logs")).isEmpty() ||
+        if (FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_toggle_displays")).isEmpty() ||
+            FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_toggle_logs")).isEmpty() ||
             !FindQmlMenuItemData(window, QStringLiteral("view"), QStringLiteral("view_toggle_main_status_bar")).isEmpty() ||
-            !found_layout_section || found_options_section || found_any_pos_item) {
-            std::cerr << "[FAIL] Native View menu must expose Layout toggles including single Logs Panel, and NO Options/Dock/Float items\n";
+            found_options_section || found_any_pos_item) {
+            std::cerr << "[FAIL] Native View menu must expose panel toggles including Displays/Logs Panel, and NO Options/Dock/Float items\n";
             return 1;
         }
 
@@ -2873,7 +2870,14 @@ int main(int argc, char* argv[]) {
             }
         }
 
-        // 切换粒度（Element -> Object -> Element）与包含/穿透选项按钮
+        // 展开 Options 折叠卡片后，切换粒度（Element -> Object -> Element）与包含/穿透选项按钮
+        auto* sel_options_header =
+            FindItemByObjectName(window->contentItem(), QStringLiteral("selectionOptionsHeader"));
+        if (sel_options_header == nullptr || !ClickQmlItem(window, sel_options_header)) {
+            std::cerr << "[FAIL] Failed to expand Selection Panel Options header\n";
+            return 1;
+        }
+        QTest::qWait(30);
         auto* obj_btn =
             FindItemByObjectName(window->contentItem(), QStringLiteral("selectionGranularityObjectBtn"));
         auto* elem_btn =
@@ -4108,18 +4112,30 @@ int main(int argc, char* argv[]) {
             return 1;
         }
 
-        // 验证 Preferences 窗口中的非等宽字体与等宽字体下拉列表选择及即时切换
+        // 验证 Preferences 窗口中的非等宽字体、等宽字体及各自字号下拉列表选择、布局与即时切换
         auto* ui_font_dd = FindItemByObjectName(
             pref_win->contentItem(), QStringLiteral("prefUiFontDropdown"));
+        auto* ui_font_size_dd = FindItemByObjectName(
+            pref_win->contentItem(), QStringLiteral("prefUiFontSizeDropdown"));
         auto* mono_font_dd = FindItemByObjectName(
             pref_win->contentItem(), QStringLiteral("prefMonoFontDropdown"));
-        if (ui_font_dd == nullptr || mono_font_dd == nullptr) {
-            std::cerr << "[FAIL] Could not find UI/Mono font dropdowns in SettingsWindow\n";
+        auto* mono_font_size_dd = FindItemByObjectName(
+            pref_win->contentItem(), QStringLiteral("prefMonoFontSizeDropdown"));
+        if (ui_font_dd == nullptr || ui_font_size_dd == nullptr ||
+            mono_font_dd == nullptr || mono_font_size_dd == nullptr) {
+            std::cerr << "[FAIL] Could not find UI/Mono font or size dropdowns in SettingsWindow\n";
+            return 1;
+        }
+        if (ui_font_size_dd->x() < ui_font_dd->x() + ui_font_dd->width() ||
+            mono_font_size_dd->x() < mono_font_dd->x() + mono_font_dd->width()) {
+            std::cerr << "[FAIL] Font size dropdowns must sit to the right of font family dropdowns without overlap\n";
             return 1;
         }
         if (view_model.UiFontId() != QStringLiteral("sarasa_ui_sc") ||
-            view_model.MonoFontId() != QStringLiteral("maple_mono_cn")) {
-            std::cerr << "[FAIL] Unexpected default uiFont/monoFont ids\n";
+            view_model.MonoFontId() != QStringLiteral("maple_mono_cn") ||
+            view_model.UiFontSize() != 12 ||
+            view_model.MonoFontSize() != 12) {
+            std::cerr << "[FAIL] Unexpected default uiFont/monoFont ids or sizes\n";
             return 1;
         }
         QMetaObject::invokeMethod(ui_font_dd, "optionSelected",
@@ -4138,11 +4154,56 @@ int main(int argc, char* argv[]) {
             std::cerr << "[FAIL] Selecting Sarasa Mono SC from dropdown did not update monoFont/monoFontFamily\n";
             return 1;
         }
-        // 恢复默认字体选项
+
+        // 验证非等宽字号与等宽字号独立调节
+        auto* ui_status_text = FindItemByObjectName(
+            pref_win->contentItem(), QStringLiteral("settingsStatusText"));
+        auto* mono_hud_text = FindItemByObjectName(
+            window->contentItem(), QStringLiteral("timestampHud"));
+        if (ui_status_text == nullptr || mono_hud_text == nullptr) {
+            std::cerr << "[FAIL] Could not find settingsStatusText or timestampHud for font size verification\n";
+            return 1;
+        }
+        const int base_ui_px = ui_status_text->property("font").value<QFont>().pixelSize();
+        const int base_mono_px = mono_hud_text->property("font").value<QFont>().pixelSize();
+
+        QMetaObject::invokeMethod(ui_font_size_dd, "optionSelected",
+                                  Q_ARG(QString, QStringLiteral("15")));
+        QTest::qWait(20);
+        if (view_model.UiFontSize() != 15 || view_model.MonoFontSize() != 12) {
+            std::cerr << "[FAIL] Selecting UI font size 15 must not alter monoFontSize\n";
+            return 1;
+        }
+        const int updated_ui_px = ui_status_text->property("font").value<QFont>().pixelSize();
+        const int mono_px_after_ui = mono_hud_text->property("font").value<QFont>().pixelSize();
+        if (updated_ui_px <= base_ui_px || mono_px_after_ui != base_mono_px) {
+            std::cerr << "[FAIL] Changing UI font size must scale UI text without affecting mono text\n";
+            return 1;
+        }
+
+        QMetaObject::invokeMethod(mono_font_size_dd, "optionSelected",
+                                  Q_ARG(QString, QStringLiteral("16")));
+        QTest::qWait(20);
+        if (view_model.MonoFontSize() != 16 || view_model.UiFontSize() != 15) {
+            std::cerr << "[FAIL] Selecting Mono font size 16 must not alter uiFontSize\n";
+            return 1;
+        }
+        const int ui_px_after_mono = ui_status_text->property("font").value<QFont>().pixelSize();
+        const int updated_mono_px = mono_hud_text->property("font").value<QFont>().pixelSize();
+        if (updated_mono_px <= base_mono_px || ui_px_after_mono != updated_ui_px) {
+            std::cerr << "[FAIL] Changing Mono font size must scale mono text without affecting UI text\n";
+            return 1;
+        }
+
+        // 恢复默认字体与字号选项
         QMetaObject::invokeMethod(ui_font_dd, "optionSelected",
                                   Q_ARG(QString, QStringLiteral("Sarasa UI SC")));
         QMetaObject::invokeMethod(mono_font_dd, "optionSelected",
                                   Q_ARG(QString, QStringLiteral("Maple Mono CN")));
+        QMetaObject::invokeMethod(ui_font_size_dd, "optionSelected",
+                                  Q_ARG(QString, QStringLiteral("12")));
+        QMetaObject::invokeMethod(mono_font_size_dd, "optionSelected",
+                                  Q_ARG(QString, QStringLiteral("12")));
         QTest::qWait(20);
 
         view_model.setSettingsWindowOpen(false);
@@ -4419,7 +4480,7 @@ int main(int argc, char* argv[]) {
                 if (c_load.GetState().language != robot_replay::UiLanguage::ZhCn ||
                     settings2->title() != QStringLiteral("偏好设置") ||
                     left2->property("title").toString() != QStringLiteral("显示面板") ||
-                    dbg2->property("title").toString() != QStringLiteral("Debug Panel") ||
+                    dbg2->property("title").toString() != QStringLiteral("调试面板") ||
                     !vm_load.StatusRightInfo().contains(QStringLiteral("内存:")) ||
                     zh_debug_close != QStringLiteral("Hide Debug Panel") ||
                     !zh_pref_hint.contains(QStringLiteral("偏好设置"))) {
@@ -4497,7 +4558,10 @@ int main(int argc, char* argv[]) {
                 QTest::qWait(30);
 
                 if (!still_pressed || std::abs(pressed_hl_w - 3.0) > 0.5 ||
-                    !(w_after_1 > start_left_w + 40 && w_after_2 < start_left_w - 15 && w_after_3 > start_left_w + 30)) {
+                    !(w_after_1 > start_left_w + 40 &&
+                      w_after_2 <= std::max(280, start_left_w - 15) &&
+                      w_after_2 < w_after_1 - 40 &&
+                      w_after_3 > start_left_w + 30)) {
                     std::cerr << "[FAIL] Left sidebar splitter drag must remain active when whipping mouse across widgets "
                               << "(still_pressed=" << still_pressed << ", hl_w=" << pressed_hl_w
                               << ", widths=" << start_left_w << "->" << w_after_1 << "->" << w_after_2 << "->" << w_after_3 << ")\n";

@@ -18,7 +18,7 @@ Window {
     signal cancelRequested()
 
     readonly property int contentPadding: Theme.spacingMd
-    readonly property int rowWidth: 316
+    readonly property int rowWidth: Theme.dp(316)
     readonly property int targetWidth: rowWidth + contentPadding * 2
     readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2
 

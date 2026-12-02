@@ -1,5 +1,7 @@
 #include "app/font_loader.h"
 
+#include <algorithm>
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
@@ -90,12 +92,12 @@ QString LoadedFontFamilies::ResolveMonoFamily(const QString& font_id) const {
     return mono_family.isEmpty() ? QStringLiteral("Maple Mono CN") : mono_family;
 }
 
-void ApplyDefaultApplicationFont(const QString& family) {
+void ApplyDefaultApplicationFont(const QString& family, int pixel_size) {
     if (qGuiApp == nullptr || family.isEmpty()) {
         return;
     }
     QFont default_font(family);
-    default_font.setPixelSize(12);
+    default_font.setPixelSize(std::clamp(pixel_size, 8, 24));
     qGuiApp->setFont(default_font);
 }
 

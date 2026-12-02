@@ -10,7 +10,7 @@ Item {
     property bool readOnly: false
     property bool showFrame: true
     property bool monospace: false
-    property int fontSize: Theme.fontSizeSm
+    property int fontSize: monospace ? Theme.monoFontSizeSm : Theme.fontSizeSm
     property int fontWeight: Font.Normal
     property int horizontalAlignment: TextInput.AlignLeft
     property color textColor: Theme.textPrimary

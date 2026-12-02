@@ -30,6 +30,10 @@ constexpr int MIN_LEFT_PANEL_WIDTH = 210;
 constexpr int MAX_LEFT_PANEL_WIDTH = 480;
 constexpr int MIN_RIGHT_PANEL_WIDTH = 240;
 constexpr int MAX_RIGHT_PANEL_WIDTH = 640;
+constexpr int DEFAULT_UI_FONT_SIZE = 12;
+constexpr int DEFAULT_MONO_FONT_SIZE = 12;
+constexpr int MIN_FONT_SIZE = 8;
+constexpr int MAX_FONT_SIZE = 24;
 
 // 显示坐标系枚举
 enum class CoordFrame { BaseLink, Map };
@@ -42,6 +46,9 @@ enum class IconStyle { Rounded, Borderless };
 
 // 界面布局密度枚举（紧凑工业风 / 宽松舒适布局）
 enum class LayoutDensity { Compact, Comfortable };
+
+// 界面缩放比枚举（100% / 125% / 150%）
+enum class UiScale { Scale100, Scale125, Scale150 };
 
 // 界面语言枚举（英文 / 简体中文）
 enum class UiLanguage { En, ZhCn };
@@ -60,6 +67,15 @@ inline bool TryParseUiFontId(const std::string& text, std::string& out_id) {
 inline bool TryParseMonoFontId(const std::string& text, std::string& out_id) {
     if (text == "maple_mono_cn" || text == "sarasa_mono_sc") {
         out_id = text;
+        return true;
+    }
+    return false;
+}
+
+// 校验字体字号（单位：px）
+inline bool TryParseFontSize(int raw, int& out_size) {
+    if (raw >= MIN_FONT_SIZE && raw <= MAX_FONT_SIZE) {
+        out_size = raw;
         return true;
     }
     return false;
@@ -274,6 +290,46 @@ inline bool TryParseLayoutDensity(const std::string& text, LayoutDensity& out_de
     return false;
 }
 
+inline std::string UiScaleToString(UiScale scale) {
+    switch (scale) {
+        case UiScale::Scale100:
+            return "100%";
+        case UiScale::Scale125:
+            return "125%";
+        case UiScale::Scale150:
+            return "150%";
+    }
+    return "100%";
+}
+
+inline double UiScaleToFactor(UiScale scale) {
+    switch (scale) {
+        case UiScale::Scale100:
+            return 1.0;
+        case UiScale::Scale125:
+            return 1.25;
+        case UiScale::Scale150:
+            return 1.5;
+    }
+    return 1.0;
+}
+
+inline bool TryParseUiScale(const std::string& text, UiScale& out_scale) {
+    if (text == "100%" || text == "100" || text == "1.0" || text == "1") {
+        out_scale = UiScale::Scale100;
+        return true;
+    }
+    if (text == "125%" || text == "125" || text == "1.25") {
+        out_scale = UiScale::Scale125;
+        return true;
+    }
+    if (text == "150%" || text == "150" || text == "1.5") {
+        out_scale = UiScale::Scale150;
+        return true;
+    }
+    return false;
+}
+
 inline std::string UiLanguageToString(UiLanguage lang) {
     switch (lang) {
         case UiLanguage::En:
@@ -369,10 +425,13 @@ struct AppState {
     ThemeMode theme = ThemeMode::Dark;
     IconStyle icon_style = IconStyle::Rounded;
     LayoutDensity layout_density = LayoutDensity::Compact;
+    UiScale ui_scale = UiScale::Scale100;
     UiLanguage language = UiLanguage::En;
     AsyncLoadMode async_load_mode = AsyncLoadMode::FullSpeed;
     std::string ui_font = "sarasa_ui_sc";
     std::string mono_font = "maple_mono_cn";
+    int ui_font_size = DEFAULT_UI_FONT_SIZE;
+    int mono_font_size = DEFAULT_MONO_FONT_SIZE;
     std::string active_workspace = "default";
     std::vector<std::string> available_workspaces = {"default"};
     std::vector<std::string> recent_log_directories;
@@ -425,10 +484,13 @@ struct AppState {
         root.SetField("theme", ThemeModeToString(theme));
         root.SetField("icon_style", IconStyleToString(icon_style));
         root.SetField("layout_density", LayoutDensityToString(layout_density));
+        root.SetField("ui_scale", UiScaleToString(ui_scale));
         root.SetField("language", UiLanguageToString(language));
         root.SetField("async_load_mode", AsyncLoadModeToString(async_load_mode));
         root.SetField("ui_font", ui_font);
         root.SetField("mono_font", mono_font);
+        root.SetField("ui_font_size", ui_font_size);
+        root.SetField("mono_font_size", mono_font_size);
         root.SetField("active_workspace", active_workspace);
 
         JsonValue ws_arr = JsonValue::MakeArray();

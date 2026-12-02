@@ -442,4 +442,15 @@ bool TriggerNativeMenuItem(const QString& item_id) {
     return true;
 }
 
+void AttachNativeMainWindow(QWindow* /*main_window*/) {}
+
+void DetachNativeMainWindow() {}
+
+QPointF GetNativeWindowGlobalOrigin(QWindow* window) {
+    if (window == nullptr) {
+        return QPointF();
+    }
+    return QPointF(window->x(), window->y());
+}
+
 }  // namespace robot_replay

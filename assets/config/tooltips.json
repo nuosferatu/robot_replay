@@ -203,6 +203,10 @@
     "layout_density_label": "Choose UI layout density: 'Compact' maximizes information density, while 'Comfortable' increases control sizes and spacing.",
     "layout_density_compact": "Compact: traditional high-density industrial layout with tight control heights and spacing.",
     "layout_density_comfortable": "Comfortable: relaxed layout with taller controls, wider click targets, and more breathing room between elements.",
+    "ui_scale_label": "Choose the overall UI scaling factor (100%, 125%, or 150%) for fonts, controls, and panels without affecting 3D viewport sharpness.",
+    "ui_scale_100": "100%: default native 1:1 UI scaling.",
+    "ui_scale_125": "125%: moderately enlarged UI fonts, controls, and panels for high-resolution displays.",
+    "ui_scale_150": "150%: large UI scaling for 4K / high-DPI monitors or easier readability.",
     "app_icon_label": "Choose how the Robot Replay application icon is presented in the macOS Dock and app switcher.",
     "app_icon_rounded": "Display the Robot Replay icon inside a rounded dark tile background.",
     "app_icon_borderless": "Display the Robot Replay icon directly without a surrounding background tile.",
@@ -213,7 +217,9 @@
     "async_load_full_speed": "Full Speed: load and reorder all log files in the background as fast as possible once playback starts.",
     "async_load_adaptive": "Adaptive: pace background loading to whichever consumer advances faster (playback or simulation), pausing when buffered data is sufficient and loading more on demand.",
     "ui_font_label": "Choose the non-monospace UI font used for menus, labels, panels, and dialogs.",
-    "mono_font_label": "Choose the monospace font used for numeric readouts, timestamps, logs, and timeline rulers."
+    "ui_font_size": "Adjust the pixel size of the non-monospace UI font across menus, labels, panels, and dialogs.",
+    "mono_font_label": "Choose the monospace font used for numeric readouts, timestamps, logs, and timeline rulers.",
+    "mono_font_size": "Adjust the pixel size of the monospace font used for numeric readouts, timestamps, logs, and timeline rulers."
   },
   "config": {
     "default_hint": "Hover over any workspace parameter to view its detailed description.",

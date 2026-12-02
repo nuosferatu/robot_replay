@@ -4,6 +4,7 @@
 #include <functional>
 #include <vector>
 
+#include <QPointF>
 #include <QString>
 #include <QStringList>
 #include <QVariantList>
@@ -50,6 +51,11 @@ void SyncNativeMenuBar(const QVariantList& menus,
 void ClearNativeMenuBar();
 QVariantList GetNativeMenuBarModel();
 bool TriggerNativeMenuItem(const QString& item_id);
+
+// 原生主窗口宿主挂载与解绑（Linux X11 下用于 GTK3 GNOME HeaderBar + 可折叠菜单托管，其他平台空实现）
+void AttachNativeMainWindow(QWindow* main_window);
+void DetachNativeMainWindow();
+QPointF GetNativeWindowGlobalOrigin(QWindow* window);
 
 }  // namespace robot_replay
 

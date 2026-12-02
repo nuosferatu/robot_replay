@@ -15,8 +15,8 @@ Window {
     signal closeRequested()
 
     readonly property int contentPadding: Theme.spacingLg
-    // 严格锁定 3:2 宽高比（紧凑 390x260，宽松 450x300），与中/英文文本换行解耦
-    readonly property int targetWidth: Theme.isComfortable ? 450 : 390
+    // 严格锁定 3:2 宽高比（紧凑 390x260，宽松 450x300，按 uiScale 同步缩放），与中/英文文本换行解耦
+    readonly property int targetWidth: Theme.dp(Theme.isComfortable ? 450 : 390)
     readonly property int targetHeight: targetWidth * 2 / 3
 
     width: targetWidth
@@ -63,8 +63,8 @@ Window {
                 id: appIcon
                 objectName: "aboutAppIcon"
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 72
-                height: 72
+                width: Theme.dp(72)
+                height: Theme.dp(72)
                 source: "qrc:/ui_icons/robot-replay.png"
                 fillMode: Image.PreserveAspectFit
                 smooth: true
@@ -76,7 +76,7 @@ Window {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "Robot Replay"
                 font.family: Theme.fontFamily
-                font.pixelSize: 16
+                font.pixelSize: Theme.uiFontPx(16)
                 font.weight: Font.Bold
                 color: Theme.textPrimary
             }

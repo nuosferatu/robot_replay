@@ -50,6 +50,13 @@ RUN set -eux; \
     libvulkan-dev \
     libxkbcommon-dev \
     libxkbcommon-x11-dev \
+    # GNOME 原生标题栏与可折叠菜单（GTK3 + X11 + 主题/图标/SVG 渲染）
+    libgtk-3-dev \
+    libx11-dev \
+    yaru-theme-gtk \
+    yaru-theme-icon \
+    adwaita-icon-theme \
+    librsvg2-common \
     # Qt6 Linux X11/XCB 与 Wayland 运行时依赖（Qt 6.5+ 必需 libxcb-cursor0）
     libxcb-cursor0 \
     libxcb-glx0 \

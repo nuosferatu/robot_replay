@@ -236,7 +236,9 @@ Rectangle {
                         lineHeight: root.multiline ? 1.25 : 1.0
                         text: modelData.label || ""
                         font.family: Boolean(modelData.monospace) ? Theme.monoFontFamily : Theme.fontFamily
-                        font.pixelSize: root.deletable ? Theme.fontSizeXs : Theme.fontSizeSm
+                        font.pixelSize: Boolean(modelData.monospace)
+                                            ? (root.deletable ? Theme.monoFontSizeXs : Theme.monoFontSizeSm)
+                                            : (root.deletable ? Theme.fontSizeXs : Theme.fontSizeSm)
                         font.weight: Boolean(modelData.checked) ? Font.DemiBold : Font.Normal
                         color: itemRow.isEnabled ? Theme.textPrimary : Theme.textMuted
                     }

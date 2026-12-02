@@ -522,7 +522,7 @@ Window {
                             anchors.verticalCenter: parent.verticalCenter
                             text: tracksWindow.formatTs(tracksWindow.viewStartTsMs)
                             font.family: Theme.monoFontFamily
-                            font.pixelSize: 10
+                            font.pixelSize: Theme.monoFontSizeTiny
                             color: Theme.textMuted
                         }
 
@@ -535,7 +535,7 @@ Window {
                                          (AppViewModel.loadingPaused ? I18n.tr("tracks.buffered_suffix") : I18n.tr("tracks.loading_suffix")))
                                       : (I18n.tr("tracks.current_prefix") + tracksWindow.formatTs(AppViewModel.currentTsMs))
                             font.family: Theme.monoFontFamily
-                            font.pixelSize: 10
+                            font.pixelSize: Theme.monoFontSizeTiny
                             color: Theme.textSecondary
                         }
 
@@ -546,7 +546,7 @@ Window {
                             anchors.verticalCenter: parent.verticalCenter
                             text: tracksWindow.formatTs(tracksWindow.viewEndTsMs)
                             font.family: Theme.monoFontFamily
-                            font.pixelSize: 10
+                            font.pixelSize: Theme.monoFontSizeTiny
                             color: Theme.textMuted
                         }
                     }
@@ -584,7 +584,7 @@ Window {
                             anchors.verticalCenter: parent.verticalCenter
                             text: I18n.tr("tracks.ruler")
                             font.family: Theme.fontFamily
-                            font.pixelSize: 10
+                            font.pixelSize: Theme.fontSizeTiny
                             font.weight: Font.Medium
                             color: Theme.textMuted
                         }
@@ -605,7 +605,7 @@ Window {
                                               : ""))
                                       : "--"
                             font.family: Theme.monoFontFamily
-                            font.pixelSize: 10
+                            font.pixelSize: Theme.monoFontSizeTiny
                             color: Theme.textSecondary
                         }
 
@@ -651,6 +651,7 @@ Window {
                             hoverActive: tracksWindow.rulerHoverActive
                             hoverX: tracksWindow.rulerHoverX
                             monoFontFamily: Theme.monoFontFamily
+                            monoFontPixelSize: Theme.monoFontSizeTiny
                         }
 
                         MouseArea {
@@ -812,7 +813,7 @@ Window {
                                         objectName: "tracksZoomLabel"
                                         text: tracksWindow.zoomFactor.toFixed(1) + "x"
                                         font.family: Theme.monoFontFamily
-                                        font.pixelSize: 10
+                                        font.pixelSize: Theme.monoFontSizeTiny
                                         color: tracksWindow.isZoomed ? Theme.accent : Theme.textMuted
                                         anchors.verticalCenter: parent.verticalCenter
                                     }
@@ -841,7 +842,7 @@ Window {
                                 width: parent.width
                                 text: I18n.tr("tracks.minimap_hint")
                                 font.family: Theme.fontFamily
-                                font.pixelSize: 10
+                                font.pixelSize: Theme.fontSizeTiny
                                 color: Theme.textMuted
                                 elide: Text.ElideRight
                             }
@@ -1088,7 +1089,7 @@ Window {
                                             elide: Text.ElideMiddle
                                             text: rowRoot.modelData.topic || ""
                                             font.family: Theme.monoFontFamily
-                                            font.pixelSize: Theme.fontSizeXs
+                                            font.pixelSize: Theme.monoFontSizeXs
                                             color: Theme.textPrimary
                                         }
 
@@ -1788,7 +1789,7 @@ Window {
                                     width: parent.width
                                     text: tracksWindow.selectedItemDetail.topic || ""
                                     font.family: Theme.monoFontFamily
-                                    font.pixelSize: Theme.fontSizeXs
+                                    font.pixelSize: Theme.monoFontSizeXs
                                     font.weight: Font.DemiBold
                                     color: Theme.textPrimary
                                     wrapMode: Text.WrapAnywhere
@@ -1812,7 +1813,7 @@ Window {
                                             anchors.centerIn: parent
                                             text: tracksWindow.selectedItemDetail.dataType || ""
                                             font.family: Theme.monoFontFamily
-                                            font.pixelSize: 10
+                                            font.pixelSize: Theme.monoFontSizeTiny
                                             color: Theme.textPrimary
                                         }
                                     }
@@ -1833,7 +1834,7 @@ Window {
                                                       ? (Math.round(tracksWindow.selectedItemDetail.timestampMs) + " ms")
                                                       : "--"
                                             font.family: Theme.monoFontFamily
-                                            font.pixelSize: 10
+                                            font.pixelSize: Theme.monoFontSizeTiny
                                             color: Theme.textSecondary
                                         }
                                     }
@@ -1852,7 +1853,7 @@ Window {
                                             text: (tracksWindow.selectedItemDetail.recordCount || 0) + I18n.tr("tracks.rec_suffix") +
                                                   (tracksWindow.selectedItemDetail.memoryText || "0 B")
                                             font.family: Theme.monoFontFamily
-                                            font.pixelSize: 10
+                                            font.pixelSize: Theme.monoFontSizeTiny
                                             color: Theme.textMuted
                                         }
                                     }
@@ -1897,7 +1898,7 @@ Window {
                                             text: I18n.tr("tracks.arrival_prefix") + Math.round(modelData.arrivalTsMs || 0) + " ms  (" +
                                                   (modelData.memoryText || "0 B") + ")"
                                             font.family: Theme.monoFontFamily
-                                            font.pixelSize: 10
+                                            font.pixelSize: Theme.monoFontSizeTiny
                                             color: Theme.textMuted
                                             anchors.verticalCenter: parent.verticalCenter
                                         }
@@ -1921,7 +1922,7 @@ Window {
                                             anchors.margins: 5
                                             text: modelData.textContent || ""
                                             font.family: Theme.monoFontFamily
-                                            font.pixelSize: 10
+                                            font.pixelSize: Theme.monoFontSizeTiny
                                             color: Theme.textPrimary
                                             wrapMode: Text.WrapAnywhere
                                         }
@@ -1945,7 +1946,7 @@ Window {
                                                     width: Math.min(108, Math.floor(parent.width * 0.42))
                                                     text: modelData.key || ""
                                                     font.family: Theme.monoFontFamily
-                                                    font.pixelSize: 10
+                                                    font.pixelSize: Theme.monoFontSizeTiny
                                                     color: Theme.textMuted
                                                     elide: Text.ElideRight
                                                 }
@@ -1954,7 +1955,7 @@ Window {
                                                     width: Math.max(40, parent.width - Math.min(108, Math.floor(parent.width * 0.42)) - 6)
                                                     text: modelData.value || ""
                                                     font.family: Theme.monoFontFamily
-                                                    font.pixelSize: 10
+                                                    font.pixelSize: Theme.monoFontSizeTiny
                                                     color: Theme.textPrimary
                                                     wrapMode: Text.WrapAnywhere
                                                 }
@@ -1980,7 +1981,7 @@ Window {
                                                     width: parent.width
                                                     text: (modelData.key || "") + ": " + (modelData.path || "")
                                                     font.family: Theme.monoFontFamily
-                                                    font.pixelSize: 10
+                                                    font.pixelSize: Theme.monoFontSizeTiny
                                                     color: Theme.textSecondary
                                                     wrapMode: Text.WrapAnywhere
                                                 }
@@ -2028,7 +2029,7 @@ Window {
                                             Text {
                                                 text: I18n.tr("tracks.samples")
                                                 font.family: Theme.fontFamily
-                                                font.pixelSize: 10
+                                                font.pixelSize: Theme.fontSizeTiny
                                                 font.weight: Font.DemiBold
                                                 color: Theme.textMuted
                                             }
@@ -2041,7 +2042,7 @@ Window {
                                                     width: sampleCol.width
                                                     text: modelData
                                                     font.family: Theme.monoFontFamily
-                                                    font.pixelSize: 10
+                                                    font.pixelSize: Theme.monoFontSizeTiny
                                                     color: Theme.textSecondary
                                                     wrapMode: Text.WrapAnywhere
                                                 }
@@ -2098,7 +2099,7 @@ Window {
                                         wrapMode: TextEdit.WrapAnywhere
                                         text: tracksWindow.selectedItemDetail.jsonText || ""
                                         font.family: Theme.monoFontFamily
-                                        font.pixelSize: 10
+                                        font.pixelSize: Theme.monoFontSizeTiny
                                         color: Theme.textSecondary
                                     }
                                 }
@@ -2135,7 +2136,7 @@ Window {
                     anchors.centerIn: parent
                     text: tracksWindow.formatTs(tracksWindow.rulerHoverTsMs)
                     font.family: Theme.monoFontFamily
-                    font.pixelSize: 10
+                    font.pixelSize: Theme.monoFontSizeTiny
                     color: Theme.textPrimary
                 }
             }
@@ -2174,7 +2175,7 @@ Window {
                     anchors.centerIn: parent
                     text: tracksWindow.formatTs(tracksWindow.tickTooltipTsMs)
                     font.family: Theme.monoFontFamily
-                    font.pixelSize: 10
+                    font.pixelSize: Theme.monoFontSizeTiny
                     color: Theme.textPrimary
                 }
             }

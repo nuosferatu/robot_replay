@@ -16,10 +16,13 @@ struct AppPreferences {
     ThemeMode theme = ThemeMode::Dark;
     IconStyle icon_style = IconStyle::Rounded;
     LayoutDensity layout_density = LayoutDensity::Compact;
+    UiScale ui_scale = UiScale::Scale100;
     UiLanguage language = UiLanguage::En;
     AsyncLoadMode async_load_mode = AsyncLoadMode::FullSpeed;
     std::string ui_font = "sarasa_ui_sc";
     std::string mono_font = "maple_mono_cn";
+    int ui_font_size = DEFAULT_UI_FONT_SIZE;
+    int mono_font_size = DEFAULT_MONO_FONT_SIZE;
     std::string normal_speed = "1x";
     bool max_speed_mode = false;
     std::vector<std::string> recent_log_directories;

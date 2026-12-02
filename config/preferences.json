@@ -2,17 +2,21 @@
     "async_load_mode": "full_speed",
     "confirm_unsaved_workspace": false,
     "icon_style": "borderless",
-    "language": "zh_CN",
-    "last_workspace": "grpc_echo_test",
-    "layout_density": "compact",
+    "language": "en",
+    "last_workspace": "tof_dynamic_obstacle",
+    "layout_density": "comfortable",
     "max_speed_mode": false,
     "mono_font": "maple_mono_cn",
+    "mono_font_size": 12,
     "normal_speed": "32x",
     "recent_log_directories": [
+        "/workspace/COPY_LOG_HERE/000218.20261123113518944_SIMU0123456789_2026112323PRI_Nezha_M_merged",
         "/Users/wyh/code/robot_replay/sample_data/new_data",
         "/workspace/COPY_LOG_HERE/LB202S93800083_20261130_cnbj2_crag_d7bcc47325234dd1bcce6e3b64003fb620261130173438/000013.20261130085606185_NEZHA000000S05_2026113002PRI_Nezha_M",
         "/Users/wyh/code/robot_replay/sample_data/demo_run"
     ],
     "theme": "dark",
-    "ui_font": "sarasa_ui_sc"
+    "ui_font": "sarasa_ui_sc",
+    "ui_font_size": 14,
+    "ui_scale": "100%"
 }

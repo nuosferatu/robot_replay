@@ -189,6 +189,10 @@
     "layout_density_label": "选择界面布局密度：“紧凑”最大化信息密度，“舒适”增大控件尺寸与间距。",
     "layout_density_compact": "紧凑：传统高信息密度工业风布局，控件高度与间距更紧凑。",
     "layout_density_comfortable": "舒适：更宽松的布局，控件更高、点击热区更大、元素留白更充裕。",
+    "ui_scale_label": "选择界面整体缩放比例（100%、125% 或 150%），实时缩放字体、控件与面板而不影响 3D 视口清晰度。",
+    "ui_scale_100": "100%：默认 1:1 原生界面比例。",
+    "ui_scale_125": "125%：适度放大界面字体、控件与面板，适合高分辨率屏幕。",
+    "ui_scale_150": "150%：较大界面缩放，适合 4K 高分屏或更远距离阅读。",
     "app_icon_label": "选择 Robot Replay 应用图标在 macOS Dock 与应用切换器中的展示样式。",
     "app_icon_rounded": "在圆角深色底板内展示 Robot Replay 图标。",
     "app_icon_borderless": "直接展示无底板背景的 Robot Replay 图标。",
@@ -199,7 +203,9 @@
     "async_load_full_speed": "全速：回放开始后尽快在后台加载并重排所有日志文件。",
     "async_load_adaptive": "自适应：按回放与仿真中较快一方的进度自动调节后台加载，缓冲充足时暂停、需要时继续加载。",
     "ui_font_label": "选择界面菜单、标签、面板与弹窗使用的非等宽字体。",
-    "mono_font_label": "选择数值读数、时间戳、日志与时间轴刻度使用的等宽字体。"
+    "ui_font_size": "调节界面菜单、标签、面板与弹窗使用的非等宽字体字号（px）。",
+    "mono_font_label": "选择数值读数、时间戳、日志与时间轴刻度使用的等宽字体。",
+    "mono_font_size": "调节数值读数、时间戳、日志与时间轴刻度使用的等宽字体字号（px）。"
   },
   "config": {
     "default_hint": "悬停在任意工作区参数上以查看详细说明。",

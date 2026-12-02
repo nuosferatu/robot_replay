@@ -789,13 +789,31 @@ void TestPreferencesAndWorkspacePersistence() {
         ExpectTrue(c1.ExecuteCommand("ui.set_confirm_unsaved_workspace", prompt_args).ok,
                    "enable confirm_unsaved_workspace");
 
-        // 修改非等宽与等宽字体偏好，验证可持久化至 preferences.json
+        // 修改非等宽与等宽字体偏好及其字号，验证可持久化至 preferences.json
         robot_replay::JsonValue ui_font_args = robot_replay::JsonValue::MakeObject();
         ui_font_args.SetField("font", "ibm_plex_sans_sc");
         ExpectTrue(c1.ExecuteCommand("ui.set_ui_font", ui_font_args).ok, "set ui_font");
         robot_replay::JsonValue mono_font_args = robot_replay::JsonValue::MakeObject();
         mono_font_args.SetField("font", "sarasa_mono_sc");
         ExpectTrue(c1.ExecuteCommand("ui.set_mono_font", mono_font_args).ok, "set mono_font");
+
+        robot_replay::JsonValue ui_font_size_args = robot_replay::JsonValue::MakeObject();
+        ui_font_size_args.SetField("size", 15);
+        ExpectTrue(c1.ExecuteCommand("ui.set_ui_font_size", ui_font_size_args).ok,
+                   "set ui_font_size");
+        robot_replay::JsonValue mono_font_size_args = robot_replay::JsonValue::MakeObject();
+        mono_font_size_args.SetField("size", 14);
+        ExpectTrue(c1.ExecuteCommand("ui.set_mono_font_size", mono_font_size_args).ok,
+                   "set mono_font_size");
+
+        robot_replay::JsonValue bad_size_low = robot_replay::JsonValue::MakeObject();
+        bad_size_low.SetField("size", 4);
+        ExpectTrue(!c1.ExecuteCommand("ui.set_ui_font_size", bad_size_low).ok,
+                   "ui.set_ui_font_size should reject < 8");
+        robot_replay::JsonValue bad_size_high = robot_replay::JsonValue::MakeObject();
+        bad_size_high.SetField("size", 100);
+        ExpectTrue(!c1.ExecuteCommand("ui.set_mono_font_size", bad_size_high).ok,
+                   "ui.set_mono_font_size should reject > 24");
 
         // 此时工作区存在未保存布局与视角修改，显式执行 workspace.save_layout 后一并落盘并清除脏标记
         ExpectTrue(c1.GetState().workspace_modified,
@@ -849,6 +867,10 @@ void TestPreferencesAndWorkspacePersistence() {
                    "restored ui_font preference should be ibm_plex_sans_sc");
         ExpectTrue(st.mono_font == "sarasa_mono_sc",
                    "restored mono_font preference should be sarasa_mono_sc");
+        ExpectTrue(st.ui_font_size == 15,
+                   "restored ui_font_size preference should be 15");
+        ExpectTrue(st.mono_font_size == 14,
+                   "restored mono_font_size preference should be 14");
         ExpectTrue(c2.Playback().GetState().target_speed == "MAX",
                    "restored speed should remain MAX");
         ExpectTrue(c2.Playback().GetState().last_normal_speed == "8x",

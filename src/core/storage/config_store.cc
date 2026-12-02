@@ -218,6 +218,12 @@ bool ConfigStore::LoadPreferences(AppPreferences& out_prefs) const {
             out_prefs.layout_density = density;
         }
     }
+    if (const auto* v = parsed->FindField("ui_scale"); v && v->AsString()) {
+        UiScale scale = UiScale::Scale100;
+        if (TryParseUiScale(*v->AsString(), scale)) {
+            out_prefs.ui_scale = scale;
+        }
+    }
     if (const auto* v = parsed->FindField("language"); v && v->AsString()) {
         UiLanguage lang = UiLanguage::En;
         if (TryParseUiLanguage(*v->AsString(), lang)) {
@@ -240,6 +246,18 @@ bool ConfigStore::LoadPreferences(AppPreferences& out_prefs) const {
         std::string font_id;
         if (TryParseMonoFontId(*v->AsString(), font_id)) {
             out_prefs.mono_font = std::move(font_id);
+        }
+    }
+    if (const auto* v = parsed->FindField("ui_font_size"); v && v->AsInt()) {
+        int font_size = DEFAULT_UI_FONT_SIZE;
+        if (TryParseFontSize(static_cast<int>(*v->AsInt()), font_size)) {
+            out_prefs.ui_font_size = font_size;
+        }
+    }
+    if (const auto* v = parsed->FindField("mono_font_size"); v && v->AsInt()) {
+        int font_size = DEFAULT_MONO_FONT_SIZE;
+        if (TryParseFontSize(static_cast<int>(*v->AsInt()), font_size)) {
+            out_prefs.mono_font_size = font_size;
         }
     }
     // 播放速度记忆：优先读取 normal_speed + max_speed_mode，兼容读取旧版 last_speed / last_normal_speed
@@ -311,10 +329,13 @@ bool ConfigStore::SavePreferences(const AppPreferences& prefs) const {
     root.SetField("theme", ThemeModeToString(prefs.theme));
     root.SetField("icon_style", IconStyleToString(prefs.icon_style));
     root.SetField("layout_density", LayoutDensityToString(prefs.layout_density));
+    root.SetField("ui_scale", UiScaleToString(prefs.ui_scale));
     root.SetField("language", UiLanguageToString(prefs.language));
     root.SetField("async_load_mode", AsyncLoadModeToString(prefs.async_load_mode));
     root.SetField("ui_font", prefs.ui_font);
     root.SetField("mono_font", prefs.mono_font);
+    root.SetField("ui_font_size", prefs.ui_font_size);
+    root.SetField("mono_font_size", prefs.mono_font_size);
     root.SetField("confirm_unsaved_workspace", prefs.confirm_unsaved_workspace);
     root.SetField("last_workspace", prefs.last_workspace);
     root.SetField("normal_speed", prefs.normal_speed.empty() ? "1x" : prefs.normal_speed);

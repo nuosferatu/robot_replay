@@ -18,7 +18,29 @@ Window {
     readonly property int rowHeight: Math.max(Theme.controlHeight, Theme.cardHeaderHeight + 2)
     readonly property int themeOptionWidth: Theme.settingsOptionWidth
     readonly property int iconOptionWidth: Theme.settingsOptionWidth
-    readonly property int fontDropdownWidth: settingsWindow.themeOptionWidth * 2 + Theme.radioItemSpacing + Theme.radioFramePadding * 2
+    readonly property int defaultControlColWidth: settingsWindow.themeOptionWidth * 2 + Theme.radioItemSpacing + Theme.radioFramePadding * 2
+    property real customLabelRatio: -1
+    readonly property int minLabelColWidth: Theme.dp(72)
+    readonly property int minControlColWidth: Theme.dp(150)
+    readonly property int maxLabelColWidth: Math.max(minLabelColWidth, rowWidth - minControlColWidth)
+    readonly property int labelColWidth: Math.max(
+        minLabelColWidth,
+        Math.min(
+            maxLabelColWidth,
+            customLabelRatio >= 0
+                ? Math.round(rowWidth * customLabelRatio)
+                : (rowWidth - defaultControlColWidth)
+        )
+    )
+    readonly property int controlColWidth: Math.max(minControlColWidth, rowWidth - labelColWidth)
+    readonly property int fontSizeDropdownWidth: Math.min(
+        Theme.dp(Theme.isComfortable ? 72 : 58),
+        Math.max(Theme.dp(48), Math.floor(controlColWidth * 0.34))
+    )
+    readonly property int fontDropdownWidth: Math.max(
+        Theme.dp(80),
+        controlColWidth - fontSizeDropdownWidth - Theme.spacingXs
+    )
     readonly property int statusBarHeight: Theme.settingsStatusBarHeight
     readonly property int targetWidth: rowWidth + contentPadding * 2
     readonly property int targetHeight: contentColumn.implicitHeight + contentPadding * 2 + statusBarHeight
@@ -33,6 +55,7 @@ Window {
         { id: "maple_mono_cn", label: "Maple Mono CN" },
         { id: "sarasa_mono_sc", label: "Sarasa Mono SC" }
     ]
+    readonly property var fontSizeOptions: ["9", "10", "11", "12", "13", "14", "15", "16", "18", "20"]
 
     function fontLabelById(items, fontId) {
         for (let i = 0; i < items.length; ++i) {
@@ -60,9 +83,19 @@ Window {
         return list
     }
 
-    function closeAllDropdowns() {
-        uiFontDropdown.expanded = false
-        monoFontDropdown.expanded = false
+    function closeAllDropdowns(exceptDropdown) {
+        if (uiFontDropdown !== exceptDropdown) {
+            uiFontDropdown.expanded = false
+        }
+        if (uiFontSizeDropdown !== exceptDropdown) {
+            uiFontSizeDropdown.expanded = false
+        }
+        if (monoFontDropdown !== exceptDropdown) {
+            monoFontDropdown.expanded = false
+        }
+        if (monoFontSizeDropdown !== exceptDropdown) {
+            monoFontSizeDropdown.expanded = false
+        }
     }
 
     width: targetWidth
@@ -109,7 +142,8 @@ Window {
         Column {
             id: contentColumn
             objectName: "settingsContent"
-            z: (uiFontDropdown.expanded || monoFontDropdown.expanded) ? 10 : 1
+            z: (uiFontDropdown.expanded || uiFontSizeDropdown.expanded ||
+                monoFontDropdown.expanded || monoFontSizeDropdown.expanded) ? 10 : 1
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
@@ -129,6 +163,8 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, settingsWindow.labelColWidth - Theme.spacingSm)
+                elide: Text.ElideRight
                 text: I18n.tr("pref.language")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
@@ -138,7 +174,8 @@ Window {
             AppRadioGroup {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                itemWidth: settingsWindow.themeOptionWidth
+                width: settingsWindow.controlColWidth
+                equalWidth: true
                 currentValue: AppViewModel.language
                 options: [
                     {
@@ -171,6 +208,8 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, settingsWindow.labelColWidth - Theme.spacingSm)
+                elide: Text.ElideRight
                 text: I18n.tr("pref.theme")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
@@ -180,7 +219,8 @@ Window {
             AppRadioGroup {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                itemWidth: settingsWindow.themeOptionWidth
+                width: settingsWindow.controlColWidth
+                equalWidth: true
                 currentValue: AppViewModel.themeMode
                 options: [
                     {
@@ -211,6 +251,8 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, settingsWindow.labelColWidth - Theme.spacingSm)
+                elide: Text.ElideRight
                 text: I18n.tr("pref.layout_density")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
@@ -220,7 +262,8 @@ Window {
             AppRadioGroup {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                itemWidth: settingsWindow.themeOptionWidth
+                width: settingsWindow.controlColWidth
+                equalWidth: true
                 currentValue: AppViewModel.layoutDensity
                 options: [
                     {
@@ -240,6 +283,57 @@ Window {
             }
         }
 
+        // 设置项 3.5：界面缩放比（100% / 125% / 150%）
+        Item {
+            objectName: "settingsRowUiScale"
+            width: parent.width
+            height: settingsWindow.rowHeight
+
+            AppTooltipArea {
+                statusHint: TooltipBus.text("preferences.ui_scale_label")
+            }
+
+            Text {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, settingsWindow.labelColWidth - Theme.spacingSm)
+                elide: Text.ElideRight
+                text: I18n.tr("pref.ui_scale")
+                font.family: Theme.fontFamily
+                font.pixelSize: Theme.fontSizeSm
+                color: Theme.textPrimary
+            }
+
+            AppRadioGroup {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: settingsWindow.controlColWidth
+                equalWidth: true
+                currentValue: AppViewModel.uiScale
+                options: [
+                    {
+                        value: "100%",
+                        label: "100%",
+                        objectName: "prefUiScale100",
+                        statusHint: TooltipBus.text("preferences.ui_scale_100")
+                    },
+                    {
+                        value: "125%",
+                        label: "125%",
+                        objectName: "prefUiScale125",
+                        statusHint: TooltipBus.text("preferences.ui_scale_125")
+                    },
+                    {
+                        value: "150%",
+                        label: "150%",
+                        objectName: "prefUiScale150",
+                        statusHint: TooltipBus.text("preferences.ui_scale_150")
+                    }
+                ]
+                onSelected: function(val) { AppViewModel.setUiScale(val) }
+            }
+        }
+
         // 设置项 4：应用图标风格（左标签，右可选项）
         Item {
             objectName: "settingsRowAppIcon"
@@ -253,6 +347,8 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, settingsWindow.labelColWidth - Theme.spacingSm)
+                elide: Text.ElideRight
                 text: I18n.tr("pref.app_icon")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
@@ -262,7 +358,8 @@ Window {
             AppRadioGroup {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                itemWidth: settingsWindow.iconOptionWidth
+                width: settingsWindow.controlColWidth
+                equalWidth: true
                 currentValue: AppViewModel.iconStyle
                 options: [
                     {
@@ -293,6 +390,8 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, settingsWindow.labelColWidth - Theme.spacingSm)
+                elide: Text.ElideRight
                 text: I18n.tr("pref.unsaved_prompt")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
@@ -302,7 +401,8 @@ Window {
             AppRadioGroup {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                itemWidth: settingsWindow.iconOptionWidth
+                width: settingsWindow.controlColWidth
+                equalWidth: true
                 currentValue: AppViewModel.confirmUnsavedWorkspace ? "on" : "off"
                 options: [
                     {
@@ -335,6 +435,8 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, settingsWindow.labelColWidth - Theme.spacingSm)
+                elide: Text.ElideRight
                 text: I18n.tr("pref.async_loading")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
@@ -344,7 +446,8 @@ Window {
             AppRadioGroup {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
-                itemWidth: settingsWindow.iconOptionWidth
+                width: settingsWindow.controlColWidth
+                equalWidth: true
                 currentValue: AppViewModel.asyncLoadMode
                 options: [
                     {
@@ -364,12 +467,12 @@ Window {
             }
         }
 
-        // 设置项 7：非等宽字体（下拉列表选择）
+        // 设置项 7：非等宽字体（字体族 + 字号下拉列表选择）
         Item {
             objectName: "settingsRowUiFont"
             width: parent.width
             height: settingsWindow.rowHeight
-            z: uiFontDropdown.expanded ? 100 : 1
+            z: (uiFontDropdown.expanded || uiFontSizeDropdown.expanded) ? 100 : 1
 
             AppTooltipArea {
                 statusHint: TooltipBus.text("preferences.ui_font_label")
@@ -378,6 +481,8 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, settingsWindow.labelColWidth - Theme.spacingSm)
+                elide: Text.ElideRight
                 text: I18n.tr("pref.ui_font")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
@@ -387,16 +492,22 @@ Window {
             AppDropdown {
                 id: uiFontDropdown
                 objectName: "prefUiFontDropdown"
-                anchors.right: parent.right
+                anchors.right: uiFontSizeDropdown.left
+                anchors.rightMargin: Theme.spacingXs
                 anchors.verticalCenter: parent.verticalCenter
                 width: settingsWindow.fontDropdownWidth
                 options: settingsWindow.fontLabels(settingsWindow.uiFontItems)
                 currentValue: settingsWindow.fontLabelById(settingsWindow.uiFontItems,
                                                            AppViewModel.uiFont)
                 statusHint: TooltipBus.text("preferences.ui_font_label")
+                onExpandedChanged: {
+                    if (expanded) {
+                        settingsWindow.closeAllDropdowns(uiFontDropdown)
+                    }
+                }
                 onToggleRequested: {
                     const nextExpanded = !expanded
-                    settingsWindow.closeAllDropdowns()
+                    settingsWindow.closeAllDropdowns(uiFontDropdown)
                     expanded = nextExpanded
                 }
                 onOptionSelected: function(label) {
@@ -404,14 +515,43 @@ Window {
                         settingsWindow.fontIdByLabel(settingsWindow.uiFontItems, label))
                 }
             }
+
+            AppDropdown {
+                id: uiFontSizeDropdown
+                objectName: "prefUiFontSizeDropdown"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: settingsWindow.fontSizeDropdownWidth
+                openUpward: true
+                maxPopupHeight: Theme.dp(Theme.isComfortable ? 240 : 196)
+                options: settingsWindow.fontSizeOptions
+                currentValue: String(AppViewModel.uiFontSize)
+                statusHint: TooltipBus.text("preferences.ui_font_size")
+                onExpandedChanged: {
+                    if (expanded) {
+                        settingsWindow.closeAllDropdowns(uiFontSizeDropdown)
+                    }
+                }
+                onToggleRequested: {
+                    const nextExpanded = !expanded
+                    settingsWindow.closeAllDropdowns(uiFontSizeDropdown)
+                    expanded = nextExpanded
+                }
+                onOptionSelected: function(sizeText) {
+                    const parsed = parseInt(sizeText, 10)
+                    if (!isNaN(parsed)) {
+                        AppViewModel.setUiFontSize(parsed)
+                    }
+                }
+            }
         }
 
-        // 设置项 8：等宽字体（下拉列表选择）
+        // 设置项 8：等宽字体（字体族 + 字号下拉列表选择）
         Item {
             objectName: "settingsRowMonoFont"
             width: parent.width
             height: settingsWindow.rowHeight
-            z: monoFontDropdown.expanded ? 100 : 1
+            z: (monoFontDropdown.expanded || monoFontSizeDropdown.expanded) ? 100 : 1
 
             AppTooltipArea {
                 statusHint: TooltipBus.text("preferences.mono_font_label")
@@ -420,6 +560,8 @@ Window {
             Text {
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, settingsWindow.labelColWidth - Theme.spacingSm)
+                elide: Text.ElideRight
                 text: I18n.tr("pref.mono_font")
                 font.family: Theme.fontFamily
                 font.pixelSize: Theme.fontSizeSm
@@ -429,22 +571,114 @@ Window {
             AppDropdown {
                 id: monoFontDropdown
                 objectName: "prefMonoFontDropdown"
-                anchors.right: parent.right
+                anchors.right: monoFontSizeDropdown.left
+                anchors.rightMargin: Theme.spacingXs
                 anchors.verticalCenter: parent.verticalCenter
                 width: settingsWindow.fontDropdownWidth
                 options: settingsWindow.fontLabels(settingsWindow.monoFontItems)
                 currentValue: settingsWindow.fontLabelById(settingsWindow.monoFontItems,
                                                            AppViewModel.monoFont)
                 statusHint: TooltipBus.text("preferences.mono_font_label")
+                onExpandedChanged: {
+                    if (expanded) {
+                        settingsWindow.closeAllDropdowns(monoFontDropdown)
+                    }
+                }
                 onToggleRequested: {
                     const nextExpanded = !expanded
-                    settingsWindow.closeAllDropdowns()
+                    settingsWindow.closeAllDropdowns(monoFontDropdown)
                     expanded = nextExpanded
                 }
                 onOptionSelected: function(label) {
                     AppViewModel.setMonoFont(
                         settingsWindow.fontIdByLabel(settingsWindow.monoFontItems, label))
                 }
+            }
+
+            AppDropdown {
+                id: monoFontSizeDropdown
+                objectName: "prefMonoFontSizeDropdown"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                width: settingsWindow.fontSizeDropdownWidth
+                openUpward: true
+                maxPopupHeight: Theme.dp(Theme.isComfortable ? 240 : 196)
+                options: settingsWindow.fontSizeOptions
+                currentValue: String(AppViewModel.monoFontSize)
+                statusHint: TooltipBus.text("preferences.mono_font_size")
+                onExpandedChanged: {
+                    if (expanded) {
+                        settingsWindow.closeAllDropdowns(monoFontSizeDropdown)
+                    }
+                }
+                onToggleRequested: {
+                    const nextExpanded = !expanded
+                    settingsWindow.closeAllDropdowns(monoFontSizeDropdown)
+                    expanded = nextExpanded
+                }
+                onOptionSelected: function(sizeText) {
+                    const parsed = parseInt(sizeText, 10)
+                    if (!isNaN(parsed)) {
+                        AppViewModel.setMonoFontSize(parsed)
+                    }
+                }
+            }
+        }
+    }
+
+    // 贯穿整个设置区域的可调整隐藏分割线（平时透明，悬停/拖拽显示 3px 蓝色高亮 + 6px 热区）
+    Item {
+        id: settingsLabelDivider
+        objectName: "settingsLabelDivider"
+        x: contentColumn.x + settingsWindow.labelColWidth - Math.max(3, Math.floor(Theme.spacingSm / 2))
+        anchors.top: parent.top
+        anchors.bottom: settingsStatusBar.top
+        width: 1
+        z: 5
+
+        Rectangle {
+            objectName: "settingsLabelDividerHighlight"
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: (settingsLabelDividerMouse.containsMouse || settingsLabelDividerMouse.pressed) ? 3 : 1
+            color: (settingsLabelDividerMouse.containsMouse || settingsLabelDividerMouse.pressed)
+                       ? Theme.borderAccent
+                       : "transparent"
+        }
+
+        MouseArea {
+            id: settingsLabelDividerMouse
+            objectName: "settingsLabelDividerMouse"
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: 6
+            acceptedButtons: Qt.LeftButton
+            hoverEnabled: true
+            preventStealing: true
+            cursorShape: Qt.SplitHCursor
+
+            property real pressLocalX: 0
+            property int startLabelWidth: 0
+
+            onPressed: function(mouse) {
+                settingsWindow.closeAllDropdowns()
+                TooltipBus.hideAll()
+                pressLocalX = mapToItem(contentColumn, mouse.x, 0).x
+                startLabelWidth = settingsWindow.labelColWidth
+            }
+
+            onPositionChanged: function(mouse) {
+                if (!pressed) {
+                    return
+                }
+                const curX = mapToItem(contentColumn, mouse.x, 0).x
+                const nextWidth = Math.max(
+                    settingsWindow.minLabelColWidth,
+                    Math.min(settingsWindow.maxLabelColWidth, Math.round(startLabelWidth + (curX - pressLocalX)))
+                )
+                settingsWindow.customLabelRatio = nextWidth / Math.max(1, settingsWindow.rowWidth)
             }
         }
     }

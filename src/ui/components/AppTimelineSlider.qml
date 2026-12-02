@@ -119,7 +119,7 @@ Item {
                 anchors.centerIn: parent
                 text: root.formatTs(root.hoverTsMs)
                 font.family: Theme.monoFontFamily
-                font.pixelSize: 10
+                font.pixelSize: Theme.monoFontSizeTiny
                 color: Theme.textPrimary
             }
         }
@@ -171,14 +171,14 @@ Item {
         anchors.top: trackArea.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        height: 16
+        height: Math.max(16, Theme.monoFontSizeTiny + 6)
 
         Text {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             text: root.formatTs(root.startTsMs)
             font.family: Theme.monoFontFamily
-            font.pixelSize: 10
+            font.pixelSize: Theme.monoFontSizeTiny
             color: Theme.textMuted
         }
 
@@ -187,7 +187,7 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             text: root.formatTs(root.loadedEndTsMs)
             font.family: Theme.monoFontFamily
-            font.pixelSize: 10
+            font.pixelSize: Theme.monoFontSizeTiny
             color: Theme.textMuted
         }
     }

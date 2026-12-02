@@ -11,6 +11,12 @@ QtObject {
     property string density: "compact"
     readonly property bool isComfortable: density === "comfortable"
 
+    // 当前全局界面缩放比（1.0 | 1.25 | 1.5，由主窗口单向绑定核心状态）
+    property real uiScale: 1.0
+    function dp(value) {
+        return Math.max(1, Math.round(value * uiScale))
+    }
+
     // 布局密度预设表：所有几何尺寸与间距集中在此定义，业务组件只消费下方语义化 Token，零条件分支耦合
     readonly property var _densityPresets: ({
         compact: {
@@ -175,66 +181,86 @@ QtObject {
     // 字体配置：全平台统一强制使用随软件绑定的开源字体（不回退系统字体）
     property string bundledUiFont: "Noto Sans SC"
     property string bundledMonoFont: "Maple Mono CN"
+    property int uiFontSize: 12
+    property int monoFontSize: 12
+    readonly property int uiFontSizeDelta: uiFontSize - 12
+    readonly property int monoFontSizeDelta: monoFontSize - 12
+
+    function uiFontPx(basePx) {
+        return Math.max(6, dp(Math.max(6, basePx + uiFontSizeDelta)))
+    }
+
+    function monoFontPx(basePx) {
+        return Math.max(6, dp(Math.max(6, basePx + monoFontSizeDelta)))
+    }
 
     readonly property string fontFamily: bundledUiFont.length > 0 ? bundledUiFont : "Noto Sans SC"
     readonly property string monoFontFamily: bundledMonoFont.length > 0 ? bundledMonoFont : "Maple Mono CN"
-    readonly property int fontSizeXs: _m.fontSizeXs
-    readonly property int fontSizeSm: _m.fontSizeSm
-    readonly property int fontSizeMd: _m.fontSizeMd
-    readonly property int fontSizeLg: _m.fontSizeLg
+    readonly property int fontSizeMicro: uiFontPx(9)
+    readonly property int fontSizeTiny: uiFontPx(10)
+    readonly property int fontSizeXs: uiFontPx(_m.fontSizeXs)
+    readonly property int fontSizeSm: uiFontPx(_m.fontSizeSm)
+    readonly property int fontSizeMd: uiFontPx(_m.fontSizeMd)
+    readonly property int fontSizeLg: uiFontPx(_m.fontSizeLg)
+    readonly property int monoFontSizeMicro: monoFontPx(9)
+    readonly property int monoFontSizeTiny: monoFontPx(10)
+    readonly property int monoFontSizeXs: monoFontPx(_m.fontSizeXs)
+    readonly property int monoFontSizeSm: monoFontPx(_m.fontSizeSm)
+    readonly property int monoFontSizeMd: monoFontPx(_m.fontSizeMd)
+    readonly property int monoFontSizeLg: monoFontPx(_m.fontSizeLg)
 
-    // 布局几何尺寸语义 Token（随 density 实时热切换）
-    readonly property int radiusSm: _m.radiusSm
-    readonly property int radiusMd: _m.radiusMd
-    readonly property int spacingXs: _m.spacingXs
-    readonly property int spacingSm: _m.spacingSm
-    readonly property int spacingMd: _m.spacingMd
-    readonly property int spacingLg: _m.spacingLg
-    readonly property int controlHeight: _m.controlHeight
-    readonly property int rowHeight: _m.rowHeight
-    readonly property int cardHeaderHeight: _m.cardHeaderHeight
-    readonly property int menuItemHeight: _m.menuItemHeight
-    readonly property int menuItemPadV: _m.menuItemPadV
-    readonly property int directoryBarHeight: _m.directoryBarHeight
-    readonly property int toolbarHeight: _m.toolbarHeight
-    readonly property int panelHeaderHeight: _m.panelHeaderHeight
-    readonly property int statusBarHeight: _m.statusBarHeight
-    readonly property int settingsStatusBarHeight: _m.settingsStatusBarHeight
-    readonly property int playbackBarHeight: _m.playbackBarHeight
-    readonly property int playbackControlRowHeight: _m.playbackControlRowHeight
-    readonly property int timelineHeight: _m.timelineHeight
-    readonly property int radioFramePadding: _m.radioFramePadding
-    readonly property int radioItemSpacing: _m.radioItemSpacing
-    readonly property int buttonMinWidth: _m.buttonMinWidth
-    readonly property int dropdownMinWidth: _m.dropdownMinWidth
-    readonly property int workspaceDropdownWidth: _m.workspaceDropdownWidth
-    readonly property int fieldMinWidth: _m.fieldMinWidth
-    readonly property int fieldPadH: _m.fieldPadH
-    readonly property int sliderInputWidth: _m.sliderInputWidth
-    readonly property int statusMiddleWidth: _m.statusMiddleWidth
-    readonly property int iconSizeXs: _m.iconSizeXs
-    readonly property int iconSizeSm: _m.iconSizeSm
-    readonly property int iconSizeMd: _m.iconSizeMd
-    readonly property int iconSizeLg: _m.iconSizeLg
-    readonly property int playIconSize: _m.playIconSize
-    readonly property int playbackIconSize: _m.playbackIconSize
-    readonly property int dropdownArrowSize: _m.dropdownArrowSize
-    readonly property int badgeHeight: _m.badgeHeight
-    readonly property int badgeFontSize: _m.badgeFontSize
-    readonly property int checkboxSize: _m.checkboxSize
-    readonly property int labelColWidth: _m.labelColWidth
-    readonly property int settingsRowWidth: _m.settingsRowWidth
-    readonly property int settingsOptionWidth: _m.settingsOptionWidth
-    readonly property int configRowWidth: _m.configRowWidth
-    readonly property int configControlWidth: _m.configControlWidth
-    readonly property int trackHeaderHeight: _m.trackHeaderHeight
-    readonly property int trackRulerHeight: _m.trackRulerHeight
-    readonly property int trackTopicRowHeight: _m.trackTopicRowHeight
-    readonly property int tracksGroupDropdownWidth: _m.tracksGroupDropdownWidth
-    readonly property int tracksGroupDropdownHeight: _m.tracksGroupDropdownHeight
-    readonly property int tracksLeftPaneWidth: _m.tracksLeftPaneWidth
-    readonly property int tracksMinLeftPaneWidth: _m.tracksMinLeftPaneWidth
-    readonly property int minLeftPanelWidth: _m.minLeftPanelWidth
-    readonly property int minRightPanelWidth: _m.minRightPanelWidth
-    readonly property int minDetachedPanelWidth: _m.minDetachedPanelWidth
+    // 布局几何尺寸语义 Token（随 density 与 uiScale 实时热切换）
+    readonly property int radiusSm: dp(_m.radiusSm)
+    readonly property int radiusMd: dp(_m.radiusMd)
+    readonly property int spacingXs: dp(_m.spacingXs)
+    readonly property int spacingSm: dp(_m.spacingSm)
+    readonly property int spacingMd: dp(_m.spacingMd)
+    readonly property int spacingLg: dp(_m.spacingLg)
+    readonly property int controlHeight: Math.max(dp(_m.controlHeight), fontSizeSm + dp(8))
+    readonly property int rowHeight: Math.max(dp(_m.rowHeight), fontSizeSm + dp(8))
+    readonly property int cardHeaderHeight: dp(_m.cardHeaderHeight)
+    readonly property int menuItemHeight: Math.max(dp(_m.menuItemHeight), fontSizeSm + dp(8))
+    readonly property int menuItemPadV: dp(_m.menuItemPadV)
+    readonly property int directoryBarHeight: dp(_m.directoryBarHeight)
+    readonly property int toolbarHeight: dp(_m.toolbarHeight)
+    readonly property int panelHeaderHeight: dp(_m.panelHeaderHeight)
+    readonly property int statusBarHeight: dp(_m.statusBarHeight)
+    readonly property int settingsStatusBarHeight: dp(_m.settingsStatusBarHeight)
+    readonly property int playbackBarHeight: dp(_m.playbackBarHeight)
+    readonly property int playbackControlRowHeight: dp(_m.playbackControlRowHeight)
+    readonly property int timelineHeight: dp(_m.timelineHeight)
+    readonly property int radioFramePadding: dp(_m.radioFramePadding)
+    readonly property int radioItemSpacing: dp(_m.radioItemSpacing)
+    readonly property int buttonMinWidth: dp(_m.buttonMinWidth)
+    readonly property int dropdownMinWidth: dp(_m.dropdownMinWidth)
+    readonly property int workspaceDropdownWidth: dp(_m.workspaceDropdownWidth)
+    readonly property int fieldMinWidth: dp(_m.fieldMinWidth)
+    readonly property int fieldPadH: dp(_m.fieldPadH)
+    readonly property int sliderInputWidth: dp(_m.sliderInputWidth)
+    readonly property int statusMiddleWidth: dp(_m.statusMiddleWidth)
+    readonly property int iconSizeXs: dp(_m.iconSizeXs)
+    readonly property int iconSizeSm: dp(_m.iconSizeSm)
+    readonly property int iconSizeMd: dp(_m.iconSizeMd)
+    readonly property int iconSizeLg: dp(_m.iconSizeLg)
+    readonly property int playIconSize: dp(_m.playIconSize)
+    readonly property int playbackIconSize: dp(_m.playbackIconSize)
+    readonly property int dropdownArrowSize: dp(_m.dropdownArrowSize)
+    readonly property int badgeHeight: dp(_m.badgeHeight)
+    readonly property int badgeFontSize: uiFontPx(_m.badgeFontSize)
+    readonly property int checkboxSize: dp(_m.checkboxSize)
+    readonly property int labelColWidth: dp(_m.labelColWidth)
+    readonly property int settingsRowWidth: dp(_m.settingsRowWidth)
+    readonly property int settingsOptionWidth: dp(_m.settingsOptionWidth)
+    readonly property int configRowWidth: dp(_m.configRowWidth)
+    readonly property int configControlWidth: dp(_m.configControlWidth)
+    readonly property int trackHeaderHeight: dp(_m.trackHeaderHeight)
+    readonly property int trackRulerHeight: dp(_m.trackRulerHeight)
+    readonly property int trackTopicRowHeight: dp(_m.trackTopicRowHeight)
+    readonly property int tracksGroupDropdownWidth: dp(_m.tracksGroupDropdownWidth)
+    readonly property int tracksGroupDropdownHeight: dp(_m.tracksGroupDropdownHeight)
+    readonly property int tracksLeftPaneWidth: dp(_m.tracksLeftPaneWidth)
+    readonly property int tracksMinLeftPaneWidth: dp(_m.tracksMinLeftPaneWidth)
+    readonly property int minLeftPanelWidth: dp(_m.minLeftPanelWidth)
+    readonly property int minRightPanelWidth: dp(_m.minRightPanelWidth)
+    readonly property int minDetachedPanelWidth: dp(_m.minDetachedPanelWidth)
 }

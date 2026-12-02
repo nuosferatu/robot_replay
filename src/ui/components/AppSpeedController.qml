@@ -80,6 +80,7 @@ Item {
                 iconSource: ":/ui_icons/minus.png"
                 iconSize: Theme.iconSizeLg + 4
                 borderless: true
+                showBorderlessBackground: false
                 enabledState: root.canDecrease
                 tooltipText: TooltipBus.text("playback.speed_decrease")
                 onClicked: root.decreaseSpeed()
@@ -107,6 +108,7 @@ Item {
                 iconSource: ":/ui_icons/plus.png"
                 iconSize: Theme.iconSizeLg + 4
                 borderless: true
+                showBorderlessBackground: false
                 enabledState: root.canIncrease
                 tooltipText: TooltipBus.text("playback.speed_increase")
                 onClicked: root.increaseSpeed()
@@ -119,6 +121,7 @@ Item {
                 iconSource: ":/ui_icons/max_speed.png"
                 iconSize: Theme.iconSizeLg + 4
                 borderless: true
+                showBorderlessBackground: false
                 active: root.isMax
                 activeForegroundColor: "#FFD15B"
                 tooltipText: TooltipBus.text("playback.speed_max")
@@ -147,7 +150,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: I18n.tr("speed.playback_prefix") + root.actualSpeedText
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.isComfortable ? 13 : 12
+                    font.pixelSize: Theme.uiFontPx(Theme.isComfortable ? 13 : 12)
                     color: Theme.textMuted
                 }
 
@@ -156,7 +159,7 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: I18n.tr("speed.simulation_prefix") + root.actualSimSpeedText
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.isComfortable ? 13 : 12
+                    font.pixelSize: Theme.uiFontPx(Theme.isComfortable ? 13 : 12)
                     color: Theme.textMuted
                 }
             }
