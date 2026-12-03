@@ -3799,9 +3799,9 @@ int main(int argc, char* argv[]) {
             std::cerr << "[FAIL] Could not find rounded tracksMinimapCard, tracksPreviewCard, tracksTopicsCard, tracksTimelineCard, or tracksMinimapMouse\n";
             return 1;
         }
-        if (static_cast<int>(std::llround(minimap_bar->height())) != topic_h * 3) {
+        if (static_cast<int>(std::llround(minimap_card->height())) != topic_h * 3) {
             std::cerr << "[FAIL] Minimap height must equal 3 topic rows (" << (topic_h * 3)
-                      << "), got " << minimap_bar->height() << "\n";
+                      << "), got " << minimap_card->height() << "\n";
             return 1;
         }
 

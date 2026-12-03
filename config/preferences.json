@@ -1,6 +1,6 @@
 {
     "async_load_mode": "full_speed",
-    "canvas_scale": "125%",
+    "canvas_scale": "100%",
     "confirm_unsaved_workspace": false,
     "icon_style": "rounded",
     "language": "en",
